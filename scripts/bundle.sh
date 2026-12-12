@@ -1,11 +1,13 @@
 #!/bin/bash
 # Builds the release executable and assembles "build/Eye of the Universe.app".
-# The app is left unsigned.
+# Signs it with the "Eye of the Universe Signing" certificate, or ad-hoc if that
+# certificate is missing. SIGN_IDENTITY overrides the certificate; "-" signs ad-hoc.
 set -euo pipefail
 
 APP_NAME="Eye of the Universe"
 EXECUTABLE="EyeOfTheUniverse"
 BUNDLE_PREFIX="EyeOfTheUniverse_"
+SIGN_IDENTITY="${SIGN_IDENTITY:-Eye of the Universe Signing}"
 
 # Work from the repository root, wherever the script is called from.
 cd "$(dirname "$0")/.."
@@ -49,5 +51,41 @@ if [ "$found" -eq 0 ]; then
     echo "error: no $BUNDLE_PREFIX*.bundle found in $BIN_DIR" >&2
     exit 1
 fi
+
+# Fall back to ad-hoc only when the certificate is absent, never when signing with it fails.
+if [ "$SIGN_IDENTITY" = "-" ]; then
+    echo "Signing ad-hoc, as requested"
+else
+    # No -v: the certificate is self-signed, so it is not listed as valid.
+    identities="$(security find-identity -p codesigning)"
+    if [[ "$identities" == *"\"$SIGN_IDENTITY\""* ]]; then
+        echo "Signing with certificate: $SIGN_IDENTITY"
+    else
+        echo "warning: no code-signing certificate named \"$SIGN_IDENTITY\" was found;" \
+            "signing ad-hoc instead, so macOS will ask for the audio permission again after every rebuild" >&2
+        SIGN_IDENTITY="-"
+    fi
+fi
+
+# Runs codesign quietly; its output is shown only if it fails.
+sign() {
+    local out
+    if ! out="$(codesign "$@" 2>&1)"; then
+        echo "$out" >&2
+        echo "error: codesign failed: $*" >&2
+        exit 1
+    fi
+}
+
+# Sign inside out: resource bundles first, then the app. No --deep.
+for bundle in "$APP/Contents/Resources/"*.bundle; do
+    [ -e "$bundle" ] || continue
+    sign --force --sign "$SIGN_IDENTITY" --timestamp=none "$bundle"
+done
+sign --force --sign "$SIGN_IDENTITY" --options runtime --timestamp=none "$APP"
+sign --verify --strict "$APP"
+
+requirement="$(codesign -d -r- "$APP" 2>/dev/null)"
+echo "$requirement"
 
 echo "$APP"
