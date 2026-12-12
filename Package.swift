@@ -17,6 +17,7 @@ let package = Package(
         ),
         .testTarget(name: "EyeCoreTests", dependencies: ["EyeCore"]),
         .testTarget(name: "EyeRenderTests", dependencies: ["EyeRender"]),
+        .testTarget(name: "EyeOfTheUniverseTests", dependencies: ["EyeOfTheUniverse"]),
     ],
     swiftLanguageModes: [.v6]
 )

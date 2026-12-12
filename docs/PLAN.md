@@ -82,13 +82,14 @@ Sources/
     Renderer, ShaderLibrary
     Shaders/                  .metal source files, declared as .copy("Shaders")
   EyeOfTheUniverse/           Executable. AppKit shell and system integration.
-    main, AppDelegate, WallpaperWindowManager, MetalView, AudioTap,
+    main, AppDelegate, InstanceLock, WallpaperWindowManager, MetalView, AudioTap,
     PowerMonitor, VisibilityMonitor, PlaybackController, StatusMenu,
     TuningPanel, StillExporter, Diagnostics, LoginItem
     Resources/                Eye stencil PNG, menu bar glyph
 Tests/
   EyeCoreTests/
   EyeRenderTests/
+  EyeOfTheUniverseTests/
 scripts/                      bundle.sh, package.sh
 support/                      Info.plist template, app icon, read-me for the friend
 images/                       Source artwork
@@ -126,7 +127,8 @@ Per frame, on the first display link callback for a given timestamp: drain the r
 - A menu-bar-only app: `LSUIElement` is true, so there is no Dock icon and no main window.
 - Name "Eye of the Universe" (P24). Bundle identifier `local.eotu.wallpaper`. The identifier must never change, because the audio permission and login item are tied to it.
 - `NSAudioCaptureUsageDescription`: "Eye of the Universe listens to what your Mac is playing so the wallpaper can move with the music. Nothing is recorded or saved."
-- Single instance: a second launch exits immediately.
+- Single instance: a second launch exits immediately, with status 0. The guard is an exclusive file lock on `instance.lock` in `~/Library/Application Support/Eye of the Universe/`, so it covers the bare binary and the bundled app alike, and a crash leaves no stale lock. If the lock file cannot be opened, the app runs without the guard.
+- The app sets the accessory activation policy in code as well, so the bare binary has no Dock icon either.
 - Command-line flags for development: `--selftest` (compile shaders, build pipelines, generate the distance field, exit with a status code), `--window` (render in an ordinary resizable window instead of the desktop), `--test-signal` (feed the analyser a synthetic signal instead of the tap).
 
 ### 4.2 Wallpaper windows
