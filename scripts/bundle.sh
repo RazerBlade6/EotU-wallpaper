@@ -2,6 +2,7 @@
 # Builds the release executable and assembles "build/Eye of the Universe.app".
 # Signs it with the "Eye of the Universe Signing" certificate, or ad-hoc if that
 # certificate is missing. SIGN_IDENTITY overrides the certificate; "-" signs ad-hoc.
+# Finishes by running the assembled app's self-test.
 set -euo pipefail
 
 APP_NAME="Eye of the Universe"
@@ -87,5 +88,11 @@ sign --verify --strict "$APP"
 
 requirement="$(codesign -d -r- "$APP" 2>/dev/null)"
 echo "$requirement"
+
+# Proves the bundled app can find and compile its shaders.
+if ! "$APP/Contents/MacOS/$EXECUTABLE" --selftest; then
+    echo "error: the assembled app failed its self-test" >&2
+    exit 1
+fi
 
 echo "$APP"

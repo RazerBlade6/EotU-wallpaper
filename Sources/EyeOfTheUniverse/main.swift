@@ -2,6 +2,11 @@ import AppKit
 import EyeCore
 import os
 
+// Runs before the single-instance check, so it works while the wallpaper is running.
+if CommandLine.arguments.dropFirst().contains("--selftest") {
+    exit(SelfTest.run())
+}
+
 let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "app")
 
 // Taken before any NSApplication exists, and kept for the whole process.

@@ -10,7 +10,7 @@ Description: A music-reactive animated wallpaper for macOS that draws the Eye of
 - [x] 2. Menu-bar-only app shell: no Dock icon, single instance, a menu with Quit
 - [x] 3. `scripts/bundle.sh`: assemble `Eye of the Universe.app` with its Info.plist and resource bundles
 - [x] 4. Signing: the user creates the certificate; the script signs with it, with an ad-hoc fallback (check 3)
-- [ ] 5. `--selftest`: compile a shader from bundled source and exit with a status code, covered by a test
+- [x] 5. `--selftest`: compile a shader from bundled source and exit with a status code, covered by a test
 - [ ] 6. `README.md`: how to build, bundle, sign and run the app, and how the certificate is made
 
 ## M2 — Platform proof
