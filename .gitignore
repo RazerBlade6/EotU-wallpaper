@@ -1,3 +1,4 @@
 swiftly.pkg
 .build/
 .swiftpm/
+build/
