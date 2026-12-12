@@ -3,7 +3,8 @@ import Foundation
 import Metal
 
 enum SelfTest {
-    /// Compiles the bundled shaders and returns the process exit status: 0 if they compiled, 1 if not.
+    /// Compiles the bundled shaders and builds the test pattern pipeline for the drawable format.
+    /// Returns the process exit status: 0 if both succeeded, 1 if not.
     ///
     /// The source loader is a parameter so that tests can feed in a failing one.
     static func run(loadSource: () throws -> String = ShaderLibrary.loadSource) -> Int32 {
@@ -21,11 +22,18 @@ enum SelfTest {
             guard !library.functionNames.isEmpty else {
                 return fail("the compiled shader library has no functions")
             }
+            // Outside the timed section: the printed time is the compilation alone.
+            _ = try TestPatternRenderer.makePipeline(device: device, library: library, pixelFormat: MetalView.pixelFormat)
+
             let milliseconds = String(format: "%.1f", elapsed / .milliseconds(1))
             print("selftest: passed (shaders compiled in \(milliseconds) ms)")
             return 0
         } catch {
-            return fail((error as? ShaderLibraryError)?.description ?? error.localizedDescription)
+            return fail(
+                (error as? ShaderLibraryError)?.description
+                    ?? (error as? TestPatternRendererError)?.description
+                    ?? error.localizedDescription
+            )
         }
     }
 

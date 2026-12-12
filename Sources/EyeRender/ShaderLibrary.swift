@@ -23,7 +23,7 @@ public enum ShaderLibrary {
 
     /// The shader files, in the order they are joined. Runtime compilation cannot `#include`
     /// other project files, so the sources are concatenated into one in this order instead.
-    public static let sourceFiles: [String] = ["Fullscreen.metal"]
+    public static let sourceFiles: [String] = ["Fullscreen.metal", "TestPattern.metal"]
 
     /// Reads every file in `sourceFiles` and joins them into a single source string.
     public static func loadSource() throws -> String {

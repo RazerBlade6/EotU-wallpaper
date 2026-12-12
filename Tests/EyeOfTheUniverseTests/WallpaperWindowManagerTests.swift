@@ -210,3 +210,90 @@ private final class CloseRecorder {
     }
     #expect(harness.frames == [1: main, 2: side])
 }
+
+// MARK: - Content views
+
+/// What a content-view factory was asked for and made, and what each window held when presented.
+@MainActor
+private final class FactoryRecorder {
+    var displays: [CGDirectDisplayID: CGRect] = [:]
+    var requested: [CGDirectDisplayID] = []
+    var made: [CGDirectDisplayID: NSView] = [:]
+    var contentAtPresentation: [ObjectIdentifier: NSView] = [:]
+    var presentedCount = 0
+}
+
+@MainActor
+@Test func contentViewFactoryFillsEachNewWindow() throws {
+    let recorder = FactoryRecorder()
+    recorder.displays = [1: main, 2: side]
+
+    let manager = WallpaperWindowManager(
+        displays: { recorder.displays },
+        present: { window in
+            recorder.presentedCount += 1
+            recorder.contentAtPresentation[ObjectIdentifier(window)] = window.contentView
+        },
+        makeContentView: { display in
+            recorder.requested.append(display)
+            let view = NSView()
+            recorder.made[display] = view
+            return view
+        }
+    )
+    defer { for window in manager.windows.values { window.close() } }
+
+    manager.sync()
+    #expect(recorder.requested.sorted() == [1, 2])
+
+    // Nothing new: the factory is not asked again.
+    manager.sync()
+    #expect(recorder.requested.count == 2)
+
+    recorder.displays[3] = above
+    manager.sync()
+    #expect(recorder.requested.count == 3)
+    #expect(recorder.requested.last == 3)
+
+    for (display, window) in manager.windows {
+        let view = try #require(recorder.made[display])
+        #expect(window.contentView === view)
+        // Already in place when the window was put on screen.
+        #expect(recorder.contentAtPresentation[ObjectIdentifier(window)] === view)
+    }
+    #expect(recorder.presentedCount == 3)
+}
+
+@MainActor
+@Test func noContentViewFactoryKeepsTheDefaultContentView() throws {
+    let reference = WallpaperWindowManager.makeWindow(frame: main)
+    defer { reference.close() }
+    let manager = WallpaperWindowManager(displays: { [1: main] }, present: { _ in })
+    defer { for window in manager.windows.values { window.close() } }
+
+    manager.sync()
+    let window = try #require(manager.windows[1])
+    let content = try #require(window.contentView)
+    #expect(type(of: content) == type(of: try #require(reference.contentView)))
+    #expect(content.subviews.isEmpty)
+}
+
+@MainActor
+@Test func factoryReturningNilKeepsTheDefaultContentView() throws {
+    let recorder = FactoryRecorder()
+    let manager = WallpaperWindowManager(
+        displays: { [1: main] },
+        present: { _ in },
+        makeContentView: { display in
+            recorder.requested.append(display)
+            return nil
+        }
+    )
+    defer { for window in manager.windows.values { window.close() } }
+
+    manager.sync()
+    #expect(recorder.requested == [1])
+    let window = try #require(manager.windows[1])
+    #expect(window.contentView != nil)
+    #expect(!(window.contentView is MetalView))
+}

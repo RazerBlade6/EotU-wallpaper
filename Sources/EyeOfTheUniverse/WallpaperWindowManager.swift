@@ -44,6 +44,8 @@ final class WallpaperWindowManager {
     typealias DisplaySource = @MainActor () -> [CGDirectDisplayID: CGRect]
     /// Puts a newly created window on screen.
     typealias Presenter = @MainActor (NSWindow) -> Void
+    /// Makes the content view for a new window on the given display; `nil` keeps the default one.
+    typealias ContentViewFactory = @MainActor (CGDirectDisplayID) -> NSView?
 
     private static let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "windows")
 
@@ -51,15 +53,19 @@ final class WallpaperWindowManager {
 
     private let displays: DisplaySource
     private let present: Presenter
+    private let makeContentView: ContentViewFactory?
     private var observer: (any NSObjectProtocol)?
 
-    /// The parameters exist so that tests can drive `sync()` without real screens or showing a window.
+    /// `displays` and `present` exist so that tests can drive `sync()` without real screens or
+    /// showing a window. Without `makeContentView` the windows are plain black.
     init(
         displays: @escaping DisplaySource = WallpaperWindowManager.currentDisplays,
-        present: @escaping Presenter = { $0.orderFrontRegardless() }
+        present: @escaping Presenter = { $0.orderFrontRegardless() },
+        makeContentView: ContentViewFactory? = nil
     ) {
         self.displays = displays
         self.present = present
+        self.makeContentView = makeContentView
     }
 
     // The observer token is only reachable from the main actor, so it is removed there too.
@@ -96,6 +102,9 @@ final class WallpaperWindowManager {
         for display in diff.create {
             guard let frame = current[display] else { continue }
             let window = Self.makeWindow(frame: frame)
+            if let view = makeContentView?(display) {
+                window.contentView = view
+            }
             windows[display] = window
             present(window)
             Self.logger.info(
