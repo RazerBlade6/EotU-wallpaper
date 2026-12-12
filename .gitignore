@@ -2,3 +2,4 @@ swiftly.pkg
 .build/
 .swiftpm/
 build/
+.DS_Store
