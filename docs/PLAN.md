@@ -1,0 +1,444 @@
+# Eye of the Universe wallpaper
+
+This project is a music-reactive animated wallpaper for macOS. It shows the Eye of the Universe emblem (the artwork in `images/`) at the centre of a black background and animates it in response to whatever the Mac is playing. It exists purely for its end result: the author wants it as their own wallpaper and will share it with one friend. It is not a learning exercise, a portfolio piece or a public product, so every choice favours reaching a good-looking, reliable result over being instructive, impressive or widely distributable. It is finished when it runs on both Macs and behaves as described here.
+
+The wallpaper is a small native Mac app, written in Swift and rendered with Metal, that draws behind the desktop icons on every connected display. It has no window and no settings screen; a menu bar icon offers pause/play, quit and a "Start at login" toggle, and it starts at login by default. It listens to the Mac's own audio output rather than the microphone. Loudness sets the speed of the animation, bass hits and beats drive the pulse, and higher sounds drive the particles. The eye is accompanied by three kinds of light, a pulsing glow, rays and particles, and all of them expand, warp and pulse with the music while the background stays black. Everything remains in the violet/purple family, though shade and brightness may vary. The intensity sits between an ambient background and a full visualiser: calm most of the time, with heavy distortion reserved for the biggest moments, and a slow, gentle idle animation when nothing is playing. When the Mac switches to battery power or Low Power Mode the wallpaper pauses itself and shows a still frame of the eye; the user can resume it from the menu bar at full speed and frame rate, and it resumes by itself when power returns unless the user paused it by hand.
+
+The scope is deliberately narrow. Only two machines are supported, an M5 Pro on macOS 26 and a friend's M3 Pro that is believed to be up to date, so the app targets Apple silicon and current macOS only; the friend's exact macOS version should be confirmed before a minimum is fixed. The app is shared directly rather than through the App Store, with the friend approving it and granting the system-audio permission on first run. The existing artwork is used as it is. Out of scope are user-configurable looks, colour cycling beyond the purple family, a background wash, microphone input, a reduced-quality power mode, and support for Intel or older macOS. The reasoning behind each decision is recorded in `docs/.guild/ideaman/` (I00 to I12); the detailed design, including how audio is captured and analysed and how the visuals are built, is left to the planner.
+
+---
+
+# Design
+
+This section is the technical design produced by the planner. The idea above is unchanged and remains the ground rules. Each decision is logged in `docs/.guild/planner/` (P00 to P30); the numbers in brackets below refer to those logs and to the ideaman logs (I00 to I12). Where this section refines the idea above, this section is the one to follow.
+
+## 1. Ground rules and established facts
+
+### 1.1 Refinements to the idea
+
+- **Artwork.** "The existing artwork is used as it is" now means the shape is kept exactly, while the colour is applied by the app. Only the PNG's alpha channel is used (P04).
+- **Paused still.** The still frame shown while paused is always the rest pose, reached by easing over about a second, never a frozen mid-warp frame (P12).
+- **Menu.** Beyond pause/play, Start at Login and Quit, the menu has an "Audio Access…" item (P18) and three items that appear only while Option is held: Tuning… (P15), Save Still Image… (P28) and Copy Diagnostics (P27).
+
+### 1.2 Facts found during planning
+
+| Fact | Source |
+| --- | --- |
+| The development Mac is an M5 Pro on macOS 26.7.3 with a 3024 x 1964 built-in display at 120 Hz. | Checked directly |
+| macOS 27 is the current release, but both Macs are on macOS 26.7.3. The friend's version was confirmed by the user on 2026-12-12, after the design was approved. | SDK on disk; user (C00) |
+| Xcode is not installed. The Command Line Tools provide Swift 6.4 and the macOS 27.0 and 26.5 SDKs; there is no `metal` shader compiler and no XCTest. | Checked directly |
+| A swiftly-managed Swift 6.4.3 toolchain was installed during planning, and `.swift-version` in the project root pins it. It uses the same Command Line Tools SDKs. | Checked directly |
+| There are no code-signing identities on the development Mac. | Checked directly |
+| macOS has no public live-wallpaper API. The Wallpaper frameworks in the 27 SDK are private. | Research |
+| A full build, test, bundle, sign and run cycle works without Xcode. Building, the shader self-test and `swift test` pass with both the Command Line Tools Swift 6.4 and the swiftly Swift 6.4.3; bundling and signing were exercised with the former. | Spike, run on this Mac |
+| The PNG is 1950 x 1698; 94.9% transparent; 93.5% of opaque pixels are one purple (about `#6644AA`); 3.1% are grey speckle artefacts. | Measured |
+| The eye's central hole is centred at about (946, 858) px with a radius of about 69 px. The image centre is (975, 849), so the hole, not the image centre, is the eye's true centre. | Measured |
+| The SVG is a 182-path auto-trace with the same flaws and is not used. | Measured |
+
+### 1.3 Platform target
+
+- Apple silicon only (arm64). Minimum macOS 26.0. Both Macs run 26.7.3, so the app is built and verified on macOS 26 only.
+- macOS 27 is deferred, by the user's decision (C00): the user will update the development Mac to 27 once the wallpaper is finished, and anything that breaks is fixed then, on that Mac.
+- Built against the SDK the toolchain selects by default. Only APIs present in both the 26 and 27 SDKs are used. The Core Audio tap headers are byte-identical between the 26.5 and 27.0 SDKs.
+
+## 2. Tech stack
+
+| Concern | Choice |
+| --- | --- |
+| Language | Swift 6, Swift 6 language mode with strict concurrency. Either installed toolchain may be used (Command Line Tools 6.4, or swiftly 6.4.3 as pinned by `.swift-version`); the build does not depend on which |
+| Third-party dependencies | None |
+| App framework | AppKit: `NSApplication` delegate, `NSStatusItem` menu, `NSWindow`, `NSPanel` |
+| Rendering | Metal, through a `CAMetalLayer`-backed `NSView` per display |
+| Shaders | Metal Shading Language source files, shipped as text and compiled at launch with `MTLDevice.makeLibrary(source:)` (P19) |
+| Frame pacing | `NSView.displayLink(target:selector:)`, limited to 60 fps (P05) |
+| Audio capture | Core Audio process taps: `CATapDescription`, `AudioHardwareCreateProcessTap`, a private aggregate device and an IOProc (P17) |
+| Signal processing | Accelerate (vDSP) |
+| Cross-thread state | `Synchronization.Atomic` in a single-producer, single-consumer ring buffer |
+| Power state | IOKit power sources and `ProcessInfo` Low Power Mode notifications |
+| Start at login | ServiceManagement, `SMAppService.mainApp` |
+| Image loading and saving | ImageIO and CoreGraphics |
+| Persistence | `UserDefaults` for flags; a JSON file in Application Support for tuning values |
+| Logging | `os.Logger`; no network use and no telemetry |
+| Build | Swift Package Manager, plus `scripts/bundle.sh` to assemble the `.app` (P19) |
+| Tests | Swift Testing (`import Testing`), run with `swift test` |
+| Signing | `codesign` with a self-signed certificate, hardened runtime (P20) |
+| Distribution | A zip made with `ditto`, handed over directly (I12) |
+
+## 3. Architecture
+
+### 3.1 Package layout
+
+```
+Package.swift                 swift-tools-version 6.2, platforms: [.macOS(.v26)]
+Sources/
+  EyeCore/                    Pure logic. No AppKit, no Metal. Fully unit-testable.
+    Audio/                    RingBuffer, SpectrumAnalyzer, FeatureExtractor,
+                              OnsetDetector, Normalizer
+    Scene/                    Tuning, Director, SceneState, ParticleSystem
+    Playback/                 PlaybackStateMachine
+    Art/                      DistanceField
+  EyeRender/                  Metal renderer.
+    Renderer, ShaderLibrary
+    Shaders/                  .metal source files, declared as .copy("Shaders")
+  EyeOfTheUniverse/           Executable. AppKit shell and system integration.
+    main, AppDelegate, WallpaperWindowManager, MetalView, AudioTap,
+    PowerMonitor, VisibilityMonitor, PlaybackController, StatusMenu,
+    TuningPanel, StillExporter, Diagnostics, LoginItem
+    Resources/                Eye stencil PNG, menu bar glyph
+Tests/
+  EyeCoreTests/
+  EyeRenderTests/
+scripts/                      bundle.sh, package.sh
+support/                      Info.plist template, app icon, read-me for the friend
+images/                       Source artwork
+```
+
+Two rules follow from the spike. Every `.metal` file must live under the copied `Shaders/` folder, or the build tries to run the missing shader compiler and fails. No test target may import XCTest, or the whole test build fails.
+
+### 3.2 Data flow
+
+```
+ Core Audio tap ─samples─▶ RingBuffer ─▶ FeatureExtractor ─features─▶ Director ─▶ SceneState ─▶ Renderer ─▶ display 1
+ (audio thread)                          (main thread)                   ▲            ▲            └──────▶ display 2 …
+                                                                         │            │
+                                                             Tuning ─────┘   ParticleSystem
+
+ PowerMonitor ──┐
+ VisibilityMonitor ──┼─events─▶ PlaybackController ─start/stop─▶ AudioTap, display links
+ StatusMenu ────┘        (owns PlaybackStateMachine)
+```
+
+There is one scene. Every display renders the same `SceneState` at the same moment (P08).
+
+### 3.3 Threads and timing
+
+- **Audio thread.** The IOProc does one thing: it mixes the incoming buffer down to mono and writes it into the ring buffer. It allocates nothing, takes no locks and logs nothing.
+- **Main thread.** Everything else runs here: display link callbacks, analysis, simulation, Metal command encoding, menu and panel. The workload is small, and keeping it on one thread removes a class of synchronisation bugs. All app types are `@MainActor`.
+- **Background, once.** The distance field is generated off the main thread at launch; windows show black until it is ready.
+
+Per frame, on the first display link callback for a given timestamp: drain the ring buffer, run the analysis hops in order, update the Director, advance the scene, then encode. Further callbacks for the same instant from other displays reuse the already-advanced scene.
+
+## 4. Subsystems
+
+### 4.1 App shell
+
+- A menu-bar-only app: `LSUIElement` is true, so there is no Dock icon and no main window.
+- Name "Eye of the Universe" (P24). Bundle identifier `local.eotu.wallpaper`. The identifier must never change, because the audio permission and login item are tied to it.
+- `NSAudioCaptureUsageDescription`: "Eye of the Universe listens to what your Mac is playing so the wallpaper can move with the music. Nothing is recorded or saved."
+- Single instance: a second launch exits immediately.
+- Command-line flags for development: `--selftest` (compile shaders, build pipelines, generate the distance field, exit with a status code), `--window` (render in an ordinary resizable window instead of the desktop), `--test-signal` (feed the analyser a synthetic signal instead of the tap).
+
+### 4.2 Wallpaper windows
+
+- One borderless window per display, keyed by `CGDirectDisplayID` (I09, P16).
+- Window level `CGWindowLevelForKey(.desktopWindow)`, which is behind the desktop icons.
+- Collection behaviour `[.canJoinAllSpaces, .stationary, .ignoresCycle]`, `ignoresMouseEvents = true`, opaque, black background, frame equal to `screen.frame`.
+- On `NSApplication.didChangeScreenParametersNotification`, the manager compares the current screens with its windows by display ID: it creates windows for new displays, closes windows for removed ones, and resizes the rest. `NSScreen` objects are never kept as identity.
+- What the window cannot cover: the lock screen, login window, Mission Control overview and the "Show Desktop" state all show the real macOS wallpaper, and the menu bar takes its tint from it. The saved still (4.16) is what makes these match (P10).
+
+### 4.3 Frame pacing and the scene clock
+
+- Each window's view owns a display link from `NSView.displayLink(target:selector:)`, with a preferred frame rate range fixed at 60 (P05). If the range is not honoured on a 120 Hz display, the fallback is to render only when the target timestamp has advanced by at least 1/60 s.
+- The scene exposes `advance(to: timestamp)`. It is monotonic and idempotent: it steps the simulation only if the timestamp is later than the scene's current time. This keeps displays with different refresh rates in step without a master display.
+- The time step is clamped to 1/20 s, so a gap (after being hidden, or after a stall) never produces a jump.
+
+### 4.4 Visibility
+
+- A display's wallpaper counts as visible when its window's `occlusionState` contains `.visible`, the screens are awake, the login session is active and the screen is not locked.
+- Signals used: `NSWindow.didChangeOcclusionStateNotification`, `NSWorkspace` `screensDidSleep` / `screensDidWake` and `sessionDidResignActive` / `sessionDidBecomeActive`, and the `com.apple.screenIsLocked` / `com.apple.screenIsUnlocked` distributed notifications. The last two are undocumented and are treated as extra hints only.
+- A hidden display's display link is paused (P09). When no display is visible for 2 seconds, audio capture stops too; it restarts when any display becomes visible. This is a suspension, not a pause: the playback state does not change and there is no rest-pose settle.
+- Stopping capture while hidden also removes the purple indicator and lets the Mac idle-sleep normally.
+- Whenever a window is created, resized or becomes visible while the app is paused, one rest-pose frame is drawn so the screen is never stale or blank.
+
+### 4.5 Playback state machine
+
+Pure logic in `EyeCore`, driven by events. "Restricted power" means on battery, or Low Power Mode on, or both. A "power change" is any change to either of those two facts.
+
+| State | Meaning |
+| --- | --- |
+| `running` | Animating and listening |
+| `pausedByUser` | The user chose Pause |
+| `pausedByPower` | The app paused itself because power is restricted |
+
+| Event | From | To | Source |
+| --- | --- | --- | --- |
+| Launch, power not restricted | none | `running` | P13 |
+| Launch, power restricted | none | `pausedByPower` | P13 |
+| Power change, now restricted | `running` | `pausedByPower` | I10, P14 |
+| Power change, now restricted | `pausedByUser` | `pausedByUser` | I12 |
+| Power change, now restricted | `pausedByPower` | `pausedByPower` | |
+| Power change, now unrestricted | `pausedByPower` | `running` | I12 |
+| Power change, now unrestricted | `pausedByUser` | `pausedByUser` | I12 |
+| Power change, now unrestricted | `running` | `running` | |
+| User chooses Pause | `running` | `pausedByUser` | I04 |
+| User chooses Resume | `pausedByUser` or `pausedByPower` | `running` | I10 |
+
+Notes:
+
+- The first row for "now restricted" applies even when the user had resumed by hand on battery: a manual resume lasts only until the next power change (P14). Turning Low Power Mode on while already on battery is a power change.
+- A resume on restricted power runs at full speed and frame rate. There is no reduced mode (I10).
+- A manual pause is not persisted. Every launch starts from the launch rows (P13).
+- Entering a paused state: the Director eases all values to the rest pose over about 1 s, one final frame is presented, then display links and audio capture stop (P12).
+- Leaving a paused state: capture and display links start, and the scene eases from the rest pose into live values over about half a second.
+
+### 4.6 Power monitor
+
+- Power source: `IOPSNotificationCreateRunLoopSource` for changes and `IOPSGetProvidingPowerSourceType` for the value. Anything other than "AC Power" counts as battery. A Mac with no battery reports AC.
+- Low Power Mode: `ProcessInfo.processInfo.isLowPowerModeEnabled` and `NSProcessInfoPowerStateDidChange`. The notification arrives off the main thread and is forwarded to it.
+- Both values are read once at launch, because only changes are notified.
+
+### 4.7 Audio capture
+
+Setup, in order:
+
+1. Translate the app's own PID to an audio object with `kAudioHardwarePropertyTranslatePIDToProcessObject`.
+2. Create `CATapDescription(stereoGlobalTapButExcludeProcesses: [own])`, private, with `muteBehavior = .unmuted`.
+3. `AudioHardwareCreateProcessTap`.
+4. Create a private aggregate device whose tap list contains the tap's UUID, with drift compensation on.
+5. Read the stream format from `kAudioTapPropertyFormat`. The sample rate follows the output device, so nothing is assumed about it.
+6. Create an IOProc with `AudioDeviceCreateIOProcIDWithBlock` and start the device. The system permission prompt appears on the first start.
+
+Teardown is strictly the reverse: stop, destroy the IOProc, destroy the aggregate device, destroy the tap.
+
+Behaviour to handle:
+
+- **No callbacks means silence.** On macOS 27 the IOProc fires only while something is playing. The analyser treats "no new samples for 150 ms" as silence.
+- **Rebuild triggers.** The whole chain is torn down and rebuilt when the default output device changes, when the tap's format changes, and after wake from sleep.
+- **Watchdog.** If the default output device reports that it is running (`kAudioDevicePropertyDeviceIsRunningSomewhere`) but the tap has delivered only zeros or nothing for 5 s, rebuild once. If it is still silent after that, raise the "can't hear audio" condition, which shows the warning line in the menu (P18). Denied permission looks exactly like this, since macOS reports denial as silence and offers no public way to query it.
+- **Multi-channel interfaces** can attenuate a global tap. The normaliser (4.8) absorbs this.
+
+Capture is started and stopped only by the playback controller: it runs when the state is `running` and at least one display is visible.
+
+### 4.8 Audio analysis
+
+All values below are starting points and are exposed in the tuning panel.
+
+- **Input.** Mono samples from the ring buffer (capacity 16 384 frames).
+- **Framing.** 2048-sample Hann window, 512-sample hop, real FFT through vDSP. At 48 kHz that is one analysis step every 10.7 ms. Band edges are computed from the actual sample rate.
+- **Raw features per hop.** Overall loudness (RMS in dB), and energy in three bands: bass 30 to 150 Hz, mid 150 to 2000 Hz, high 2000 to 12 000 Hz.
+- **Normalisation (P07).** Each feature is mapped to 0 to 1 against a slowly adapting reference: a running peak with a half-life of about 10 s, and a 30 dB window below it. A quiet track and a loud track therefore produce a similar range of motion, and the Mac's volume setting has no effect.
+- **Silence gate.** If loudness stays below about -65 dBFS for half a second, the output is flagged silent, all features fall to zero and the references are frozen, so a pause between tracks does not reset the adaptation and noise is never amplified.
+- **Envelopes.** Each feature is smoothed with a fast attack (about 15 ms) and a slower release (about 250 ms).
+- **Beat detection (P23).** Positive spectral flux in the bass band, compared with a threshold of 1.5 times the median flux of the last half second. A hit above the threshold emits a beat impulse with a strength from 0 to 1. A refractory period of 110 ms prevents double triggers. There is no tempo estimation.
+- **Drama.** A 0 to 1 value that rises only when loudness is in the top part of its recent range and beats are strong, with a slow release. It is what reserves heavy distortion for the biggest moments (I08).
+
+Output, once per frame: `level`, `bass`, `mid`, `high`, `beat` (strongest impulse since the last frame), `drama`, `isSilent`.
+
+Expected delay from sound to screen: about 10 to 20 ms for the tap, 11 ms for a hop and up to 17 ms for a frame, so under 60 ms.
+
+### 4.9 Director: from sound to motion
+
+The Director turns audio features into scene parameters using the tuning values. Every quantity is "idle floor plus audio-driven part", so idle and music are the same motion at different strengths (I02).
+
+| Driver | What it controls |
+| --- | --- |
+| `level` | Flow speed (particle speed, ray shimmer, wobble rate), wobble strength, glow brightness, ray length |
+| `bass` | Bulge of the centre, and the eye's overall breathing scale |
+| `beat` | Launches a shockwave ring, flashes the glow, fires a particle burst |
+| `high` | Particle emission rate, spark brightness, ray flicker |
+| `drama` | Raises the ceilings on warp strength and expansion from "calm" to "full" |
+| `isSilent` | Cross-fades everything to the idle floors over about 3 s |
+
+- **Speed is integrated, not multiplied.** Each moving quantity keeps a phase and adds `rate × dt` each frame, where the rate depends on `level`. Multiplying time by a changing speed would make the animation jump; integrating does not. This is how "faster when louder" is implemented (the original brief, I07).
+- **Shockwave rings (P01).** Up to four at once. Each has a launch time and strength, expands outward at a fixed speed and fades.
+- **Colour (I06).** The base hue is that of the artwork (about 262 degrees). The hue may move within about 15 degrees either side; brightness and saturation follow `level`. Flashes move toward pale lavender, not white.
+- **The eye never rotates** (P00).
+- **Rest pose.** The eye at rest size, undistorted, with a static soft glow, rays at their minimum and no particles. Used for pausing (P12) and for the saved still (P28).
+
+### 4.10 Scene state and coordinates
+
+- The scene is defined in eye-centred units: the origin is the centre of the eye's hole, and 1.0 is half the display's shorter side. Each display maps this to its own pixels and aspect ratio, so the eye is the same relative size everywhere.
+- The origin is placed at the exact centre of each display's full frame.
+- `SceneState` holds: the phases, the active rings, eye scale, bulge, wobble strength, glow, ray parameters, colour and the particle buffer.
+
+### 4.11 Distance field (P21)
+
+- At launch, the stencil PNG is loaded with ImageIO and its alpha channel extracted. Colour is ignored, which also discards the grey specks.
+- A signed distance field is computed with an exact Euclidean distance transform (the Felzenszwalb and Huttenlocher two-pass method), once for inside and once for outside. Partially transparent edge pixels shift the edge by a fraction of a pixel so the anti-aliasing in the source is preserved.
+- The result is an `r16Float` texture at the source resolution (1950 x 1698), holding distance in source pixels, sampled with linear filtering.
+- The eye's centre is stored as a constant beside the art, (946, 858), and checked by a test that finds the largest empty disc near the centroid.
+
+### 4.12 Renderer
+
+One `MTLDevice`. The distance field texture, particle buffer and pipeline states are shared; intermediate textures are per display.
+
+Per display, per frame:
+
+1. **Light pass**, half resolution, `r16Float`. Draws what the rays will be made from: a soft core light in the eye's hole, partly blocked by the warped eye shape, plus the eye's own emission.
+2. **Ray pass**, half resolution, `r16Float`. For each pixel, samples the light pass along the line toward the centre (32 samples by default) with a decay per step. This produces shafts through the gaps and along the spikes, following the artwork automatically (P02). A per-pixel jitter hides stepping.
+3. **Composite pass**, full resolution, into the drawable. Black background, plus the rays, plus a glow computed from the distance field so that it hugs the shape, plus the eye itself with an edge anti-aliased from the distance field, plus the particles as a second additive, instanced draw call. Colour is applied here.
+
+Details:
+
+- **Warp (P01).** A single shader function displaces the sampling position before the distance field is read: wobble (a few layers of flowing waves), ripples (a radial push at each ring's radius) and bulge (radial magnification near the centre). The light pass and the composite pass share it, so rays and eye always agree.
+- **Brightness (P06).** Output stays in standard dynamic range. A soft shoulder curve prevents hard clipping when effects add up.
+- **Colour space.** The layer is tagged Display P3 for a more vivid violet on the MacBook displays.
+- **Banding.** Dark gradients on black band easily. The drawable uses a 10-bit format (`bgr10a2Unorm`) where the layer accepts it, otherwise 8-bit, and the composite pass always dithers.
+- **Shader sources** are concatenated in a fixed order before compilation, because runtime compilation cannot `#include` other project files.
+
+**Quality levels (P25, P29).** If the measured cost exceeds the budget in section 7, effects are trimmed in this order: rays first (quarter resolution, then 16 samples), then the particle cap, then the glow. The eye itself is never simplified.
+
+### 4.13 Particles (P03, P22)
+
+- Simulated on the CPU, with a hard cap of 4096 and structure-of-arrays storage.
+- Sparks are born on a small ring around the eye's hole and travel outward with some angular jitter. Their speed follows the flow speed; they fade and die once past the furthest screen corner.
+- Emission rate follows `high`; a `beat` fires a burst.
+- The random number generator is seeded, so tests are deterministic.
+- The buffer is uploaded once per frame and drawn on every display.
+
+### 4.14 Menu
+
+Always shown:
+
+- A status line when relevant: "Paused: on battery power", "Paused: Low Power Mode", or the "can't hear audio" warning (P18).
+- Pause / Resume.
+- Start at Login (a checkmark toggle).
+- Audio Access…, which opens the Screen & System Audio Recording page of System Settings (P18).
+- Quit Eye of the Universe.
+
+Shown only while Option is held: Tuning…, Save Still Image…, Copy Diagnostics, and the version number.
+
+The icon is a simplified silhouette of the emblem as a template image, drawn dimmed while paused (P11).
+
+### 4.15 Tuning panel (P15)
+
+- A floating `NSPanel` whose sliders are generated from the `Tuning` type's parameter list, so adding a parameter needs no extra interface code.
+- Every number in sections 4.8, 4.9, 4.12 and 4.13 marked as a starting point is a parameter, along with the eye's rest size.
+- It also shows live meters for the audio features, the frame rate and the drawing time per frame, and can switch the analyser to the synthetic test signal.
+- Changes apply live and are saved to `~/Library/Application Support/Eye of the Universe/tuning.json` on that Mac.
+- "Copy as JSON" exports the values. Baking them in means pasting them into `Tuning.defaults` in the source, so the friend's copy starts with the tuned look. "Reset" returns to the baked defaults.
+- This is a development tool reached through a hidden item, not a settings screen (I12).
+
+### 4.16 Still image export (P10, P28)
+
+"Save Still Image…" renders the rest pose offscreen for each connected display at its native pixel size and saves one PNG per display into a folder the user chooses. The user then sets it as the macOS wallpaper in System Settings. The app never changes the system wallpaper itself.
+
+### 4.17 Diagnostics (P27)
+
+"Copy Diagnostics" puts a plain-text report on the clipboard:
+
+- App version, macOS version, Mac model.
+- Per display: pixel size, scale, refresh rate, drawable format, visible or not.
+- Playback state, power source, Low Power Mode.
+- Audio: tap state, stream format, callbacks per second, time since the last non-zero sample, peak level over the last 10 s, rebuild count.
+- Rendering: frame rate, average and worst CPU and GPU time per frame, current quality level.
+- Start at Login status, whether the app is in the Applications folder, and whether it is signed ad-hoc or with a certificate.
+- The app's own last 20 log lines.
+
+It contains no audio, no device names and no file paths, and nothing is sent anywhere.
+
+### 4.18 Start at login (I12)
+
+- Uses `SMAppService.mainApp`. The toggle reflects its real status.
+- On first launch the app registers itself once, since starting at login is the default. A flag in `UserDefaults` records that this was attempted, so a user who turns it off is not re-registered.
+- The app must be in the Applications folder and not running from a quarantined location. If it is not, the toggle is disabled and the menu explains why.
+
+### 4.19 Build, signing and packaging
+
+- **Build.** `swift build -c release`, with the output directory taken from `--show-bin-path`.
+- **Bundle.** `scripts/bundle.sh` creates `Eye of the Universe.app`: the binary in `Contents/MacOS`, the SwiftPM resource bundles in `Contents/Resources` (where the generated `Bundle.module` code looks first), `Info.plist` from the template, and an `.icns` made with `iconutil`.
+- **Sign (P20).** The user creates a self-signed certificate once in Keychain Access (Certificate Assistant, Identity Type "Self Signed Root", Certificate Type "Code Signing"), named "Eye of the Universe Signing". The script signs the inner resource bundles first, then the app with `--options runtime --timestamp=none`, never `--deep`, and finishes with `codesign --verify --strict`. If the certificate is missing, the script falls back to ad-hoc signing and prints a warning that the audio permission will be asked for again.
+- **Package.** `scripts/package.sh` makes a zip with `ditto -c -k --keepParent` containing the app and a read-me.
+- **Friend's read-me.** Unzip; drag the app into Applications; open it and dismiss the "Apple could not verify" message; go to System Settings, Privacy & Security, and choose "Open Anyway" (needs an administrator password or Touch ID); open it again; allow the audio prompt; hold Option on the menu, save the still image and set it as the wallpaper. A Terminal alternative, `xattr -dr com.apple.quarantine` on the app, is included in case "Open Anyway" misbehaves. This is repeated for each new version.
+- **Updates.** A new zip, sent the same way. With the certificate, the audio permission should carry over.
+
+## 5. Technical decisions
+
+| Log | Decision |
+| --- | --- |
+| P00 | The eye stays upright; the lights carry the motion |
+| P01 | Warp is shockwave ripples, liquid wobble and bulge; no glitch tearing |
+| P02 | Rays are shafts of light through the eye, following the artwork |
+| P03 | Particles stream outward from the centre |
+| P04 | The PNG's shape is a stencil; the app applies the colour |
+| P05 | 60 fps, including on 120 Hz displays |
+| P06 | Standard dynamic range; no HDR |
+| P07 | Follows the music, not the system volume |
+| P08 | All displays show the same animation in sync |
+| P09 | Drawing stops when the desktop is hidden |
+| P10 | The user sets a matching still as the macOS wallpaper by hand |
+| P11 | The menu bar icon is a small eye glyph |
+| P12 | Pausing settles to a rest pose |
+| P13 | Always starts running, except on restricted power |
+| P14 | Every switch to restricted power pauses again |
+| P15 | A hidden live tuning panel |
+| P16 | A window behind the desktop icons, public APIs only |
+| P17 | Core Audio process taps |
+| P18 | With no audio, idle and show a menu hint |
+| P19 | Command Line Tools only; no Xcode |
+| P20 | A self-signed certificate |
+| P21 | The eye is drawn from a distance field |
+| P22 | At most a few thousand particles |
+| P23 | Beats are reacted to, not predicted |
+| P24 | The app is named "Eye of the Universe" |
+| P25 | Moderate power use, never noisy |
+| P26 | The friend gets the finished app only |
+| P27 | A hidden Copy Diagnostics item |
+| P28 | The still is saved from the app on each Mac |
+| P29 | Rays are simplified first if over budget |
+| P30 | The filled-in details approved with the design |
+
+## 6. Risks and early verification
+
+Several facts this design leans on came from research, not from a test on this Mac. They are checked on the development Mac, with a bare-bones build, before the visuals are built. If a check fails in a way that conflicts with a logged decision, the choice goes back to the user.
+
+| # | What is unconfirmed | Why it matters | How to check | If it fails |
+| --- | --- | --- | --- | --- |
+| 1 | Tapped audio is taken before the system volume and mute | P07 depends on it | Play music, change the volume and mute, watch the level meter | Read the output volume and compensate; a muted Mac may have to idle, which conflicts with P07 |
+| 2 | A self-signed identity keeps the audio permission across rebuilds | P20 depends on it | Rebuild twice; confirm no new prompt and an identical `codesign -d -r-` | Accept repeated prompts, or reconsider a Developer account |
+| 3 | A self-signed certificate made in Keychain Access is usable by `codesign` without extra trust settings | The build script depends on it | Sign once and verify | Adjust the certificate's trust for code signing |
+| 4 | The purple indicator appears only while capturing and clears when capture stops | The user accepted it on that basis | Pause and resume while watching the menu bar | Document the real behaviour |
+| 5 | The desktop-level window sits behind icons, passes clicks to Finder, and behaves across Spaces, Stage Manager, Show Desktop and desktop widgets | P16 | Manual walkthrough | Adjust window level or collection behaviour |
+| 6 | `occlusionState` is reliable for a desktop-level window | P09 | Put an app full-screen, lock, sleep; confirm the frame counter stops | Add the app's own check on Space changes and window lists |
+| 7 | The display link honours a 60 fps range on a 120 Hz display | P05 | Measure the callback rate | Skip alternate frames |
+| 8 | `SMAppService` works for a self-signed app in Applications | I12 | Toggle, log out, log in | Fall back to a per-user launch agent |
+| 9 | Listening does not stop the Mac from idle-sleeping | Battery and sleep behaviour | `pmset -g assertions` with the display asleep | Covered by stopping capture when hidden (4.4) |
+| 10 | The tap survives output device changes, sample-rate changes and sleep | Robustness | Plug in headphones, connect Bluetooth, sleep and wake | Tune the rebuild triggers and watchdog |
+| 11 | Shader compilation and distance field generation are quick at launch | Launch feel | Time the self-test; target under half a second in total | Cache the distance field in Application Support |
+| 12 | A 10-bit drawable is accepted and dark gradients do not band | Look | Inspect the glow falloff on black | Stronger dithering |
+| 13 | The friend's Mac (M3 Pro, macOS 26.7.3, the same version as the development Mac): the Gatekeeper flow, the tap and drawing | P26 means this is found only at the end | The friend's first run, with Copy Diagnostics if anything is wrong | Fix and resend |
+| 14 | Behaviour on macOS 27 | Neither Mac runs it yet, so nothing here is verified on 27 | Deferred (C00): checked when the user updates the development Mac after the wallpaper is finished | Fix then, on the development Mac |
+
+Other accepted limits: without Xcode there is no Metal debugger or Instruments, so visual bugs are found by eye and cost is measured in-app (P19); and the M3 Pro's real performance is known only from the friend's diagnostics report.
+
+## 7. Evaluation criteria
+
+The project is done when all of the following hold.
+
+**Function**
+
+- The animation appears behind the desktop icons on every connected display, identical and in sync, and survives displays being connected, disconnected and rearranged.
+- It reacts to any audio the Mac plays. Loudness changes the speed, bass and beats drive the pulse, ripples and bulge, and higher sounds drive the particles.
+- Changing the Mac's volume does not change the animation.
+- In silence it idles gently, and it returns from idle within a moment of audio starting.
+- Sound and motion feel simultaneous: under 100 ms from a beat to its visible response.
+- Every row of the state table in 4.5 behaves as written, including starting paused on battery and pausing again on a second unplug.
+- Pausing settles to the rest pose in about a second; the paused screen is never blank or stale.
+- Start at Login, Audio Access…, Save Still Image… and Copy Diagnostics each work.
+- With audio permission denied, the wallpaper idles and the menu shows the warning line.
+
+**Look**
+
+- The eye stays upright, sharp at any size, and within the violet family.
+- It is calm in ordinary listening and dramatic only on the biggest moments.
+- No visible banding in the glow and no visible stepping in the rays.
+- The user signs off the tuned look, and the tuned values are baked in as defaults.
+
+**Performance (P25)**
+
+- While music plays: no fan noise over a 30-minute session, and GPU time of at most 2 ms per frame on the M5 Pro's built-in display at native resolution. This is a stand-in for "under a fifth of the graphics chip on the M3 Pro", assuming the M3 Pro is about half as fast; the real figure is read from the friend's diagnostics report.
+- CPU use of at most a few percent of one core while music plays.
+- While paused or hidden: no frames drawn, audio capture stopped, and effectively no CPU use.
+- A steady 60 fps with no dropped frames in normal use.
+
+**Robustness**
+
+- An eight-hour run with flat memory use.
+- Sleep and wake, locking, switching output device (speakers, headphones, Bluetooth) and switching Spaces all recover without a restart.
+- `swift test` passes. The tests cover: band and beat detection on synthetic signals, volume independence, silence handling, every transition of the state machine, distance field accuracy on known shapes and the eye-centre check, particle cap and determinism, Director output ranges and the rest pose, ring buffer wrap-around, and shader compilation with an offscreen render of the rest pose.
+
+**Delivery**
+
+- Every check in section 6 has been run on the development Mac and its outcome recorded.
+- The app is signed with the certificate, and a rebuild does not ask for the audio permission again.
+- The friend can open the app by following the read-me, grant audio access, and see it react to music on their Mac.

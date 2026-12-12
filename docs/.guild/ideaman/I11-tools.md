@@ -1,0 +1,3 @@
+# Tools: Swift, with Metal for the graphics
+
+The app is written in Swift and renders with Metal. The user confirmed this when it was put to them as an assumption; they did not propose or reason about it themselves. _Inferred_: the user only cares about the end result (see I00), and the app must be Mac-native (I04), capture system audio (I01) and animate smoothly on every display (I09). Swift and Metal are Apple's own tools for exactly this, give the most direct access to system audio and the GPU, and both target machines are Apple silicon on current macOS (I03), so nothing cross-platform is needed.

@@ -1,0 +1,99 @@
+# Eye of the Universe Roadmap
+
+Description: A music-reactive animated wallpaper for macOS that draws the Eye of the Universe behind the desktop icons.
+
+"Check N" refers to the numbered rows of the risk table in section 6 of `docs/PLAN.md`.
+
+## M1 — Foundations
+
+- [ ] 1. Swift package: `EyeCore`, `EyeRender`, `EyeOfTheUniverse` and their test targets; `swift test` runs
+- [ ] 2. Menu-bar-only app shell: no Dock icon, single instance, a menu with Quit
+- [ ] 3. `scripts/bundle.sh`: assemble `Eye of the Universe.app` with its Info.plist and resource bundles
+- [ ] 4. Signing: the user creates the certificate; the script signs with it, with an ad-hoc fallback (check 3)
+- [ ] 5. `--selftest`: compile a shader from bundled source and exit with a status code, covered by a test
+- [ ] 6. `README.md`: how to build, bundle, sign and run the app, and how the certificate is made
+
+## M2 — Platform proof
+
+- [ ] 1. Desktop windows: one black window per display behind the icons, following display changes (check 5)
+- [ ] 2. Metal view and frame pacing: a test pattern at 60 fps through the display link
+      (checks 7 and 12; shader compile time for check 11)
+- [ ] 3. Audio tap prototype with a raw level readout
+  - [ ] 3.1. Tap setup and teardown, the permission prompt and the level readout (checks 1 and 4)
+  - [ ] 3.2. The permission survives a rebuild signed with the certificate (check 2)
+  - [ ] 3.3. Output device and sample-rate changes, sleep and wake, idle sleep not blocked (checks 9 and 10)
+- [ ] 4. Visibility: frames stop under a full-screen app, on lock and on sleep (check 6)
+- [ ] 5. Start at Login through `SMAppService` from the Applications folder (check 8)
+- [ ] 6. Close-out: every check's outcome recorded in `docs/CHECKS.md`; any conflict with a logged
+      decision taken to the user
+
+## M3 — Listening
+
+- [ ] 1. Ring buffer between the audio thread and the main thread, with wrap-around tests
+- [ ] 2. Spectrum analysis: loudness and bass, mid and high band energies, tested on synthetic signals
+- [ ] 3. Normalisation, silence gate and envelopes; volume independence proven by a test
+- [ ] 4. Beat detection and the drama value, tested on click tracks and steady tones
+- [ ] 5. Production audio tap: rebuild triggers, watchdog and the "can't hear audio" condition
+- [ ] 6. Synthetic test signal (`--test-signal`) feeding the analyser without making sound
+
+## M4 — Drawing the eye
+
+- [ ] 1. Distance field from the stencil PNG, with accuracy and eye-centre tests; timed at launch
+      (completes check 11)
+- [ ] 2. Renderer skeleton and preview window (`--window`), drawing from a hand-set scene state
+- [ ] 3. The eye at rest: sharp, coloured, centred on its hole and scaled to each display, with an
+      offscreen render test
+- [ ] 4. Glow that hugs the shape
+- [ ] 5. Warp
+  - [ ] 5.1. Liquid wobble
+  - [ ] 5.2. Shockwave ripples, up to four rings at once
+  - [ ] 5.3. Bulge
+- [ ] 6. Rays: light pass and ray pass at half resolution, sharing the warp
+- [ ] 7. Particles: CPU simulation with a cap and seeded tests, drawn as additive sparks
+
+## M5 — Sound into motion
+
+- [ ] 1. `Tuning`: every tunable parameter with its range and baked default
+- [ ] 2. Scene clock: `advance(to:)`, a clamped time step and integrated phases
+- [ ] 3. Director
+  - [ ] 3.1. Loudness to flow speed, wobble, glow and ray length
+  - [ ] 3.2. Bass to bulge and breathing; beats to rings, flashes and bursts
+  - [ ] 3.3. Highs to particles and ray flicker; drama ceilings
+  - [ ] 3.4. Idle floors, the cross-fade around silence, and the rest pose
+  - [ ] 3.5. Colour within the violet family
+- [ ] 4. Live wallpaper: tap, analyser, Director and renderer joined on every display, in sync
+- [ ] 5. Tuning panel: generated sliders, live meters, test signal switch, save, reset and copy as JSON
+- [ ] 6. Sound-to-screen delay: timed in the app from samples arriving to the frame shown, and
+      displayed in the tuning panel
+
+## M6 — Wallpaper behaviour
+
+- [ ] 1. Playback state machine, with a test for every transition
+- [ ] 2. Power monitor: battery and Low Power Mode, read at launch and on every change
+- [ ] 3. Pause and resume: settle to the rest pose, stop drawing and listening, ease back in
+- [ ] 4. Visibility suspension: per-display pause, listening stops when nothing is visible, rest frame redraw
+- [ ] 5. Menu
+  - [ ] 5.1. Eye glyph icon, dimmed while paused; Pause/Resume; status lines
+  - [ ] 5.2. Audio Access… and the "can't hear audio" warning line
+  - [ ] 5.3. Start at Login toggle, on by default, with the Applications-folder guard
+  - [ ] 5.4. Option-only items: Tuning…, Save Still Image…, Copy Diagnostics and the version
+- [ ] 6. Save Still Image: the rest pose for each display at its native size
+- [ ] 7. Copy Diagnostics report
+- [ ] 8. App icon
+
+## M7 — Tuning and hardening
+
+- [ ] 1. Performance against the budget: drawing time per frame, a steady 60 fps, sound-to-screen
+      delay under 100 ms, near-zero cost when paused or hidden
+- [ ] 2. Quality levels, applied only if over budget: rays first, then particles, then glow
+- [ ] 3. Look tuning by the user in the panel; sign-off; tuned values baked in as defaults
+- [ ] 4. Robustness walkthrough: sleep and wake, lock, output device switches, Spaces, display hot-plug
+- [ ] 5. Soak: eight hours with flat memory; thirty minutes of music with no fan noise
+- [ ] 6. Evaluation: the function, look, performance and robustness criteria in PLAN section 7 checked off
+
+## M8 — Delivery
+
+- [ ] 1. `scripts/package.sh`: a zip of the app and the friend's read-me
+- [ ] 2. Install from the zip on the development Mac: Applications, login item, saved still set as wallpaper
+- [ ] 3. Hand over to the friend and first run on their Mac (check 13); fix and resend if needed
+- [ ] 4. Delivery criteria in PLAN section 7 met on both Macs
