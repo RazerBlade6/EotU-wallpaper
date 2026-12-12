@@ -1,0 +1,119 @@
+# Eye of the Universe
+
+A music-reactive animated wallpaper for macOS that draws the Eye of the Universe behind the desktop icons. It is a small native app, written in Swift and Metal, that lives in the menu bar.
+
+Status: the first milestone is done. The app is a signed menu-bar shell with a self-test; it does not draw a wallpaper or listen to audio yet. The design is in `docs/PLAN.md`, the steps are in `docs/ROADMAP.md`, and the outcomes of the platform checks are in `docs/CHECKS.md`.
+
+## Requirements
+
+- An Apple silicon Mac on macOS 26.
+- The Xcode Command Line Tools. Full Xcode is not needed.
+- The Swift 6.4.3 toolchain, managed by swiftly and pinned by `.swift-version`.
+- No third-party dependencies.
+
+The Command Line Tools' own Swift 6.4 can build the package, but its `swift test` cannot find the Swift Testing macro plugin unless given `-Xswiftc -plugin-path -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing`. The swiftly toolchain is therefore the standard one.
+
+Which Swift a shell picks up depends on its path. `swift --version` shows it: 6.4.3 is the swiftly one. `~/.swiftly/bin/swift` always names the swiftly one explicitly.
+
+## Build and test
+
+```
+swift build
+swift test
+```
+
+`swift build` makes a debug build. `swift test` runs the tests, which use Swift Testing; there is no XCTest on this setup.
+
+```
+swift run EyeOfTheUniverse
+```
+
+This runs the bare binary as a menu-bar app straight from the build folder. It keeps running until quit from its menu, so the command returns only then.
+
+```
+swift run EyeOfTheUniverse --selftest
+```
+
+This compiles the bundled shaders and exits. On success it exits with status 0 and prints a `selftest: passed (...)` line. On failure it exits with status 1 and prints a `selftest: failed: ...` line on standard error. It works while the app is running and shows no menu-bar item.
+
+## Bundle and sign
+
+```
+scripts/bundle.sh
+```
+
+This can be run from any directory. In order, it:
+
+1. builds a release build;
+2. creates `build/Eye of the Universe.app` afresh, from the binary, `support/Info.plist` and the SwiftPM resource bundles (in `Contents/Resources`);
+3. signs the app and verifies the signature;
+4. runs the assembled app's `--selftest`;
+5. prints the app's path as its last line.
+
+`build/` is git-ignored.
+
+Signing uses the certificate named "Eye of the Universe Signing", with the hardened runtime. Making that certificate is described in [Making the certificate](#making-the-certificate).
+
+- If no certificate with that name exists, the script prints a warning and signs ad-hoc instead. An ad-hoc signed app runs, but its identity changes with every build, so macOS will ask for the audio permission again after every rebuild (this will matter once the app captures audio).
+- If the certificate exists but signing with it fails, the script stops with an error rather than falling back.
+
+Two environment variables change its behaviour:
+
+- `SWIFT=...` chooses the Swift to build with. By default the script uses `~/.swiftly/bin/swift` when it exists, otherwise `swift` on the path.
+- `SIGN_IDENTITY=...` names a different certificate. `SIGN_IDENTITY=-` signs ad-hoc on purpose.
+
+To inspect a signature:
+
+```
+codesign -dv --verbose=2 "build/Eye of the Universe.app"
+codesign --verify --strict --verbose=2 "build/Eye of the Universe.app"
+```
+
+The version number is edited directly in `support/Info.plist` (`CFBundleShortVersionString` and `CFBundleVersion`). The bundle identifier is `local.eotu.wallpaper` and must never change, because the audio permission and the login item are tied to it.
+
+## Run
+
+```
+open "build/Eye of the Universe.app"
+```
+
+There is no Dock icon and no window. An eye icon appears in the menu bar (a placeholder system symbol for now); its menu has "Quit Eye of the Universe".
+
+Only one instance runs at a time. A second launch exits immediately with status 0 and the message "Eye of the Universe is already running." This also holds between the bare binary and the bundled app, because the guard is a lock file, `~/Library/Application Support/Eye of the Universe/instance.lock`.
+
+## Making the certificate
+
+Do this once on each Mac that builds the app. A Mac that only runs a copy of the app does not need it. These steps were followed successfully on macOS 26.7.3.
+
+1. Open Keychain Access. On macOS 26 it is not in the Utilities folder; it is at `/System/Library/CoreServices/Applications/Keychain Access.app`. Use Spotlight, or run `open "/System/Library/CoreServices/Applications/Keychain Access.app"`. If macOS offers the Passwords app instead, choose to open Keychain Access.
+2. In the menu bar, choose Keychain Access ▸ Certificate Assistant ▸ Create a Certificate…
+3. On the first screen, set Name to `Eye of the Universe Signing` (exactly; the script looks it up by name), Identity Type to "Self Signed Root" and Certificate Type to "Code Signing", and tick "Let me override defaults".
+4. Continue past the warning about creating a self-signed certificate.
+5. On the Certificate Information screen, leave the serial number and set the validity period to 3650 days. The default is 365. An expired certificate cannot sign, and a replacement certificate is a different identity, so macOS would ask for the audio permission again.
+6. On the personal details screen, note that the name and email address shown are embedded in the certificate, and the certificate is embedded in every app signed with it, including copies given to someone else. Clear the email field if it should not be included.
+7. Continue through the remaining screens without changing anything, keep the keychain as "login" on the last one, and create the certificate.
+
+Then check it:
+
+```
+security find-identity -p codesigning
+```
+
+It should list "Eye of the Universe Signing" with the note `CSSMERR_TP_NOT_TRUSTED`. That note is expected for a self-signed certificate, and signing works anyway; do not change the certificate's trust settings. The valid-only form of the command, with `-v`, does not list it.
+
+- Create it only once. Two certificates with the same name make signing fail as ambiguous.
+- The first time `scripts/bundle.sh` signs with it, macOS shows a dialog asking to let `codesign` use the key. Enter the login password and choose "Always Allow".
+- Recreating the certificate later changes the app's identity, so macOS will treat the next build as a different app for the audio permission.
+
+## Repository layout
+
+- `Sources/EyeCore`: pure logic.
+- `Sources/EyeRender`: the Metal renderer, and the `.metal` shader sources under `Shaders/`.
+- `Sources/EyeOfTheUniverse`: the app.
+- `Tests/`: the tests.
+- `scripts/bundle.sh`: bundles and signs the app.
+- `support/Info.plist`: the app's Info.plist.
+- `images/`: source artwork.
+- `docs/`: the design, the roadmap and the check outcomes.
+
+Two rules, because breaking them breaks the build. Every `.metal` file must live in `Sources/EyeRender/Shaders/`: this setup has no Metal shader compiler, so shaders are compiled at launch from source. And no test may import XCTest.
