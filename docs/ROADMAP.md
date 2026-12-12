@@ -6,7 +6,7 @@ Description: A music-reactive animated wallpaper for macOS that draws the Eye of
 
 ## M1 — Foundations
 
-- [ ] 1. Swift package: `EyeCore`, `EyeRender`, `EyeOfTheUniverse` and their test targets; `swift test` runs
+- [x] 1. Swift package: `EyeCore`, `EyeRender`, `EyeOfTheUniverse` and their test targets; `swift test` runs
 - [ ] 2. Menu-bar-only app shell: no Dock icon, single instance, a menu with Quit
 - [ ] 3. `scripts/bundle.sh`: assemble `Eye of the Universe.app` with its Info.plist and resource bundles
 - [ ] 4. Signing: the user creates the certificate; the script signs with it, with an ad-hoc fallback (check 3)

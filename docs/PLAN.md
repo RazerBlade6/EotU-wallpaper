@@ -30,7 +30,8 @@ This section is the technical design produced by the planner. The idea above is 
 | A swiftly-managed Swift 6.4.3 toolchain was installed during planning, and `.swift-version` in the project root pins it. It uses the same Command Line Tools SDKs. | Checked directly |
 | There are no code-signing identities on the development Mac. | Checked directly |
 | macOS has no public live-wallpaper API. The Wallpaper frameworks in the 27 SDK are private. | Research |
-| A full build, test, bundle, sign and run cycle works without Xcode. Building, the shader self-test and `swift test` pass with both the Command Line Tools Swift 6.4 and the swiftly Swift 6.4.3; bundling and signing were exercised with the former. | Spike, run on this Mac |
+| A full build, test, bundle, sign and run cycle works without Xcode. Building and the shader self-test pass with both the Command Line Tools Swift 6.4 and the swiftly Swift 6.4.3; bundling and signing were exercised with the former. | Spike, run on this Mac |
+| `swift test` passes as it is with the swiftly Swift 6.4.3. With the Command Line Tools Swift 6.4 it fails to find the Swift Testing macro plugin unless given `-Xswiftc -plugin-path -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing`. | Checked directly at M1.1 |
 | The PNG is 1950 x 1698; 94.9% transparent; 93.5% of opaque pixels are one purple (about `#6644AA`); 3.1% are grey speckle artefacts. | Measured |
 | The eye's central hole is centred at about (946, 858) px with a radius of about 69 px. The image centre is (975, 849), so the hole, not the image centre, is the eye's true centre. | Measured |
 | The SVG is a 182-path auto-trace with the same flaws and is not used. | Measured |
@@ -45,7 +46,7 @@ This section is the technical design produced by the planner. The idea above is 
 
 | Concern | Choice |
 | --- | --- |
-| Language | Swift 6, Swift 6 language mode with strict concurrency. Either installed toolchain may be used (Command Line Tools 6.4, or swiftly 6.4.3 as pinned by `.swift-version`); the build does not depend on which |
+| Language | Swift 6, Swift 6 language mode with strict concurrency. The swiftly 6.4.3 toolchain pinned by `.swift-version` is the standard one. The Command Line Tools 6.4 also builds the package, but its `swift test` needs an extra flag (see 1.2) |
 | Third-party dependencies | None |
 | App framework | AppKit: `NSApplication` delegate, `NSStatusItem` menu, `NSWindow`, `NSPanel` |
 | Rendering | Metal, through a `CAMetalLayer`-backed `NSView` per display |
@@ -60,7 +61,7 @@ This section is the technical design produced by the planner. The idea above is 
 | Persistence | `UserDefaults` for flags; a JSON file in Application Support for tuning values |
 | Logging | `os.Logger`; no network use and no telemetry |
 | Build | Swift Package Manager, plus `scripts/bundle.sh` to assemble the `.app` (P19) |
-| Tests | Swift Testing (`import Testing`), run with `swift test` |
+| Tests | Swift Testing (`import Testing`), run with `swift test` from the swiftly toolchain |
 | Signing | `codesign` with a self-signed certificate, hardened runtime (P20) |
 | Distribution | A zip made with `ditto`, handed over directly (I12) |
 
