@@ -227,7 +227,7 @@ Capture is started and stopped only by the playback controller: it runs when the
 
 All values below are starting points and are exposed in the tuning panel.
 
-- **Input.** Mono samples from the ring buffer (capacity 16 384 frames).
+- **Input.** Mono samples from the ring buffer (capacity 16 384 frames, about 341 ms at 48 kHz; built at M3.1). When the buffer is full the audio thread drops the newest samples and counts them, so it never touches unread data. The reader treats a rise in the dropped count as a break in the stream: it discards what is buffered and restarts its analysis window.
 - **Framing.** 2048-sample Hann window, 512-sample hop, real FFT through vDSP. At 48 kHz that is one analysis step every 10.7 ms. Band edges are computed from the actual sample rate.
 - **Raw features per hop.** Overall loudness (RMS in dB), and energy in three bands: bass 30 to 150 Hz, mid 150 to 2000 Hz, high 2000 to 12 000 Hz.
 - **Normalisation (P07).** Each feature is mapped to 0 to 1 against a slowly adapting reference: a running peak with a half-life of about 10 s, and a 30 dB window below it. A quiet track and a loud track therefore produce a similar range of motion, and the Mac's volume setting has no effect.
