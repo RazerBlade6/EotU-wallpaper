@@ -189,12 +189,20 @@ No check failed in a way that conflicts with a logged decision, so no choice wen
 
 ## Check 11: shader compilation and distance field generation are quick at launch
 
-**Outcome: shader compilation is quick; the check is completed at M4.1, when distance field generation is timed**, on 2026-12-13, at M2.2. This entry covers the shader part only. The target is under half a second in total.
+**Outcome: passed**, on 2026-12-14, at M4.1, completing the check begun on 2026-12-13, at M2.2. The target is under half a second in total. The worst case seen was about 55 ms: a cold shader compile (26.9 ms) plus the distance field (28.0 ms). The fallback (caching the distance field in Application Support) is not needed.
 
 - Run on the development Mac. At this point the shader sources are `Fullscreen.metal` and `TestPattern.metal` only; they will grow.
 - Warm, which is the usual launch because Metal caches compiled shaders: 0.3 to 0.4 ms, over six runs of `--selftest`.
 - Cold: 41.4 ms on the first `--selftest` after the shader source changed.
 - Measured separately, with the cache defeated by a unique comment in the source: 24.0 and 32.4 ms for the first compile in a fresh process, and 4.2 to 5.1 ms for later uncached compiles in the same process.
+
+M4.1 measurements, on the development Mac (M5 Pro, macOS 26.7.3):
+
+- Method: the app was assembled and signed with the certificate by `scripts/bundle.sh`, and the bundled binary's `--selftest` was run. The self-test now also loads the stencil, builds the distance field and makes its texture.
+- Six consecutive runs, shaders warm: shaders compiled in 0.3 ms each time; distance field made in 27.7 to 27.9 ms (decode 9.7 to 9.9 ms, transform 16.5 to 16.8 ms, texture 1.2 to 1.4 ms).
+- The first run after the rebuild, inside `scripts/bundle.sh`: shaders 1.0 ms, distance field 37.2 ms (decode 15.4, transform 20.4, texture 1.3).
+- A copy of the app moved to another folder, run with the repository's `.build` folder temporarily renamed so that only the app's own bundles could be found: passed. Shaders compiled in 26.9 ms (a cold compile, since the copy is at a new path) and the distance field was made in 28.0 ms (decode 10.0, transform 16.7, texture 1.3). The stencil was found inside the app bundle.
+- Not checked: the timing is from the self-test in a fresh process, not yet from the real launch path, which arrives with M4.2 and M4.3. The shader sources are still only `Fullscreen.metal` and `TestPattern.metal` and will grow through M4, so the shader half should be looked at again once the real shaders exist. Measured on the development Mac only.
 
 ## Check 12: a 10-bit drawable is accepted and dark gradients do not band
 
@@ -256,7 +264,7 @@ Things found or left open during M2, grouped by the step that closes them.
 
 - M3.5.1 (production audio tap, first part): closed. The tap stays on the main thread and is started only once the wallpaper has drawn, and the first-run prompt was seen with the wallpaper behind it (see the M3.5.1 live check). This was the item "build the tap off the main thread, or at least after the windows are up" from check 2.
 - M3.5.2 (rebuild triggers and the watchdog): closed. The watchdog treats zeros with the output device idle as the normal silent case. All three rebuild triggers were kept, because other kinds of output device (USB, HDMI or DisplayPort, AirPlay, multi-channel interfaces) are untried and a rebuild costs about a second. The "tap format changed" trigger and a failed rebuild have still never been seen live (see the M3.5.2 live check).
-- M4.1: time distance field generation, to complete check 11 (target: under half a second in total with shader compilation).
+- M4.1 (distance field): closed. Generation was timed in the self-test, at about 28 ms; the worst total seen, with a cold shader compile, was about 55 ms, against the target of under half a second (check 11). Still to look at again, once the real shaders exist and the field is generated in the launch path (M4.2 and M4.3): the shader half and the launch-path timing.
 - M6.4 (visibility suspension):
   - Stopping capture when nothing is visible is now a requirement for the Mac to idle-sleep, not only a saving (check 9). Until it is built, the development build keeps the Mac awake for as long as it is listening.
   - Confirm then that the Mac does idle-sleep with capture stopped; that was never observed directly.

@@ -41,7 +41,7 @@ Description: A music-reactive animated wallpaper for macOS that draws the Eye of
 
 ## M4 — Drawing the eye
 
-- [ ] 1. Distance field from the stencil PNG, with accuracy and eye-centre tests; timed at launch
+- [x] 1. Distance field from the stencil PNG, with accuracy and eye-centre tests; timed at launch
       (completes check 11)
 - [ ] 2. Renderer skeleton and preview window (`--window`), drawing from a hand-set scene state
 - [ ] 3. The eye at rest: sharp, coloured, centred on its hole and scaled to each display, with an

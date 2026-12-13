@@ -81,16 +81,16 @@ Sources/
     Visibility                The rule for when a display's wallpaper is visible (M2.4)
     Scene/                    Tuning, Director, SceneState, ParticleSystem
     Playback/                 PlaybackStateMachine
-    Art/                      DistanceField
+    Art/                      AlphaMask, DistanceField, EyeArt (the stencil's size, the eye's centre and hole radius)
   EyeRender/                  Metal renderer.
-    Renderer, ShaderLibrary
+    Renderer, ShaderLibrary, DistanceFieldTexture
     TestPatternRenderer       Temporary test pattern, replaced by the real renderer at M4
     Shaders/                  .metal source files, declared as .copy("Shaders")
   EyeOfTheUniverse/           Executable. AppKit shell and system integration.
     main, AppDelegate, InstanceLock, SelfTest, WallpaperWindowManager, MetalView, AudioTap, TestSignalTap,
     ListeningController (temporary until M6; holds the rebuild policy and the watchdog), DeferredStart, PowerMonitor, VisibilityMonitor, PlaybackController, StatusMenu,
-    TuningPanel, StillExporter, Diagnostics, LoginItem
-    Resources/                Eye stencil PNG, menu bar glyph
+    TuningPanel, StillExporter, Diagnostics, LoginItem, EyeStencil
+    Resources/                Eye stencil PNG (a copy of images/eye-of-the-universe.png, guarded by a test), menu bar glyph; declared as .copy("Resources")
 Tests/
   EyeCoreTests/
   EyeRenderTests/
@@ -134,7 +134,7 @@ Per frame, on the first display link callback for a given timestamp: drain the r
 - `NSAudioCaptureUsageDescription`: "Eye of the Universe listens to what your Mac is playing so the wallpaper can move with the music. Nothing is recorded or saved."
 - Single instance: a second launch exits immediately, with status 0. The guard is an exclusive file lock on `instance.lock` in `~/Library/Application Support/Eye of the Universe/`, so it covers the bare binary and the bundled app alike, and a crash leaves no stale lock. If the lock file cannot be opened, the app runs without the guard.
 - The app sets the accessory activation policy in code as well, so the bare binary has no Dock icon either.
-- Command-line flags for development: `--selftest` (compile shaders, build pipelines, generate the distance field, exit with a status code: 0 for a pass, 1 for a failure; it runs before the single-instance check and creates no menu-bar item, so it works while the wallpaper is running; from M1.5 it compiles the bundled shaders, and later steps add the rest), `--window` (render in an ordinary resizable window instead of the desktop), `--test-signal` (feed the analyser a synthetic signal instead of the tap; it starts by itself once the wallpaper has drawn, makes no sound, and never touches Core Audio, so there is no permission prompt and no recording indicator), `--stats` (print one line per display about once a second to standard output: callback and frame rates, intervals and drawable format; while listening, it also prints `audio:` lines: the captured level and the analysed features with the beats counted, once a second, output device events and rebuilds, and the "can't hear audio" condition being raised and cleared), `--listen` (start listening at launch, once the wallpaper has drawn; for use through `open`, because macOS raises the permission prompt against whatever launched the process), `--no-rebuild` (print the rebuild triggers but leave the tap as it is; for trials only), `--no-suspend` (print the visibility signals and the hidden and visible changes but pause no display link; for trials only). `--stats` also prints `visibility:` lines: each signal, and each display's change to hidden or visible with its reason and frames drawn. It also prints `login item:` lines: the status and location at launch, and each register, unregister or failure.
+- Command-line flags for development: `--selftest` (compile shaders, build pipelines, generate the distance field, exit with a status code: 0 for a pass, 1 for a failure; it runs before the single-instance check and creates no menu-bar item, so it works while the wallpaper is running; from M1.5 it compiles the bundled shaders, and since M4.1 it also generates the distance field and its texture; later steps add the rest), `--window` (render in an ordinary resizable window instead of the desktop), `--test-signal` (feed the analyser a synthetic signal instead of the tap; it starts by itself once the wallpaper has drawn, makes no sound, and never touches Core Audio, so there is no permission prompt and no recording indicator), `--stats` (print one line per display about once a second to standard output: callback and frame rates, intervals and drawable format; while listening, it also prints `audio:` lines: the captured level and the analysed features with the beats counted, once a second, output device events and rebuilds, and the "can't hear audio" condition being raised and cleared), `--listen` (start listening at launch, once the wallpaper has drawn; for use through `open`, because macOS raises the permission prompt against whatever launched the process), `--no-rebuild` (print the rebuild triggers but leave the tap as it is; for trials only), `--no-suspend` (print the visibility signals and the hidden and visible changes but pause no display link; for trials only). `--stats` also prints `visibility:` lines: each signal, and each display's change to hidden or visible with its reason and frames drawn. It also prints `login item:` lines: the status and location at launch, and each register, unregister or failure.
 
 ### 4.2 Wallpaper windows
 
@@ -277,10 +277,12 @@ The Director turns audio features into scene parameters using the tuning values.
 
 ### 4.11 Distance field (P21)
 
-- At launch, the stencil PNG is loaded with ImageIO and its alpha channel extracted. Colour is ignored, which also discards the grey specks.
-- A signed distance field is computed with an exact Euclidean distance transform (the Felzenszwalb and Huttenlocher two-pass method), once for inside and once for outside. Partially transparent edge pixels shift the edge by a fraction of a pixel so the anti-aliasing in the source is preserved.
-- The result is an `r16Float` texture at the source resolution (1950 x 1698), holding distance in source pixels, sampled with linear filtering.
-- The eye's centre is stored as a constant beside the art, (946, 858), and checked by a test that finds the largest empty disc near the centroid.
+- The stencil PNG is loaded with ImageIO and its alpha channel extracted (`AlphaMask`). Colour is ignored, which also discards the grey specks. `EyeStencil` loads the copy bundled in the app and rejects one that is missing, of the wrong size or blank. The field is built off the main thread at launch once the renderer exists (M4.2 and M4.3); until then only `--selftest` builds it.
+- Values are signed distances in source pixels from each pixel's centre to the edge, positive outside the shape and negative inside. The edge is where coverage is one half, so the anti-aliasing in the source is preserved to a fraction of a pixel.
+- Two exact nearest-pixel transforms (the Felzenszwalb and Huttenlocher two-pass method), one to the nearest covered pixel and one to the nearest uncovered pixel, run in parallel over columns and rows. Each value is then refined over the 5 x 5 window around the nearest pixel, using those pixels' coverage; this is what places the edge to a fraction of a pixel.
+- The result is an `r16Float` texture at the source resolution (1950 x 1698), holding distance in source pixels, sampled with linear filtering (`DistanceFieldTexture`: half floats through vImage, shared storage, one mip level).
+- The eye's centre, (946, 858), and the hole's radius, 69, are constants in `EyeArt`, in source pixels with the origin at the top-left corner. A test finds the largest empty disc within 200 px of the stencil's coverage-weighted centroid and allows the centre to be 3 px and the radius 1 px from the constants. It found a disc centred on (944.5, 859.5) with radius 69.15 px: 2.1 px and 0.15 px away. The hole is not a perfect circle, so the constants from this plan were kept.
+- Measured accuracy in the tests: within 0.002 px (the 8-bit rounding) on axis-aligned edges; at most 0.24 px on discs and a ring, with an RMS of about 0.05 px within 2 px of the edge; at most 0.14 px on slanted straight edges; at most 0.34 px at the corners of a box.
 
 ### 4.12 Renderer
 

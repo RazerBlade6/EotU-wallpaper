@@ -34,7 +34,7 @@ This runs the bare binary as a menu-bar app straight from the build folder. It k
 swift run EyeOfTheUniverse --selftest
 ```
 
-This compiles the bundled shaders, builds the test pattern pipeline and exits. On success it exits with status 0 and prints a `selftest: passed (...)` line. On failure it exits with status 1 and prints a `selftest: failed: ...` line on standard error. It works while the app is running and shows no menu-bar item.
+This compiles the bundled shaders, builds the test pattern pipeline, loads the bundled eye stencil, builds its distance field and the texture for it, and exits. On success it exits with status 0 and prints a `selftest: passed (...)` line, which gives the time taken by each part, for example `selftest: passed (shaders compiled in 0.3 ms; distance field made in 27.7 ms: decode 9.9, transform 16.6, texture 1.3)`. On failure it exits with status 1 and prints a `selftest: failed: ...` line on standard error. It works while the app is running and shows no menu-bar item.
 
 ## Bundle and sign
 
