@@ -1,6 +1,29 @@
 # Check outcomes
 
-The outcome of each numbered check in the risk table in section 6 of `docs/PLAN.md`, run on the development Mac (M5 Pro, macOS 26.7.3). Checks are added here as they are run; M2.6 closes out the rest.
+The outcome of each numbered check in the risk table in section 6 of `docs/PLAN.md`, run on the development Mac (M5 Pro, macOS 26.7.3). M2.6 closed out the milestone: the summary below gives every check's standing, and the last section lists what is carried forward.
+
+## Summary after M2
+
+This table was drawn up at M2.6 on 2026-12-13. The detail is in each check's section below.
+
+| Check | Outcome | Step | Still open |
+| --- | --- | --- | --- |
+| 1 | Passed | M2.3.1 | Nothing |
+| 2 | Passed | M2.3.2 | A zip sent to the friend (check 13) |
+| 3 | Passed | M1.4 | Nothing |
+| 4 | Passed | M2.3.1 | Nothing |
+| 5 | Passed, with one accepted limitation (widget adding and moving) | M2.1, with a further look at M2.6 | External display and hot-plug (M7.4) |
+| 6 | Passed | M2.4 | A second display; the screen saver; fast user switching (M6.4, M7.4) |
+| 7 | Passed | M2.2 | Nothing |
+| 8 | Passed | M2.5 | Staying off across a log-out; surviving an update (M6.5.3) |
+| 9 | Failed; the planned fallback applies | M2.3.3 | The fallback itself (M6.4) |
+| 10 | Passed | M2.3.3 | Other kinds of output device; the keep-or-drop decision on rebuild triggers (M3.5) |
+| 11 | Shader half quick; not complete | M2.2 | Distance field timing (M4.1) |
+| 12 | Passed | M2.2 | Nothing |
+| 13 | Not run, by design | The friend's first run | All of it |
+| 14 | Not run, deferred | After the user updates to macOS 27 | All of it |
+
+No check failed in a way that conflicts with a logged decision, so no choice went back to the user. Check 9 is the only failure, and its fallback (stopping capture when nothing is visible) was already in the plan. The limitation in check 5 was accepted by the user when it was found.
 
 ## Check 1: tapped audio is taken before the system volume and mute
 
@@ -72,6 +95,7 @@ The outcome of each numbered check in the risk table in section 6 of `docs/PLAN.
 - Front to back around it: Finder's desktop-icon window at -2147483603, the app's window at -2147483623, a Dock window at -2147483624, the Wallpaper window at -2147483625. So it sits behind the icons and in front of the real wallpaper.
 - The walkthrough passed for each of: icons staying visible on top of the black; clicks reaching Finder (selecting an icon, drag-selecting on empty desktop, right-clicking empty desktop); Spaces; Show Desktop; Stage Manager; a desktop widget, which renders above the black and responds to clicks once placed; a full-screen app; and Quit, after which the normal wallpaper returns.
 - Limitation: while a widget is being added or moved, macOS shows the real wallpaper behind it instead of the black window. This was accepted on 2026-12-13 as a minor issue. It is in the same class as the lock screen and Mission Control, which also show the real wallpaper, so the saved still that is set as the macOS wallpaper (PLAN 4.16, decision P10) is what will make it match.
+- A further look at M2.6, on 2026-12-13: with Show Desktop triggered, the wallpaper window stayed in place behind the icons. The user saw the test pattern, with its dot still moving, not the real macOS wallpaper. The app logged no visibility signal during it and kept drawing. So Show Desktop is not one of the states that show the real wallpaper.
 - Not checked: connecting and disconnecting an external display, and changing resolution or arrangement, because no external display was to hand. The display-matching logic is covered by unit tests only so far. It remains to be checked on real hardware; the robustness walkthrough at M7.4 includes display hot-plug.
 - No change to the window level or collection behaviour was needed.
 
@@ -181,3 +205,31 @@ The outcome of each numbered check in the risk table in section 6 of `docs/PLAN.
 - The test pattern's glow fading to black was inspected, with the left half undithered and the right half dithered by about one least-significant bit of a 10-bit channel. No banding or other artefacts were seen on either half, and no difference between the halves.
 - So 10-bit alone was enough on this display for this gradient. The plan's rule that the composite pass always dithers (PLAN 4.12) is left as it is.
 - The format is a fixed constant in `MetalView`, not probed at run time, because there is no public way to ask a layer whether it accepts a format.
+
+## Check 13: the friend's Mac (M3 Pro, macOS 26.7.3, the same version as the development Mac): the Gatekeeper flow, the tap and drawing
+
+**Outcome: not run yet.** By design it is found only at the end (P26): the friend's first run, with Copy Diagnostics if anything is wrong. It will cover the Gatekeeper flow, the tap and drawing on the friend's Mac, and also what M2 could only show on the development Mac: the audio permission carrying over between versions sent as a zip (check 2 covered rebuilds in place only), and Start at Login on a second Mac (check 8).
+
+## Check 14: behaviour on macOS 27
+
+**Outcome: not run yet; deferred** (C00). Neither Mac runs macOS 27. It is checked when the user updates the development Mac after the wallpaper is finished. One thing already known to differ, from PLAN 4.7: on macOS 27 the IOProc is expected to fire only while something is playing, whereas on 26.7.3 it keeps firing with zeros.
+
+## Carried forward from M2
+
+Things found or left open during M2, grouped by the step that closes them.
+
+- M3.5 (production audio tap):
+  - Build the tap off the main thread, or at least after the windows are up: the first start blocks its thread until the permission prompt is answered (check 2).
+  - On macOS 26.7.3 the IOProc keeps firing with all-zero buffers when nothing plays, which the watchdog has to treat as the normal silent case (check 1).
+  - Decide whether to keep the rebuild triggers: on the development Mac the tap followed device switches and woke from sleep without being rebuilt (check 10). The "tap format changed" trigger and the retry after a failed rebuild have never been seen live. Other kinds of output device (USB, HDMI or DisplayPort, AirPlay, multi-channel interfaces) are untried.
+- M4.1: time distance field generation, to complete check 11 (target: under half a second in total with shader compilation).
+- M6.4 (visibility suspension):
+  - Stopping capture when nothing is visible is now a requirement for the Mac to idle-sleep, not only a saving (check 9). Until it is built, the development build keeps the Mac awake for as long as it is listening.
+  - Confirm then that the Mac does idle-sleep with capture stopped; that was never observed directly.
+  - Decide whether the two undocumented lock notifications stay as a condition or become log-only: occlusion alone covered lock in every trial (check 6).
+  - Per-display suspension with more than one display is covered by unit tests only.
+- M6.5.3 (Start at Login toggle): registering by default at first launch is not built yet. Still unchecked: that it stays off across a log-out, that the registration survives the app being replaced by a newer build, and the needs-approval path (check 8).
+- M7.1 (performance): the built-in display runs in a scaled mode, so the drawable is 3600 x 2338 pixels, larger than the panel's native size, which is 3024 x 1964: about 42% more pixels (PLAN section 1.2).
+- M7.4 (robustness walkthrough): connecting and disconnecting an external display, resolution and arrangement changes (check 5); the screen saver and fast user switching (check 6).
+- At the end: checks 13 and 14.
+- Accepted, with no step: while a widget is being added or moved macOS shows the real wallpaper (check 5); a window covering the desktop and Mission Control raise no visibility signal, so the wallpaper keeps drawing behind them (check 6).

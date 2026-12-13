@@ -24,7 +24,7 @@ Description: A music-reactive animated wallpaper for macOS that draws the Eye of
   - [x] 3.3. Output device and sample-rate changes, sleep and wake, idle sleep not blocked (checks 9 and 10)
 - [x] 4. Visibility: frames stop under a full-screen app, on lock and on sleep (check 6)
 - [x] 5. Start at Login through `SMAppService` from the Applications folder (check 8)
-- [ ] 6. Close-out: every check's outcome recorded in `docs/CHECKS.md`; any conflict with a logged
+- [x] 6. Close-out: every check's outcome recorded in `docs/CHECKS.md`; any conflict with a logged
       decision taken to the user
 
 ## M3 — Listening

@@ -141,7 +141,7 @@ Per frame, on the first display link callback for a given timestamp: drain the r
 - Window level `CGWindowLevelForKey(.desktopWindow)`, which is behind the desktop icons.
 - Collection behaviour `[.canJoinAllSpaces, .stationary, .ignoresCycle]`, `ignoresMouseEvents = true`, opaque, black background, frame equal to `screen.frame`.
 - On `NSApplication.didChangeScreenParametersNotification`, the manager compares the current screens with its windows by display ID: it creates windows for new displays, closes windows for removed ones, and resizes the rest. `NSScreen` objects are never kept as identity.
-- What the window cannot cover: the lock screen, login window, Mission Control overview, the widget adding and moving mode and the "Show Desktop" state all show the real macOS wallpaper, and the menu bar takes its tint from it. The saved still (4.16) is what makes these match (P10).
+- What the window cannot cover: the lock screen, login window, Mission Control overview and the widget adding and moving mode all show the real macOS wallpaper, and the menu bar takes its tint from it. The saved still (4.16) is what makes these match (P10). Show Desktop is not one of them: it keeps the wallpaper window in place behind the icons, as a look at M2.6 found.
 
 ### 4.3 Frame pacing and the scene clock
 
