@@ -7,7 +7,7 @@ The outcome of each numbered check in the risk table in section 6 of `docs/PLAN.
 **Outcome: passed**, on 2026-12-13, at M2.3.1.
 
 - Run with the app as the bundle signed with the certificate and the hardened runtime, with no entitlements, launched with `open` and `--stats`, with standard output going to a file.
-- The first Start Listening raised a system permission prompt that named "Eye of the Universe", and it was allowed. The prompt's exact wording was not recorded, so whether the app's usage text was displayed is unconfirmed. It is to be read when the prompt is next raised, at M2.3.2.
+- The first Start Listening raised a system permission prompt that named "Eye of the Universe", and it was allowed. When the prompt was raised again at M2.3.2, the usage text was confirmed as shown.
 - Listening started with the tap's format reported as 48000 Hz, 2 channels (32-bit float), and about 94 callbacks per second, which is 512 frames each.
 - The aggregate device holding only the tap delivers audio. The default output device does not need to be in it.
 - The hardened runtime with no entitlements does not block capture.
@@ -24,6 +24,22 @@ The outcome of each numbered check in the risk table in section 6 of `docs/PLAN.
   - unmuted at 25: -15.1, -12.0
 - So the captured level did not change with the volume or with mute, and it equals the file's own level. The tap takes audio before the system volume and mute, which is what decision P07 relies on.
 - Scope: one output device, the one current at the time, at 48 kHz stereo. Other devices and sample rates are checked at M2.3.3.
+
+## Check 2: a self-signed identity keeps the audio permission across rebuilds
+
+**Outcome: passed**, on 2026-12-13, at M2.3.2.
+
+- Method: the app's audio permission was reset with `tccutil reset AudioCapture local.eotu.wallpaper`, which reported success. Build A was launched with `open` and `--listen`; the prompt appeared and it was allowed. Then the app was rebuilt three times with `scripts/bundle.sh`, signed with the certificate each time: build B and build C each with a different throwaway source change so that the binary really differed, and build D with the source reverted. Each build was launched with `open` and `--listen` while a 1 kHz tone (-15.1 dBFS RMS in the file) played from another process with the output muted, which check 1 showed does not affect capture. The captured level was read from the `--stats` lines.
+- Code hashes (CDHash): A `3b9a42bb1b74bd2530a26eb2467eb8f25d652623`, B `46ade491f9b55cdf8936d068c1898d06606d4031`, C `91f3bdf81ed36f028e5d462a00b0cb26ad98ca1e`, D `fb67e85244c125ab8b04fada7d2182cf6b3cbdc5`. These are four different binaries. D's source is the same as A's, but the build is not bit-for-bit reproducible.
+- The designated requirement was identical on all four:
+  `identifier "local.eotu.wallpaper" and certificate leaf = H"2ce091d47c4d874fb54aba52ee2ebe7292540d79"`.
+- On B, C and D the first one-second reading after launch already showed the tone, at -15.1 to -15.2 dBFS RMS, and the following readings were -15.1 dBFS, with nobody touching anything. The user confirmed that no prompt appeared during those three launches.
+- A supporting observation from before the reset: the grant made at M2.3.1 had been given to an earlier build (its code hash was not recorded), and build A, which differs from it by the `--listen` change, captured the tone at once with no prompt.
+- So a grant made to one build signed with the certificate holds for later builds signed with it.
+- Scope: rebuilds in place at the same path on the development Mac. An update delivered as a new zip to the friend's Mac is not covered by this run.
+- The prompt named "Eye of the Universe", and the user confirmed that it shows the app's usage text from `NSAudioCaptureUsageDescription`. This settles the item left unconfirmed in check 1.
+- First start, finding one: while the prompt was up, the app was frozen. The tap setup blocked the main thread inside `AudioDeviceCreateIOProcIDWithBlock` until the prompt was answered (seen in a sample of the process), and nothing was drawn or printed in that time. With `--listen` the start happens before the windows are created, so there was no wallpaper at all until the answer.
+- First start, finding two: once the prompt was allowed, the same running copy captured the tone (-15.1 dBFS) with no restart of the app or of the tap. Before the answer it had delivered nothing, and directly after it, with no tone playing, it delivered all-zero buffers.
 
 ## Check 3: a self-signed certificate is usable by `codesign` without extra trust settings
 

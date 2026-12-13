@@ -52,7 +52,7 @@ This can be run from any directory. In order, it:
 
 `build/` is git-ignored.
 
-Signing uses the certificate named "Eye of the Universe Signing", with the hardened runtime. Making that certificate is described in [Making the certificate](#making-the-certificate).
+Signing uses the certificate named "Eye of the Universe Signing", with the hardened runtime. Making that certificate is described in [Making the certificate](#making-the-certificate). With the certificate, the audio permission carries over from one build to the next (check 2).
 
 - If no certificate with that name exists, the script prints a warning and signs ad-hoc instead. An ad-hoc signed app runs, but its identity changes with every build, so macOS will ask for the audio permission again after every rebuild.
 - If the certificate exists but signing with it fails, the script stops with an error rather than falling back.
@@ -98,6 +98,14 @@ Start listening from the bundled app opened with `open` or from Finder. macOS ra
 ```
 open --stdout <file> "build/Eye of the Universe.app" --args --stats
 ```
+
+Listening can also be started at launch with the development flag `--listen`. Without it, listening never starts by itself. Use it through `open` only, because macOS raises the permission prompt against whatever launched the process:
+
+```
+open --stdout <file> "build/Eye of the Universe.app" --args --stats --listen
+```
+
+While the permission prompt is up the app is frozen, and with `--listen` no wallpaper is drawn until it is answered.
 
 With `--stats`, listening also prints `audio:` lines to standard output: one when it starts, about one a second while it runs, one when it stops, and `audio: start failed: ...` if it cannot start. For example:
 

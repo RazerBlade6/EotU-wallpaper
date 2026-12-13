@@ -132,7 +132,7 @@ Per frame, on the first display link callback for a given timestamp: drain the r
 - `NSAudioCaptureUsageDescription`: "Eye of the Universe listens to what your Mac is playing so the wallpaper can move with the music. Nothing is recorded or saved."
 - Single instance: a second launch exits immediately, with status 0. The guard is an exclusive file lock on `instance.lock` in `~/Library/Application Support/Eye of the Universe/`, so it covers the bare binary and the bundled app alike, and a crash leaves no stale lock. If the lock file cannot be opened, the app runs without the guard.
 - The app sets the accessory activation policy in code as well, so the bare binary has no Dock icon either.
-- Command-line flags for development: `--selftest` (compile shaders, build pipelines, generate the distance field, exit with a status code: 0 for a pass, 1 for a failure; it runs before the single-instance check and creates no menu-bar item, so it works while the wallpaper is running; from M1.5 it compiles the bundled shaders, and later steps add the rest), `--window` (render in an ordinary resizable window instead of the desktop), `--test-signal` (feed the analyser a synthetic signal instead of the tap), `--stats` (print one line per display about once a second to standard output: callback and frame rates, intervals and drawable format).
+- Command-line flags for development: `--selftest` (compile shaders, build pipelines, generate the distance field, exit with a status code: 0 for a pass, 1 for a failure; it runs before the single-instance check and creates no menu-bar item, so it works while the wallpaper is running; from M1.5 it compiles the bundled shaders, and later steps add the rest), `--window` (render in an ordinary resizable window instead of the desktop), `--test-signal` (feed the analyser a synthetic signal instead of the tap), `--stats` (print one line per display about once a second to standard output: callback and frame rates, intervals and drawable format; while listening, it also prints `audio:` lines), `--listen` (start listening at launch; for use through `open`, because macOS raises the permission prompt against whatever launched the process).
 
 ### 4.2 Wallpaper windows
 
@@ -212,6 +212,7 @@ Behaviour to handle:
 - **Rebuild triggers.** The whole chain is torn down and rebuilt when the default output device changes, when the tap's format changes, and after wake from sleep.
 - **Watchdog.** If the default output device reports that it is running (`kAudioDevicePropertyDeviceIsRunningSomewhere`) but the tap has delivered only zeros or nothing for 5 s, rebuild once. If it is still silent after that, raise the "can't hear audio" condition, which shows the warning line in the menu (P18). Denied permission looks exactly like this, since macOS reports denial as silence and offers no public way to query it.
 - **Multi-channel interfaces** can attenuate a global tap. The normaliser (4.8) absorbs this.
+- **The first start blocks the calling thread** until the permission prompt is answered (found at M2.3.2): the tap setup waits inside `AudioDeviceCreateIOProcIDWithBlock`. The production tap must therefore be built off the main thread, or at least after the windows are up. Capture then works without restarting the tap.
 
 Capture is started and stopped only by the playback controller: it runs when the state is `running` and at least one display is visible.
 
@@ -349,7 +350,7 @@ It contains no audio, no device names and no file paths, and nothing is sent any
 - **Self-test.** As its last step, `scripts/bundle.sh` runs the signed app's binary with `--selftest` and fails if it does not exit 0. This is what proves that the bundled app finds its resources.
 - **Package.** `scripts/package.sh` makes a zip with `ditto -c -k --keepParent` containing the app and a read-me.
 - **Friend's read-me.** Unzip; drag the app into Applications; open it and dismiss the "Apple could not verify" message; go to System Settings, Privacy & Security, and choose "Open Anyway" (needs an administrator password or Touch ID); open it again; allow the audio prompt; hold Option on the menu, save the still image and set it as the wallpaper. A Terminal alternative, `xattr -dr com.apple.quarantine` on the app, is included in case "Open Anyway" misbehaves. This is repeated for each new version.
-- **Updates.** A new zip, sent the same way. With the certificate, the audio permission should carry over.
+- **Updates.** A new zip, sent the same way. With the certificate, the audio permission should carry over. Check 2 confirmed this for rebuilds in place on the development Mac.
 
 ## 5. Technical decisions
 
