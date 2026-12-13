@@ -2,7 +2,7 @@
 
 A music-reactive animated wallpaper for macOS that draws the Eye of the Universe behind the desktop icons. It is a small native app, written in Swift and Metal, that lives in the menu bar.
 
-Status: the first milestone is done and the second (platform proof) is under way. The app is a signed menu-bar shell with a self-test. It draws a temporary test pattern at 60 fps on each display, behind the desktop icons. It can listen to the Mac's audio through a temporary Start Listening menu item and report its level, and rebuild the listener when the output device changes or the Mac wakes. Drawing pauses on a display whose wallpaper is hidden: under an app in full screen, on the lock screen, and while the display sleeps. The app does not yet react to the audio or draw the eye. The design is in `docs/PLAN.md`, the steps are in `docs/ROADMAP.md`, and the outcomes of the platform checks are in `docs/CHECKS.md`.
+Status: the first milestone is done and the second (platform proof) is under way. The app is a signed menu-bar shell with a self-test. It draws a temporary test pattern at 60 fps on each display, behind the desktop icons. It can listen to the Mac's audio through a temporary Start Listening menu item and report its level, and rebuild the listener when the output device changes or the Mac wakes. Drawing pauses on a display whose wallpaper is hidden: under an app in full screen, on the lock screen, and while the display sleeps. The menu has a Start at Login item, which works when the app is in the Applications folder and is off until turned on. The app does not yet react to the audio or draw the eye. The design is in `docs/PLAN.md`, the steps are in `docs/ROADMAP.md`, and the outcomes of the platform checks are in `docs/CHECKS.md`.
 
 ## Requirements
 
@@ -77,7 +77,7 @@ The version number is edited directly in `support/Info.plist` (`CFBundleShortVer
 open "build/Eye of the Universe.app"
 ```
 
-There is no Dock icon and no ordinary window. Each display's desktop shows a temporary test pattern behind the icons, in place of plain black: a dim violet glow fading to black, and a small bright dot orbiting the centre once every 4 seconds. Clicks still reach Finder. An eye icon appears in the menu bar (a placeholder system symbol for now); its menu has a temporary "Start Listening" / "Stop Listening" item, and "Quit Eye of the Universe", which brings the normal wallpaper back. The lock screen, Mission Control and the widget adding and moving mode show the real macOS wallpaper.
+There is no Dock icon and no ordinary window. Each display's desktop shows a temporary test pattern behind the icons, in place of plain black: a dim violet glow fading to black, and a small bright dot orbiting the centre once every 4 seconds. Clicks still reach Finder. An eye icon appears in the menu bar (a placeholder system symbol for now); its menu has a temporary "Start Listening" / "Stop Listening" item, a "Start at Login" item, and "Quit Eye of the Universe", which brings the normal wallpaper back. The lock screen, Mission Control and the widget adding and moving mode show the real macOS wallpaper.
 
 To see the frame rate, run the bundled binary in a terminal with the development flag `--stats`:
 
@@ -116,6 +116,8 @@ audio: rms -15.1 dBFS, peak -12.0 dBFS, 94 callbacks/s, 48128 frames/s, 48000 Hz
 The tap rebuilds itself when the default output device or the tap's format changes, or after wake from sleep. The development flag `--no-rebuild` prints those events but leaves the tap as it is; it is for trials only.
 
 Drawing pauses on a display whose wallpaper is hidden, and resumes when it is visible again. With `--stats`, `visibility:` lines show this: `visibility: event` lines for each signal (a display's occlusion changing, the screen locking or unlocking, the screens sleeping or waking, the session resigning or becoming active), and, per display, `visibility: display 1 hidden 21:30:21 (occluded), 2184 frames drawn` and `visibility: display 1 visible 21:30:32 after 11.3 s, 2184 frames drawn`. The same frame count on both lines means nothing was drawn in between. Every launch prints one hidden and visible pair at the start. The development flag `--no-suspend` prints the same lines but pauses nothing (the hidden line ends `, not suspended`); it is for trials only.
+
+Start at Login needs the app in the Applications folder. From the build folder the menu item is greyed out, with the line "Move the app to the Applications folder to use this" under it. With `--stats`, `login item:` lines show the status and location at launch and each register or unregister.
 
 While it is listening, the app currently keeps the Mac from idle-sleeping. Stop listening or quit to let it sleep.
 

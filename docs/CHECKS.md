@@ -106,6 +106,21 @@ The outcome of each numbered check in the risk table in section 6 of `docs/PLAN.
 - By eye, the orbiting dot of the test pattern moved smoothly, with no stutter.
 - So the display link honours the 60 fps range, and the frame-skipping fallback in PLAN 4.3 was not built.
 
+## Check 8: `SMAppService` works for a self-signed app in Applications
+
+**Outcome: passed**, on 2026-12-13, at M2.5. Run on macOS 26.7.3. The app was signed with the self-signed certificate (hardened runtime, not notarised), copied with `ditto` to `/Applications/Eye of the Universe.app` (the copy carried no quarantine attribute, its signature verified, and its designated requirement was the same as the build's), and launched from there.
+
+- Before registering, the status read "not found" (not "not registered") and the location read eligible; the menu showed Start at Login enabled and unchecked.
+- The user clicked Start at Login: the app recorded `login item: registered, status enabled`; the menu showed the checkmark; and Eye of the Universe appeared under "Open at Login" in System Settings, General, Login Items & Extensions. No approval step was needed.
+- The app was then quit before logging out, so that it could not come back through the system reopening apps that were running at log-out.
+- The user logged out and logged in. The app was running without anyone launching it: started by `launchd` with no arguments from `/Applications`, at 21:42:20, two seconds after Finder and Dock (21:42:18) and eleven seconds after the login session began (21:42:09). Its launch line in the system log read `Launch: start at login status enabled, location eligible`. The user saw the menu-bar eye and the test pattern on the desktop about a second and a half after the desktop appeared, and Start at Login still checked.
+- The user clicked Start at Login again: the checkmark went, and the entry disappeared from "Open at Login". Read at the next launch, the status was "not found" again, the same as before registering. No error was logged.
+- Location guard: the copy in the build folder read `location not eligible`; the user saw Start at Login greyed out with the line "Move the app to the Applications folder to use this" under it.
+- The copy in `/Applications` was removed afterwards and no launchd record of the app remained.
+- `SMAppService.mainApp` works for this self-signed, un-notarised app from `/Applications`; the launch-agent fallback in PLAN section 6 is not needed and is not built.
+- For this app the status reads "not found" whenever it is not registered, both before the first registration and after unregistering, so "not found" has to be treated as off, as the menu does.
+- Not checked: that it stays off across a log-out after being turned off (off was confirmed by the status, the menu and System Settings only); the "requires approval" path, and a failing register or unregister (unit tests with a fake only); whether the registration survives the app being replaced by a newer build (an update); the user's own Applications folder, a subfolder of Applications, a quarantined or translocated copy (the guard for these is covered by unit tests only), and a restart as opposed to a log-out; the friend's Mac.
+
 ## Check 9: listening does not stop the Mac from idle-sleeping
 
 **Outcome: failed; the planned fallback applies**, on 2026-12-13, at M2.3.3. Run on macOS 26.7.3, on battery power.

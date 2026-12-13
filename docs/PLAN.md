@@ -133,7 +133,7 @@ Per frame, on the first display link callback for a given timestamp: drain the r
 - `NSAudioCaptureUsageDescription`: "Eye of the Universe listens to what your Mac is playing so the wallpaper can move with the music. Nothing is recorded or saved."
 - Single instance: a second launch exits immediately, with status 0. The guard is an exclusive file lock on `instance.lock` in `~/Library/Application Support/Eye of the Universe/`, so it covers the bare binary and the bundled app alike, and a crash leaves no stale lock. If the lock file cannot be opened, the app runs without the guard.
 - The app sets the accessory activation policy in code as well, so the bare binary has no Dock icon either.
-- Command-line flags for development: `--selftest` (compile shaders, build pipelines, generate the distance field, exit with a status code: 0 for a pass, 1 for a failure; it runs before the single-instance check and creates no menu-bar item, so it works while the wallpaper is running; from M1.5 it compiles the bundled shaders, and later steps add the rest), `--window` (render in an ordinary resizable window instead of the desktop), `--test-signal` (feed the analyser a synthetic signal instead of the tap), `--stats` (print one line per display about once a second to standard output: callback and frame rates, intervals and drawable format; while listening, it also prints `audio:` lines, including output device events and rebuilds), `--listen` (start listening at launch; for use through `open`, because macOS raises the permission prompt against whatever launched the process), `--no-rebuild` (print the rebuild triggers but leave the tap as it is; for trials only), `--no-suspend` (print the visibility signals and the hidden and visible changes but pause no display link; for trials only). `--stats` also prints `visibility:` lines: each signal, and each display's change to hidden or visible with its reason and frames drawn.
+- Command-line flags for development: `--selftest` (compile shaders, build pipelines, generate the distance field, exit with a status code: 0 for a pass, 1 for a failure; it runs before the single-instance check and creates no menu-bar item, so it works while the wallpaper is running; from M1.5 it compiles the bundled shaders, and later steps add the rest), `--window` (render in an ordinary resizable window instead of the desktop), `--test-signal` (feed the analyser a synthetic signal instead of the tap), `--stats` (print one line per display about once a second to standard output: callback and frame rates, intervals and drawable format; while listening, it also prints `audio:` lines, including output device events and rebuilds), `--listen` (start listening at launch; for use through `open`, because macOS raises the permission prompt against whatever launched the process), `--no-rebuild` (print the rebuild triggers but leave the tap as it is; for trials only), `--no-suspend` (print the visibility signals and the hidden and visible changes but pause no display link; for trials only). `--stats` also prints `visibility:` lines: each signal, and each display's change to hidden or visible with its reason and frames drawn. It also prints `login item:` lines: the status and location at launch, and each register, unregister or failure.
 
 ### 4.2 Wallpaper windows
 
@@ -310,7 +310,7 @@ Always shown:
 - Audio Access…, which opens the Screen & System Audio Recording page of System Settings (P18).
 - Quit Eye of the Universe.
 
-Until M6, the menu carries a temporary Start Listening / Stop Listening item above Quit, and listening does not start by itself.
+Until M6, the menu carries a temporary Start Listening / Stop Listening item above Quit, and listening does not start by itself. The Start at Login item exists from M2.5, between that item and Quit: when the location is not eligible it is disabled with a grey hint line under it, and when macOS reports that approval is needed its title is "Start at Login (Needs Approval…)" and clicking it opens Login Items in System Settings.
 
 Shown only while Option is held: Tuning…, Save Still Image…, Copy Diagnostics, and the version number.
 
@@ -348,6 +348,8 @@ It contains no audio, no device names and no file paths, and nothing is sent any
 - Uses `SMAppService.mainApp`. The toggle reflects its real status.
 - On first launch the app registers itself once, since starting at login is the default. A flag in `UserDefaults` records that this was attempted, so a user who turns it off is not re-registered.
 - The app must be in the Applications folder and not running from a quarantined location. If it is not, the toggle is disabled and the menu explains why.
+- Check 8 confirmed that `SMAppService.mainApp` works for the self-signed app from `/Applications`, so no launch agent is needed. The status reads "not found" whenever the app is not registered, so it is treated as off.
+- The location guard and the toggle were built at M2.5. Registering by default at first launch remains for M6.5.3.
 
 ### 4.19 Build, signing and packaging
 
