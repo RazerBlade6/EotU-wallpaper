@@ -31,8 +31,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if arguments.contains("--listen") {
             listening.start()
         }
+        // Only reads the status at launch: registering by itself on first launch comes at M6.5.3.
+        let loginItem = LoginItemController(
+            service: MainAppLoginItem(),
+            isEligibleLocation: AppLocation.currentAppIsEligible(),
+            printsStats: printsStats
+        )
+        loginItem.reportLaunch()
         // Built after the start, so the item's title is right from the beginning.
-        let menu = StatusMenu(listening: listening)
+        let menu = StatusMenu(listening: listening, loginItem: loginItem)
         menu.install()
         statusMenu = menu
 

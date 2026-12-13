@@ -4,24 +4,46 @@ import EyeCore
 /// The app's menu-bar item and its menu.
 @MainActor
 final class StatusMenu: NSObject, NSMenuDelegate {
+    static let startAtLoginTitle = "Start at Login"
+    static let startAtLoginNeedsApprovalTitle = "Start at Login (Needs Approval…)"
+    static let startAtLoginHintTitle = "Move the app to the Applications folder to use this"
+
     let menu: NSMenu
     /// Temporary: starts and stops the audio tap until the real Pause/Resume arrives at M6.
     let listeningItem: NSMenuItem
+    let startAtLoginItem: NSMenuItem
+    /// Says why Start at Login is disabled; shown only then.
+    let startAtLoginHintItem: NSMenuItem
 
     private let listening: ListeningController
+    private let loginItem: LoginItemController
     private var statusItem: NSStatusItem?
 
     /// Builds the menu only; `install()` puts it in the menu bar, so tests need no status item.
-    init(listening: ListeningController) {
+    init(listening: ListeningController, loginItem: LoginItemController) {
         self.listening = listening
+        self.loginItem = loginItem
         menu = NSMenu()
         listeningItem = NSMenuItem(title: "", action: #selector(toggleListening(_:)), keyEquivalent: "")
+        startAtLoginItem = NSMenuItem(
+            title: Self.startAtLoginTitle, action: #selector(toggleStartAtLogin(_:)), keyEquivalent: ""
+        )
+        startAtLoginHintItem = NSMenuItem(title: Self.startAtLoginHintTitle, action: nil, keyEquivalent: "")
         super.init()
 
         menu.delegate = self
+        // Each item's enabled state is set by hand: Start at Login and its hint are disabled
+        // by `updateStartAtLoginItems()`, and every other item keeps the default, enabled.
+        menu.autoenablesItems = false
         listeningItem.target = self
+        startAtLoginItem.target = self
+        startAtLoginHintItem.isEnabled = false
         updateListeningItem()
+        updateStartAtLoginItems()
         menu.addItem(listeningItem)
+        menu.addItem(.separator())
+        menu.addItem(startAtLoginItem)
+        menu.addItem(startAtLoginHintItem)
         menu.addItem(.separator())
         // No target: the action goes up the responder chain to the application.
         menu.addItem(
@@ -49,13 +71,27 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         updateListeningItem()
     }
 
-    /// Listening can stop by itself, after a rebuild fails twice, so the title is checked again
-    /// each time the menu opens.
+    @objc func toggleStartAtLogin(_ sender: Any?) {
+        loginItem.toggle()
+        updateStartAtLoginItems()
+    }
+
+    /// Listening can stop by itself, after a rebuild fails twice, and the login item can be
+    /// changed in System Settings, so both are checked again each time the menu opens.
     func menuNeedsUpdate(_ menu: NSMenu) {
         updateListeningItem()
+        updateStartAtLoginItems()
     }
 
     private func updateListeningItem() {
         listeningItem.title = listening.isListening ? "Stop Listening" : "Start Listening"
+    }
+
+    private func updateStartAtLoginItems() {
+        let state = loginItem.state
+        startAtLoginItem.state = state == .on ? .on : .off
+        startAtLoginItem.title = state == .needsApproval ? Self.startAtLoginNeedsApprovalTitle : Self.startAtLoginTitle
+        startAtLoginItem.isEnabled = state != .unavailable
+        startAtLoginHintItem.isHidden = state != .unavailable
     }
 }
