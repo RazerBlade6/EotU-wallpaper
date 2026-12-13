@@ -14,8 +14,8 @@ When the user asks to start a step:
 2. Once approved, hand the work off:
    - implementation work goes to an Opus subagent;
    - documentation work (updating or syncing docs) goes to a Sonnet subagent.
-3. Subagents are not allowed to change test tolerances, or to make changes outside the bounds of
-   the work handed to them. State this in every brief.
+3. Subagents are not allowed to change test tolerances, or to make changes that affect the basic architecture
+   or design. State this in every brief.
 4. After a subagent has finished, review its work and make sure these rules were followed.
 
 This rule is enforced unless a change is very small or trivial, where the cost of briefing a
