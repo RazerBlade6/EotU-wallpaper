@@ -214,12 +214,25 @@ No check failed in a way that conflicts with a logged decision, so no choice wen
 
 **Outcome: not run yet; deferred** (C00). Neither Mac runs macOS 27. It is checked when the user updates the development Mac after the wallpaper is finished. One thing already known to differ, from PLAN 4.7: on macOS 27 the IOProc is expected to fire only while something is playing, whereas on 26.7.3 it keeps firing with zeros.
 
+## M3.5.1 live check: samples reach the analyser
+
+**Outcome: passed**, on 2026-12-13, at M3.5.1. Run on macOS 26.7.3 with the built-in output, the output muted throughout (check 1 showed mute does not affect capture).
+
+- Method: the app was built with `scripts/bundle.sh`, signed with the certificate, and launched through `open` with `--stats --listen`. A generated 12 s test track was played from another process: a 1 kHz tone with a little 5 kHz, and a 60 Hz kick every half second starting at 0.25 s (24 kicks). Levels, features and beats were read from the `audio:` stats lines.
+- Silence: before the track every one-second reading was `silent (all zeros)` with about 94 callbacks/s, and the features line read `features silent`.
+- Track playing: captured level -15.1 dBFS RMS, peak -2.8 dBFS. The features line showed 2 beats in every full second, strongest 1.00, matching the kicks. `level` read about 0.84, `mid` 1.00, `high` about 0.86. `drama` rose from 0.01 in the first second to 0.82 in the twelfth.
+- After the track: the features read silent from the next one-second line.
+- One extra beat: the run counted 25 beats for 24 kicks. The extra one, strength 0.36, fell in the first reading and is the abrupt start of the test tone from silence; a second, shorter run's counts fit the same explanation. It is the beat detector reacting to a real transient and was left as it is.
+- First-run prompt: the audio permission was reset with `tccutil reset AudioCapture local.eotu.wallpaper` and the app relaunched with `--listen`. The wallpaper was already drawn behind the prompt (seen by the user). The app printed its launch lines and then nothing until the prompt was answered; after Allow, listening started at 48000 Hz 2 ch with no restart of the tap, the display ran at 60 frames/s, and four seconds of the track gave 2 beats a second. While the prompt is up the wallpaper does not animate and the menu does not respond; that is the accepted cost of keeping the tap on the main thread (PLAN 4.7).
+- Supporting measurement for M3.5.2 (the watchdog): a throwaway probe read `kAudioDevicePropertyDeviceIsRunningSomewhere` on the default output device twice a second. It read idle with nothing playing; running within half a second of another process starting to play four seconds of digital silence, and idle again within half a second of it ending; and idle throughout seven seconds of this app listening in silence. So the app's own tap does not make the output device read as in use, and an app that holds the output open while silent looks the same as one playing music.
+- Not checked: output devices other than the built-in speakers; real music (only the generated track was used).
+
 ## Carried forward from M2
 
 Things found or left open during M2, grouped by the step that closes them.
 
-- M3.5 (production audio tap):
-  - Build the tap off the main thread, or at least after the windows are up: the first start blocks its thread until the permission prompt is answered (check 2).
+- M3.5.1 (production audio tap, first part): closed. The tap stays on the main thread and is started only once the wallpaper has drawn, and the first-run prompt was seen with the wallpaper behind it (see the M3.5.1 live check). This was the item "build the tap off the main thread, or at least after the windows are up" from check 2.
+- M3.5.2 (rebuild triggers and the watchdog):
   - On macOS 26.7.3 the IOProc keeps firing with all-zero buffers when nothing plays, which the watchdog has to treat as the normal silent case (check 1).
   - Decide whether to keep the rebuild triggers: on the development Mac the tap followed device switches and woke from sleep without being rebuilt (check 10). The "tap format changed" trigger and the retry after a failed rebuild have never been seen live. Other kinds of output device (USB, HDMI or DisplayPort, AirPlay, multi-channel interfaces) are untried.
 - M4.1: time distance field generation, to complete check 11 (target: under half a second in total with shader compilation).
