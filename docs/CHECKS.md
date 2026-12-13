@@ -27,3 +27,32 @@ The outcome of each numbered check in the risk table in section 6 of `docs/PLAN.
 - Limitation: while a widget is being added or moved, macOS shows the real wallpaper behind it instead of the black window. This was accepted on 2026-12-13 as a minor issue. It is in the same class as the lock screen and Mission Control, which also show the real wallpaper, so the saved still that is set as the macOS wallpaper (PLAN 4.16, decision P10) is what will make it match.
 - Not checked: connecting and disconnecting an external display, and changing resolution or arrangement, because no external display was to hand. The display-matching logic is covered by unit tests only so far. It remains to be checked on real hardware; the robustness walkthrough at M7.4 includes display hot-plug.
 - No change to the window level or collection behaviour was needed.
+
+## Check 7: the display link honours a 60 fps range on a 120 Hz display
+
+**Outcome: passed**, on 2026-12-13, at M2.2.
+
+- Run on the development Mac's built-in display, which runs at 120 Hz in a scaled mode of 1800 x 1169 points at 2x, so the drawable is 3600 x 2338 pixels.
+- The app's own `--stats` output over six seconds read, on every line: `60.0 callbacks/s, 60.0 frames/s, interval 16.7–16.7 ms, screen max 120 Hz`.
+- The app's meter ignores repeated timestamps, which could in principle hide a 120 Hz callback rate, so the rate was also measured independently. A separate throwaway program with the same kind of display link counted raw callbacks against the wall clock. Over five seconds it saw 61.0 callbacks in the first second and 60.0 in each of the other four, every callback with a distinct target timestamp, on a screen whose refresh interval was 8.33 ms.
+- By eye, the orbiting dot of the test pattern moved smoothly, with no stutter.
+- So the display link honours the 60 fps range, and the frame-skipping fallback in PLAN 4.3 was not built.
+
+## Check 11: shader compilation and distance field generation are quick at launch
+
+**Outcome: shader compilation is quick; the check is completed at M4.1, when distance field generation is timed**, on 2026-12-13, at M2.2. This entry covers the shader part only. The target is under half a second in total.
+
+- Run on the development Mac. At this point the shader sources are `Fullscreen.metal` and `TestPattern.metal` only; they will grow.
+- Warm, which is the usual launch because Metal caches compiled shaders: 0.3 to 0.4 ms, over six runs of `--selftest`.
+- Cold: 41.4 ms on the first `--selftest` after the shader source changed.
+- Measured separately, with the cache defeated by a unique comment in the source: 24.0 and 32.4 ms for the first compile in a fresh process, and 4.2 to 5.1 ms for later uncached compiles in the same process.
+
+## Check 12: a 10-bit drawable is accepted and dark gradients do not band
+
+**Outcome: passed**, on 2026-12-13, at M2.2.
+
+- Run on the development Mac's built-in display (3600 x 2338 pixel drawable).
+- The drawable's texture reports `bgr10a2Unorm` at 3600 x 2338, read from the actual drawable, so the layer accepts the 10-bit format.
+- The test pattern's glow fading to black was inspected, with the left half undithered and the right half dithered by about one least-significant bit of a 10-bit channel. No banding or other artefacts were seen on either half, and no difference between the halves.
+- So 10-bit alone was enough on this display for this gradient. The plan's rule that the composite pass always dithers (PLAN 4.12) is left as it is.
+- The format is a fixed constant in `MetalView`, not probed at run time, because there is no public way to ask a layer whether it accepts a format.

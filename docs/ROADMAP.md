@@ -16,7 +16,7 @@ Description: A music-reactive animated wallpaper for macOS that draws the Eye of
 ## M2 — Platform proof
 
 - [x] 1. Desktop windows: one black window per display behind the icons, following display changes (check 5)
-- [ ] 2. Metal view and frame pacing: a test pattern at 60 fps through the display link
+- [x] 2. Metal view and frame pacing: a test pattern at 60 fps through the display link
       (checks 7 and 12; shader compile time for check 11)
 - [ ] 3. Audio tap prototype with a raw level readout
   - [ ] 3.1. Tap setup and teardown, the permission prompt and the level readout (checks 1 and 4)

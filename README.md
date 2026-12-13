@@ -2,7 +2,7 @@
 
 A music-reactive animated wallpaper for macOS that draws the Eye of the Universe behind the desktop icons. It is a small native app, written in Swift and Metal, that lives in the menu bar.
 
-Status: the first milestone is done and the second (platform proof) is under way. The app is a signed menu-bar shell with a self-test. It covers each display with a black window behind the desktop icons, but it draws nothing else and does not listen to audio yet. The design is in `docs/PLAN.md`, the steps are in `docs/ROADMAP.md`, and the outcomes of the platform checks are in `docs/CHECKS.md`.
+Status: the first milestone is done and the second (platform proof) is under way. The app is a signed menu-bar shell with a self-test. It draws a temporary test pattern at 60 fps on each display, behind the desktop icons, but it does not draw the eye or listen to audio yet. The design is in `docs/PLAN.md`, the steps are in `docs/ROADMAP.md`, and the outcomes of the platform checks are in `docs/CHECKS.md`.
 
 ## Requirements
 
@@ -34,7 +34,7 @@ This runs the bare binary as a menu-bar app straight from the build folder. It k
 swift run EyeOfTheUniverse --selftest
 ```
 
-This compiles the bundled shaders and exits. On success it exits with status 0 and prints a `selftest: passed (...)` line. On failure it exits with status 1 and prints a `selftest: failed: ...` line on standard error. It works while the app is running and shows no menu-bar item.
+This compiles the bundled shaders, builds the test pattern pipeline and exits. On success it exits with status 0 and prints a `selftest: passed (...)` line. On failure it exits with status 1 and prints a `selftest: failed: ...` line on standard error. It works while the app is running and shows no menu-bar item.
 
 ## Bundle and sign
 
@@ -77,7 +77,19 @@ The version number is edited directly in `support/Info.plist` (`CFBundleShortVer
 open "build/Eye of the Universe.app"
 ```
 
-There is no Dock icon and no ordinary window. Each display's desktop turns black behind the icons, and clicks still reach Finder. An eye icon appears in the menu bar (a placeholder system symbol for now); its menu has "Quit Eye of the Universe", which brings the normal wallpaper back. The lock screen, Mission Control and the widget adding and moving mode show the real macOS wallpaper.
+There is no Dock icon and no ordinary window. Each display's desktop shows a temporary test pattern behind the icons, in place of plain black: a dim violet glow fading to black, and a small bright dot orbiting the centre once every 4 seconds. Clicks still reach Finder. An eye icon appears in the menu bar (a placeholder system symbol for now); its menu has "Quit Eye of the Universe", which brings the normal wallpaper back. The lock screen, Mission Control and the widget adding and moving mode show the real macOS wallpaper.
+
+To see the frame rate, run the bundled binary in a terminal with the development flag `--stats`:
+
+```
+"build/Eye of the Universe.app/Contents/MacOS/EyeOfTheUniverse" --stats
+```
+
+It prints one line per display about once a second to standard output, for example:
+
+```
+display 1: 60.0 callbacks/s, 60.0 frames/s, interval 16.7–16.7 ms, screen max 120 Hz, drawable bgr10a2Unorm 3600x2338
+```
 
 Only one instance runs at a time. A second launch exits immediately with status 0 and the message "Eye of the Universe is already running." This also holds between the bare binary and the bundled app, because the guard is a lock file, `~/Library/Application Support/Eye of the Universe/instance.lock`.
 

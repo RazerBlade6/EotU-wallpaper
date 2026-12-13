@@ -32,6 +32,7 @@ This section is the technical design produced by the planner. The idea above is 
 | macOS has no public live-wallpaper API. The Wallpaper frameworks in the 27 SDK are private. | Research |
 | A full build, test, bundle, sign and run cycle works without Xcode. Building and the shader self-test pass with both the Command Line Tools Swift 6.4 and the swiftly Swift 6.4.3; bundling and signing were exercised with the former. | Spike, run on this Mac |
 | `swift test` passes as it is with the swiftly Swift 6.4.3. With the Command Line Tools Swift 6.4 it fails to find the Swift Testing macro plugin unless given `-Xswiftc -plugin-path -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing`. | Checked directly at M1.1 |
+| The built-in display runs in a scaled mode, 1800 x 1169 points at 2x, so a full-screen drawable is 3600 x 2338 pixels, about 42% more than the panel's native 3024 x 1964. | Checked at M2.2 |
 | The PNG is 1950 x 1698; 94.9% transparent; 93.5% of opaque pixels are one purple (about `#6644AA`); 3.1% are grey speckle artefacts. | Measured |
 | The eye's central hole is centred at about (946, 858) px with a radius of about 69 px. The image centre is (975, 849), so the hole, not the image centre, is the eye's true centre. | Measured |
 | The SVG is a 182-path auto-trace with the same flaws and is not used. | Measured |
@@ -75,11 +76,13 @@ Sources/
   EyeCore/                    Pure logic. No AppKit, no Metal. Fully unit-testable.
     Audio/                    RingBuffer, SpectrumAnalyzer, FeatureExtractor,
                               OnsetDetector, Normalizer
+    FrameRateMeter            Measures a rate over the last second (M2.2)
     Scene/                    Tuning, Director, SceneState, ParticleSystem
     Playback/                 PlaybackStateMachine
     Art/                      DistanceField
   EyeRender/                  Metal renderer.
     Renderer, ShaderLibrary
+    TestPatternRenderer       Temporary test pattern, replaced by the real renderer at M4
     Shaders/                  .metal source files, declared as .copy("Shaders")
   EyeOfTheUniverse/           Executable. AppKit shell and system integration.
     main, AppDelegate, InstanceLock, SelfTest, WallpaperWindowManager, MetalView, AudioTap,
@@ -129,7 +132,7 @@ Per frame, on the first display link callback for a given timestamp: drain the r
 - `NSAudioCaptureUsageDescription`: "Eye of the Universe listens to what your Mac is playing so the wallpaper can move with the music. Nothing is recorded or saved."
 - Single instance: a second launch exits immediately, with status 0. The guard is an exclusive file lock on `instance.lock` in `~/Library/Application Support/Eye of the Universe/`, so it covers the bare binary and the bundled app alike, and a crash leaves no stale lock. If the lock file cannot be opened, the app runs without the guard.
 - The app sets the accessory activation policy in code as well, so the bare binary has no Dock icon either.
-- Command-line flags for development: `--selftest` (compile shaders, build pipelines, generate the distance field, exit with a status code: 0 for a pass, 1 for a failure; it runs before the single-instance check and creates no menu-bar item, so it works while the wallpaper is running; from M1.5 it compiles the bundled shaders, and later steps add the rest), `--window` (render in an ordinary resizable window instead of the desktop), `--test-signal` (feed the analyser a synthetic signal instead of the tap).
+- Command-line flags for development: `--selftest` (compile shaders, build pipelines, generate the distance field, exit with a status code: 0 for a pass, 1 for a failure; it runs before the single-instance check and creates no menu-bar item, so it works while the wallpaper is running; from M1.5 it compiles the bundled shaders, and later steps add the rest), `--window` (render in an ordinary resizable window instead of the desktop), `--test-signal` (feed the analyser a synthetic signal instead of the tap), `--stats` (print one line per display about once a second to standard output: callback and frame rates, intervals and drawable format).
 
 ### 4.2 Wallpaper windows
 
@@ -141,7 +144,7 @@ Per frame, on the first display link callback for a given timestamp: drain the r
 
 ### 4.3 Frame pacing and the scene clock
 
-- Each window's view owns a display link from `NSView.displayLink(target:selector:)`, with a preferred frame rate range fixed at 60 (P05). If the range is not honoured on a 120 Hz display, the fallback is to render only when the target timestamp has advanced by at least 1/60 s.
+- Each window's view owns a display link from `NSView.displayLink(target:selector:)`, with a preferred frame rate range fixed at 60 (P05). If the range is not honoured on a 120 Hz display, the fallback is to render only when the target timestamp has advanced by at least 1/60 s. Check 7 found the range is honoured on the development Mac's 120 Hz display, so the fallback is not built.
 - The scene exposes `advance(to: timestamp)`. It is monotonic and idempotent: it steps the simulation only if the timestamp is later than the scene's current time. This keeps displays with different refresh rates in step without a master display.
 - The time step is clamped to 1/20 s, so a gap (after being hidden, or after a stall) never produces a jump.
 
@@ -276,7 +279,7 @@ Details:
 - **Warp (P01).** A single shader function displaces the sampling position before the distance field is read: wobble (a few layers of flowing waves), ripples (a radial push at each ring's radius) and bulge (radial magnification near the centre). The light pass and the composite pass share it, so rays and eye always agree.
 - **Brightness (P06).** Output stays in standard dynamic range. A soft shoulder curve prevents hard clipping when effects add up.
 - **Colour space.** The layer is tagged Display P3 for a more vivid violet on the MacBook displays.
-- **Banding.** Dark gradients on black band easily. The drawable uses a 10-bit format (`bgr10a2Unorm`) where the layer accepts it, otherwise 8-bit, and the composite pass always dithers.
+- **Banding.** Dark gradients on black band easily. The drawable format is fixed at `bgr10a2Unorm`, which check 12 confirmed the layer accepts, and the composite pass always dithers.
 - **Shader sources** are concatenated in a fixed order before compilation, because runtime compilation cannot `#include` other project files.
 
 **Quality levels (P25, P29).** If the measured cost exceeds the budget in section 7, effects are trimmed in this order: rays first (quarter resolution, then 16 samples), then the particle cap, then the glow. The eye itself is never simplified.
