@@ -75,6 +75,27 @@ The outcome of each numbered check in the risk table in section 6 of `docs/PLAN.
 - Not checked: connecting and disconnecting an external display, and changing resolution or arrangement, because no external display was to hand. The display-matching logic is covered by unit tests only so far. It remains to be checked on real hardware; the robustness walkthrough at M7.4 includes display hot-plug.
 - No change to the window level or collection behaviour was needed.
 
+## Check 6: `occlusionState` is reliable for a desktop-level window
+
+**Outcome: passed**, on 2026-12-13, at M2.4. Run on macOS 26.7.3, on the built-in display only.
+
+- Method: the app was launched through `open` with `--stats`, once with `--no-suspend` (to see the signals and what the system does by itself) and once in the default mode (to confirm that frames stop and resume). The results were read from the `visibility:` lines and the frame counts.
+- Full-screen app, with `--no-suspend`: occlusion went hidden on entering full screen (21:24:33) and visible on leaving (21:24:49), 15.5 s. Drawing carried on at 60 frames per second throughout (930 frames, from 2986 to 3916), so the system does not stop the display link by itself under a full-screen app.
+- Full-screen app, default mode: hidden at 21:30:21, visible at 21:30:32, 11.3 s. 2184 frames were drawn before and 2184 after, so nothing was drawn while hidden.
+- Lock, with `--no-suspend`: "screen locked" and occlusion hidden arrived together at 21:25:47. Drawing carried on at 60 frames per second on the lock screen for 30 s, until the display slept at 21:26:17; then there were no callbacks until "screens woke" at 21:27:16. Occlusion visible and "screen unlocked" arrived at 21:27:17. 1846 frames were drawn while locked (7398 to 9244). So the system does not stop the display link by itself on the lock screen while the display is on.
+- Lock, default mode: "screen locked" at 21:30:43, occlusion hidden at 21:30:44, occlusion visible and "screen unlocked" at 21:30:58, 15.2 s. 2871 frames were drawn before and 2871 after.
+- The user saw the wallpaper resume cleanly after both full screen and lock in the default mode.
+- Display sleep, default mode (automated with `pmset displaysleepnow`, about ten seconds): asleep for 9.3 s, with 299 frames drawn before and 299 after. "Screens slept" and "screen locked" arrived as it slept; "screens woke", occlusion hidden then visible, and "screen unlocked" arrived as it woke. In this run the occlusion change arrived only at wake, not at sleep, so occlusion alone would not have covered this sleep; "screens slept" did.
+- Display sleep, with `--no-suspend`: the display woke by itself after 3.9 s. Occlusion hidden arrived at sleep this time. 16 frames were drawn in those 3.9 s (296 to 312), against about 235 at full rate.
+- From an earlier session at M2.3.3, before any suspension code existed: with the display off for 15 minutes no display stats line was printed at all, so the system stops the display link by itself while the display is asleep.
+- The occlusion state was reliable for a full-screen app and for lock. For display sleep it can be late, so the screens-slept signal is needed beside it, as PLAN 4.4 already has it.
+- The two lock notifications arrived as a pair every time (two locks, two display sleeps). They also fire when the display sleeps without a password being required.
+- A normal window stretched over the whole desktop, and Mission Control, raised no signal at all; the wallpaper carried on drawing behind them (tried with `--no-suspend` only).
+- A newly created window reports occluded and then visible within the same second, so every launch prints one hidden and visible pair before the first frame.
+- The session resigned and active signals never fired in these trials.
+- The fallback (the app's own check on Space changes and window lists) was not needed and is not built.
+- Not checked: the screen saver, fast user switching, and system sleep (in this step); an external or second display, and per-display suspension with more than one display; whether the lock notifications would arrive without the immediate-delivery subscription; a full-screen app or Space change while audio is being captured (capture is not suspended until M6.4).
+
 ## Check 7: the display link honours a 60 fps range on a 120 Hz display
 
 **Outcome: passed**, on 2026-12-13, at M2.2.

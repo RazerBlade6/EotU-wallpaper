@@ -77,6 +77,7 @@ Sources/
     Audio/                    RingBuffer, SpectrumAnalyzer, FeatureExtractor,
                               OnsetDetector, Normalizer, AudioLevel, LevelCounters (M2.3.1)
     FrameRateMeter            Measures a rate over the last second (M2.2)
+    Visibility                The rule for when a display's wallpaper is visible (M2.4)
     Scene/                    Tuning, Director, SceneState, ParticleSystem
     Playback/                 PlaybackStateMachine
     Art/                      DistanceField
@@ -132,7 +133,7 @@ Per frame, on the first display link callback for a given timestamp: drain the r
 - `NSAudioCaptureUsageDescription`: "Eye of the Universe listens to what your Mac is playing so the wallpaper can move with the music. Nothing is recorded or saved."
 - Single instance: a second launch exits immediately, with status 0. The guard is an exclusive file lock on `instance.lock` in `~/Library/Application Support/Eye of the Universe/`, so it covers the bare binary and the bundled app alike, and a crash leaves no stale lock. If the lock file cannot be opened, the app runs without the guard.
 - The app sets the accessory activation policy in code as well, so the bare binary has no Dock icon either.
-- Command-line flags for development: `--selftest` (compile shaders, build pipelines, generate the distance field, exit with a status code: 0 for a pass, 1 for a failure; it runs before the single-instance check and creates no menu-bar item, so it works while the wallpaper is running; from M1.5 it compiles the bundled shaders, and later steps add the rest), `--window` (render in an ordinary resizable window instead of the desktop), `--test-signal` (feed the analyser a synthetic signal instead of the tap), `--stats` (print one line per display about once a second to standard output: callback and frame rates, intervals and drawable format; while listening, it also prints `audio:` lines, including output device events and rebuilds), `--listen` (start listening at launch; for use through `open`, because macOS raises the permission prompt against whatever launched the process), `--no-rebuild` (print the rebuild triggers but leave the tap as it is; for trials only).
+- Command-line flags for development: `--selftest` (compile shaders, build pipelines, generate the distance field, exit with a status code: 0 for a pass, 1 for a failure; it runs before the single-instance check and creates no menu-bar item, so it works while the wallpaper is running; from M1.5 it compiles the bundled shaders, and later steps add the rest), `--window` (render in an ordinary resizable window instead of the desktop), `--test-signal` (feed the analyser a synthetic signal instead of the tap), `--stats` (print one line per display about once a second to standard output: callback and frame rates, intervals and drawable format; while listening, it also prints `audio:` lines, including output device events and rebuilds), `--listen` (start listening at launch; for use through `open`, because macOS raises the permission prompt against whatever launched the process), `--no-rebuild` (print the rebuild triggers but leave the tap as it is; for trials only), `--no-suspend` (print the visibility signals and the hidden and visible changes but pause no display link; for trials only). `--stats` also prints `visibility:` lines: each signal, and each display's change to hidden or visible with its reason and frames drawn.
 
 ### 4.2 Wallpaper windows
 
@@ -154,6 +155,10 @@ Per frame, on the first display link callback for a given timestamp: drain the r
 - Signals used: `NSWindow.didChangeOcclusionStateNotification`, `NSWorkspace` `screensDidSleep` / `screensDidWake` and `sessionDidResignActive` / `sessionDidBecomeActive`, and the `com.apple.screenIsLocked` / `com.apple.screenIsUnlocked` distributed notifications. The last two are undocumented and are treated as extra hints only.
 - A hidden display's display link is paused (P09). When no display is visible for 2 seconds, audio capture stops too; it restarts when any display becomes visible. This is a suspension, not a pause: the playback state does not change and there is no rest-pose settle.
 - Stopping capture while hidden also removes the purple indicator and lets the Mac idle-sleep normally. Check 9 found that a running tap holds an idle-sleep assertion, so stopping capture when nothing is visible, including when the display is asleep, is a requirement for the Mac to idle-sleep, not only a saving.
+- Check 6 found that the system stops the display link by itself only while the display is asleep. Under a full-screen app and on the lock screen it keeps calling, so the pause is what saves the work there.
+- The occlusion change can arrive late on display sleep (in one trial only at wake), so the screens signals stay beside it.
+- The lock notifications arrived as a pair every time and also fire when the display sleeps without a password being required. They are subscribed with immediate delivery, because the distributed centre otherwise holds notifications back while the app is inactive.
+- A window covering the desktop and Mission Control raise no signal, so the wallpaper keeps drawing behind them.
 - Whenever a window is created, resized or becomes visible while the app is paused, one rest-pose frame is drawn so the screen is never stale or blank.
 
 ### 4.5 Playback state machine

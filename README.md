@@ -2,7 +2,7 @@
 
 A music-reactive animated wallpaper for macOS that draws the Eye of the Universe behind the desktop icons. It is a small native app, written in Swift and Metal, that lives in the menu bar.
 
-Status: the first milestone is done and the second (platform proof) is under way. The app is a signed menu-bar shell with a self-test. It draws a temporary test pattern at 60 fps on each display, behind the desktop icons. It can listen to the Mac's audio through a temporary Start Listening menu item and report its level, and rebuild the listener when the output device changes or the Mac wakes, but it does not yet react to the audio or draw the eye. The design is in `docs/PLAN.md`, the steps are in `docs/ROADMAP.md`, and the outcomes of the platform checks are in `docs/CHECKS.md`.
+Status: the first milestone is done and the second (platform proof) is under way. The app is a signed menu-bar shell with a self-test. It draws a temporary test pattern at 60 fps on each display, behind the desktop icons. It can listen to the Mac's audio through a temporary Start Listening menu item and report its level, and rebuild the listener when the output device changes or the Mac wakes. Drawing pauses on a display whose wallpaper is hidden: under an app in full screen, on the lock screen, and while the display sleeps. The app does not yet react to the audio or draw the eye. The design is in `docs/PLAN.md`, the steps are in `docs/ROADMAP.md`, and the outcomes of the platform checks are in `docs/CHECKS.md`.
 
 ## Requirements
 
@@ -114,6 +114,8 @@ audio: rms -15.1 dBFS, peak -12.0 dBFS, 94 callbacks/s, 48128 frames/s, 48000 Hz
 ```
 
 The tap rebuilds itself when the default output device or the tap's format changes, or after wake from sleep. The development flag `--no-rebuild` prints those events but leaves the tap as it is; it is for trials only.
+
+Drawing pauses on a display whose wallpaper is hidden, and resumes when it is visible again. With `--stats`, `visibility:` lines show this: `visibility: event` lines for each signal (a display's occlusion changing, the screen locking or unlocking, the screens sleeping or waking, the session resigning or becoming active), and, per display, `visibility: display 1 hidden 21:30:21 (occluded), 2184 frames drawn` and `visibility: display 1 visible 21:30:32 after 11.3 s, 2184 frames drawn`. The same frame count on both lines means nothing was drawn in between. Every launch prints one hidden and visible pair at the start. The development flag `--no-suspend` prints the same lines but pauses nothing (the hidden line ends `, not suspended`); it is for trials only.
 
 While it is listening, the app currently keeps the Mac from idle-sleeping. Stop listening or quit to let it sleep.
 
