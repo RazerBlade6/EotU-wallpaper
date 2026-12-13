@@ -38,6 +38,19 @@ import Testing
     #expect(next.sumOfSquares == 2)
 }
 
+@Test func totalSumOfSquaresLeavesThePeakAlone() {
+    let counters = LevelCounters()
+    #expect(counters.totalSumOfSquares == 0)
+    counters.add(frames: 512, sumOfSquares: 1.5, peak: 0.25)
+    counters.add(frames: 512, sumOfSquares: 2.5, peak: 0.75)
+    #expect(counters.totalSumOfSquares == 4)
+    #expect(counters.totalSumOfSquares == 4)
+
+    let snapshot = counters.snapshot()
+    #expect(snapshot.peak == 0.75)
+    #expect(snapshot.sumOfSquares == 4)
+}
+
 @Test func peakIsAMagnitudeAndIgnoresNaN() {
     let counters = LevelCounters()
     counters.add(frames: 1, sumOfSquares: 0, peak: -0.5)

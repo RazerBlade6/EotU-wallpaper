@@ -16,8 +16,12 @@ final class FakeTap: AudioTapping {
     var onTrigger: (@MainActor (AudioTapTrigger) -> Void)?
     /// What `outputDeviceDescription()` returns; unreadable unless a test sets it.
     var outputDevice: String?
+    /// What `isOutputDeviceInUse()` returns; idle unless a test sets it.
+    var outputInUse: Bool? = false
 
     func outputDeviceDescription() -> String? { outputDevice }
+
+    func isOutputDeviceInUse() -> Bool? { outputInUse }
 
     /// Reports a trigger as the real tap's listeners would.
     func fire(_ trigger: AudioTapTrigger) {
@@ -94,12 +98,21 @@ private final class Harness {
 }
 
 @MainActor
-@Test func failedStartLeavesItStopped() {
+@Test func aFailedStartKeepsListeningWanted() throws {
     let harness = Harness(printsStats: true)
     harness.tap.failure = .coreAudio(.createTap, -50)
     #expect(!harness.controller.start())
+    #expect(harness.controller.isListening)
+    #expect(harness.controller.cannotHearAudio)
+    try #require(harness.lines.count == 2)
+    #expect(harness.lines[0] == "audio: start failed: creating the process tap failed: OSStatus -50")
+    // This harness has no fixed wall clock, so the time in the middle is left out.
+    #expect(harness.lines[1].hasPrefix("audio: can't hear audio "))
+    #expect(harness.lines[1].hasSuffix(": the tap is not running"))
+
+    harness.controller.stop()
     #expect(!harness.controller.isListening)
-    #expect(harness.lines == ["audio: start failed: creating the process tap failed: OSStatus -50"])
+    #expect(!harness.controller.cannotHearAudio)
 }
 
 @MainActor

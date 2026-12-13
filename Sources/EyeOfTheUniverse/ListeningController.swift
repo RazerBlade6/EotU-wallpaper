@@ -3,8 +3,11 @@ import EyeCore
 import Foundation
 
 /// Starts and stops the audio tap on request, rebuilds it after the PLAN 4.7 triggers, reads its
-/// samples into the analysis, and with `--stats` prints its level and features once a second and
-/// what happened to it.
+/// samples into the analysis, watches for a tap that hears nothing while something plays, and with
+/// `--stats` prints its level and features once a second and what happened to it.
+///
+/// Listening is wanted from `start()` until `stop()`, whatever happens to the tap in between: a
+/// tap that cannot be started is retried, never given up.
 ///
 /// Temporary, with the menu item that drives it, until the playback controller takes over capture at M6.
 @MainActor
@@ -20,24 +23,31 @@ final class ListeningController {
 
     /// How long a burst of triggers is gathered before the one rebuild it causes.
     static let rebuildDelay = 0.3
-    /// How long after a failed rebuild the one retry comes.
+    /// How long after a failed rebuild the one quick retry comes.
     static let retryDelay = 1.0
+    /// How long between tries once the quick retry has failed too, or the first start did.
+    static let longRetryDelay = 30.0
     /// How often the analysis is read while listening.
     static let drainInterval = 1.0 / 60
 
-    /// Something that happened to the audio system or the Mac. The first three rebuild the tap;
-    /// the rest are only printed, to show in trials what came before a rebuild.
+    /// Something that happened to the audio system or the Mac. The three PLAN 4.7 triggers and
+    /// the controller's own two rebuild the tap; the rest are only printed, to show in trials what
+    /// came before a rebuild.
     enum Trigger: Equatable, Sendable {
         case outputDeviceChanged
         case tapFormatChanged
         case wokeFromSleep
+        /// The watchdog's: the output device is in use but the tap hears nothing.
+        case nothingHeard
+        /// The tap could not be started, and is being tried again.
+        case tapNotRunning
         case willSleep
         case screensSlept
         case screensWoke
 
         var causesRebuild: Bool {
             switch self {
-            case .outputDeviceChanged, .tapFormatChanged, .wokeFromSleep: true
+            case .outputDeviceChanged, .tapFormatChanged, .wokeFromSleep, .nothingHeard, .tapNotRunning: true
             case .willSleep, .screensSlept, .screensWoke: false
             }
         }
@@ -47,6 +57,8 @@ final class ListeningController {
             case .outputDeviceChanged: "output device changed"
             case .tapFormatChanged: "tap format changed"
             case .wokeFromSleep: "woke from sleep"
+            case .nothingHeard: "nothing heard"
+            case .tapNotRunning: "tap not running"
             case .willSleep: "will sleep"
             case .screensSlept: "screens slept"
             case .screensWoke: "screens woke"
@@ -83,13 +95,33 @@ final class ListeningController {
         /// `.outputDeviceChanged`.
         case event(Trigger, time: String, outputDevice: String? = nil)
         case rebuilt(reasons: [Trigger], time: String, format: AudioTapFormat)
-        case rebuildFailed(reasons: [Trigger], time: String, error: String, retrying: Bool)
+        /// `retryIn`: seconds until the next try.
+        case rebuildFailed(reasons: [Trigger], time: String, error: String, retryIn: Double)
+        case cannotHearAudio(CannotHearReason, time: String)
+        case cannotHearAudioCleared(time: String)
     }
 
-    /// A rebuild waiting for its scheduled work: the first try, or the one retry after a failure.
+    /// Why the "can't hear audio" condition was raised.
+    enum CannotHearReason: Equatable, Sendable {
+        /// The watchdog's: the output device is in use but nothing is heard.
+        case nothingHeard
+        /// The tap could not be started.
+        case tapNotRunning
+    }
+
+    /// A rebuild waiting for its scheduled work.
     private struct PendingRebuild {
+        enum Stage {
+            /// The first try, after a burst of triggers has been gathered.
+            case gathering
+            /// The one quick retry after the first try failed.
+            case retry
+            /// Tries every `longRetryDelay` once the quick retry has failed too, or the first start did.
+            case longWait
+        }
+
         var reasons: [Trigger]
-        var isRetry: Bool
+        var stage: Stage
     }
 
     private let tap: any AudioTapping
@@ -105,9 +137,19 @@ final class ListeningController {
     /// The latest read; silent while not listening.
     private(set) var features: AudioFeatures = .silent
 
+    /// From `start()` until `stop()`, whether or not the tap is running.
+    private var wantsListening = false
+    /// Drives `printReading()` and `checkWatchdog()`.
     private var timer: Timer?
     /// Drives `drain()`. Temporary, until the frame loop takes over at M5.4.
     private var drainTimer: Timer?
+    /// The tap could not be started and is being retried.
+    private var tapFailed = false
+    private var watchdog = TapWatchdog()
+    /// The condition as last printed, so each change is printed once.
+    private var announcedCannotHear = false
+    /// `tap.counters.totalSumOfSquares` as last seen; a change means something non-zero arrived.
+    private var lastHeardTotal = 0.0
     /// Beats read since the previous reading, and the strongest of them.
     private var beatCount = 0
     private var strongestBeat: Float = 0
@@ -150,9 +192,13 @@ final class ListeningController {
         }
     }
 
-    /// True while the tap runs, and also while a failed rebuild waits for its retry: listening
-    /// has not been given up then, so the menu still offers Stop Listening.
-    var isListening: Bool { tap.isRunning || pending != nil }
+    /// The menu offers Stop Listening for as long as listening is wanted, also while the tap is
+    /// down and being retried.
+    var isListening: Bool { wantsListening }
+
+    /// Shown as the menu's warning line from M6.5.2. A denied audio permission looks like this:
+    /// macOS reports it as silence, or as a tap that cannot be started.
+    var cannotHearAudio: Bool { tapFailed || watchdog.isRaised }
 
     func toggle() {
         if isListening {
@@ -162,23 +208,44 @@ final class ListeningController {
         }
     }
 
-    /// Starts the tap. Returns whether it is running afterwards. The tap logs its own failures.
+    /// Starts listening. Returns whether the tap is running afterwards; if it is not, it is
+    /// retried every `longRetryDelay` until `stop()`. The tap logs its own failures.
     @discardableResult
     func start() -> Bool {
-        guard !isListening else { return true }
-        do {
-            try tap.start()
-        } catch {
-            emit(.startFailed(error.description))
-            return false
-        }
-        startFeed()
+        guard !wantsListening else { return tap.isRunning }
+        wantsListening = true
+        tapFailed = false
+        watchdog = TapWatchdog()
+
+        // Both timers run whether or not the tap starts: draining lets the features fall while it
+        // is down, and the watchdog has to be checked with or without stats.
         let drainTimer = Timer(timeInterval: Self.drainInterval, repeats: true) { [weak self] _ in
             // Scheduled on the main run loop, so this runs on the main thread.
             MainActor.assumeIsolated { self?.drain() }
         }
         RunLoop.main.add(drainTimer, forMode: .common)
         self.drainTimer = drainTimer
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            // Scheduled on the main run loop, so this runs on the main thread.
+            MainActor.assumeIsolated {
+                self?.printReading()
+                self?.checkWatchdog()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+
+        do {
+            try tap.start()
+        } catch {
+            emit(.startFailed(error.description))
+            tapFailed = true
+            pending = PendingRebuild(reasons: [.tapNotRunning], stage: .longWait)
+            scheduleRebuild(after: Self.longRetryDelay)
+            announceCannotHearAudio()
+            return false
+        }
+        tapStarted()
 
         guard printsStats, let format = tap.format else { return true }
         emit(.started(format))
@@ -186,22 +253,20 @@ final class ListeningController {
         if let device = tap.outputDeviceDescription() {
             emit(.outputDevice(device))
         }
-        baseline = (tap.counters.snapshot(), now())
-        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
-            // Scheduled on the main run loop, so this runs on the main thread.
-            MainActor.assumeIsolated { self?.printReading() }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
         return true
     }
 
-    /// Also cancels a pending rebuild or retry.
+    /// Also cancels a pending rebuild or retry. The condition goes with listening, unannounced:
+    /// the stopped line says enough.
     func stop() {
-        guard isListening else { return }
+        guard wantsListening else { return }
+        wantsListening = false
         cancelPendingRebuild()
         tap.stop()
         stopReadings()
+        tapFailed = false
+        watchdog = TapWatchdog()
+        announcedCannotHear = false
         emit(.stopped)
     }
 
@@ -224,8 +289,10 @@ final class ListeningController {
     }
 
     /// Reads what the tap has delivered into the analysis. Called by the 60 Hz timer while listening.
+    /// Also while the tap is down: the feed then gets no samples and feeds itself silence, so the
+    /// features fall instead of freezing.
     func drain() {
-        guard tap.isRunning else { return }
+        guard wantsListening else { return }
         features = feed.read(at: now())
         if features.beat > 0 {
             beatCount += 1
@@ -233,10 +300,54 @@ final class ListeningController {
         }
     }
 
-    /// The tap has just started or been rebuilt: a new stream begins at its rate.
+    /// Ticks the watchdog with what the tap heard since the last check. Called by the
+    /// once-a-second timer; not while a rebuild is pending, which restarts the count anyway.
+    func checkWatchdog() {
+        guard wantsListening, tap.isRunning, pending == nil else { return }
+        let total = tap.counters.totalSumOfSquares
+        // Not `>`: a NaN in the sum then reads as heard for ever, which fails towards no false alarm.
+        let heard = total != lastHeardTotal
+        lastHeardTotal = total
+        let inUse = tap.isOutputDeviceInUse() ?? false
+        switch watchdog.tick(at: now(), heardSound: heard, outputInUse: inUse) {
+        case .rebuild:
+            handle(.nothingHeard)
+        case .raise, .clear:
+            announceCannotHearAudio()
+        case .none:
+            break
+        }
+    }
+
+    /// The tap has just started or been rebuilt.
+    private func tapStarted() {
+        startFeed()
+        // The next reading covers only the time since the start.
+        if printsStats {
+            baseline = (tap.counters.snapshot(), now())
+        }
+        lastHeardTotal = tap.counters.totalSumOfSquares
+        watchdog.tapRestarted()
+    }
+
+    /// A new stream begins at the tap's rate.
     private func startFeed() {
         guard let format = tap.format else { return }
         feed.start(sampleRate: format.sampleRate, at: now())
+    }
+
+    /// Prints the condition if it has changed since it was last printed. Called after anything
+    /// that can change it.
+    private func announceCannotHearAudio() {
+        let current = cannotHearAudio
+        guard current != announcedCannotHear else { return }
+        announcedCannotHear = current
+        let time = Self.clockTime(wallClock())
+        if current {
+            emit(.cannotHearAudio(tapFailed ? .tapNotRunning : .nothingHeard, time: time))
+        } else {
+            emit(.cannotHearAudioCleared(time: time))
+        }
     }
 
     // MARK: - Triggers and rebuilds
@@ -252,11 +363,11 @@ final class ListeningController {
         }
     }
 
-    /// The one way in for triggers and events, from the tap and the workspace alike. Ignored
-    /// while not listening. Otherwise printed, and a rebuild trigger schedules one rebuild, into
-    /// which any further triggers before it runs are folded.
+    /// The one way in for triggers and events, from the tap, the workspace and the watchdog alike.
+    /// Ignored while not listening. Otherwise printed, and a rebuild trigger schedules one rebuild,
+    /// into which any further triggers before it runs are folded.
     func handle(_ trigger: Trigger) {
-        guard isListening else { return }
+        guard wantsListening else { return }
         let time = Self.clockTime(wallClock())
         let device = trigger == .outputDeviceChanged && printsStats ? tap.outputDeviceDescription() : nil
         emit(.event(trigger, time: time, outputDevice: device))
@@ -266,9 +377,15 @@ final class ListeningController {
             if !pending.reasons.contains(trigger) {
                 pending.reasons.append(trigger)
             }
+            if pending.stage == .longWait {
+                // A device change or a wake is a good moment to try again at once.
+                generation += 1
+                pending.stage = .gathering
+                scheduleRebuild(after: Self.rebuildDelay)
+            }
             self.pending = pending
         } else {
-            pending = PendingRebuild(reasons: [trigger], isRetry: false)
+            pending = PendingRebuild(reasons: [trigger], stage: .gathering)
             scheduleRebuild(after: Self.rebuildDelay)
         }
     }
@@ -281,7 +398,8 @@ final class ListeningController {
         }
     }
 
-    /// A full rebuild: the whole chain torn down and built again.
+    /// A full rebuild: the whole chain torn down and built again. A failure is retried once after
+    /// `retryDelay`, then every `longRetryDelay` until it works or listening is stopped.
     private func rebuild() {
         guard let current = pending else { return }
         tap.stop()
@@ -289,26 +407,31 @@ final class ListeningController {
             try tap.start()
         } catch {
             let time = Self.clockTime(wallClock())
-            if current.isRetry {
-                pending = nil
-                stopReadings()
-                emit(.rebuildFailed(reasons: current.reasons, time: time, error: error.description, retrying: false))
-            } else {
-                pending = PendingRebuild(reasons: current.reasons, isRetry: true)
-                emit(.rebuildFailed(reasons: current.reasons, time: time, error: error.description, retrying: true))
+            switch current.stage {
+            case .gathering:
+                pending = PendingRebuild(reasons: current.reasons, stage: .retry)
+                emit(.rebuildFailed(
+                    reasons: current.reasons, time: time, error: error.description, retryIn: Self.retryDelay
+                ))
                 scheduleRebuild(after: Self.retryDelay)
+            case .retry, .longWait:
+                pending = PendingRebuild(reasons: current.reasons, stage: .longWait)
+                emit(.rebuildFailed(
+                    reasons: current.reasons, time: time, error: error.description, retryIn: Self.longRetryDelay
+                ))
+                scheduleRebuild(after: Self.longRetryDelay)
+                tapFailed = true
+                announceCannotHearAudio()
             }
             return
         }
         pending = nil
-        startFeed()
-        // The next reading covers only the time since the rebuild.
-        if baseline != nil {
-            baseline = (tap.counters.snapshot(), now())
-        }
+        tapFailed = false
+        tapStarted()
         if let format = tap.format {
             emit(.rebuilt(reasons: current.reasons, time: Self.clockTime(wallClock()), format: format))
         }
+        announceCannotHearAudio()
     }
 
     private func cancelPendingRebuild() {
@@ -316,7 +439,8 @@ final class ListeningController {
         generation += 1
     }
 
-    /// Listening has stopped: no more readings or draining, and the features go back to silent.
+    /// Listening has stopped: no more readings, draining or watchdog checks, and the features go
+    /// back to silent.
     private func stopReadings() {
         timer?.invalidate()
         timer = nil
@@ -388,9 +512,17 @@ final class ListeningController {
             return "audio: event \(time): \(trigger.name)\(detail)"
         case let .rebuilt(reasons, time, format):
             return "audio: rebuilt \(time) after \(names(reasons)), \(format.summary)"
-        case let .rebuildFailed(reasons, time, error, retrying):
-            let outcome = retrying ? "retrying in 1 s" : "listening stopped"
-            return "audio: rebuild failed \(time) after \(names(reasons)): \(error); \(outcome)"
+        case let .rebuildFailed(reasons, time, error, retryIn):
+            let delay = String(format: "%.0f", retryIn)
+            return "audio: rebuild failed \(time) after \(names(reasons)): \(error); retrying in \(delay) s"
+        case let .cannotHearAudio(reason, time):
+            let detail = switch reason {
+            case .nothingHeard: "the output device is in use but nothing is heard"
+            case .tapNotRunning: "the tap is not running"
+            }
+            return "audio: can't hear audio \(time): \(detail)"
+        case let .cannotHearAudioCleared(time):
+            return "audio: can't hear audio cleared \(time)"
         }
     }
 

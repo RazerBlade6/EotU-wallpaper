@@ -41,6 +41,12 @@ public final class LevelCounters: Sendable {
         callbacks.wrappingAdd(1, ordering: .releasing)
     }
 
+    /// The running sum of squares, read without resetting the peak, for a reader that only needs
+    /// to know whether anything non-zero has arrived.
+    public var totalSumOfSquares: Double {
+        sumOfSquares.load(ordering: .relaxed)
+    }
+
     /// The totals now, and the peak since the last snapshot, which this resets.
     ///
     /// The fields are read one at a time, not as one unit, so a callback that lands during the read

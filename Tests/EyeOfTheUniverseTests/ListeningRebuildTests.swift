@@ -188,7 +188,7 @@ private let format44k = AudioTapFormat(sampleRate: 44100, channelCount: 2, isInt
 }
 
 @MainActor
-@Test func aRebuildThatFailsTwiceStopsListening() {
+@Test func aRebuildThatFailsTwiceKeepsRetrying() {
     let harness = Harness()
     harness.startListening()
     harness.controller.handle(.wokeFromSleep)
@@ -200,18 +200,24 @@ private let format44k = AudioTapFormat(sampleRate: 44100, channelCount: 2, isInt
     #expect(harness.lines == [
         "audio: event 09:41:07: woke from sleep",
         "audio: rebuild failed 09:41:07 after woke from sleep: creating the process tap failed: OSStatus -50; retrying in 1 s",
-        "audio: rebuild failed 09:41:08 after woke from sleep: creating the process tap failed: OSStatus -50; listening stopped",
+        "audio: rebuild failed 09:41:08 after woke from sleep: creating the process tap failed: OSStatus -50; retrying in 30 s",
+        "audio: can't hear audio 09:41:08: the tap is not running",
     ])
-    #expect(!harness.controller.isListening)
-    #expect(harness.scheduler.pendingCount == 0)
+    #expect(harness.controller.isListening)
+    #expect(harness.controller.cannotHearAudio)
+    #expect(harness.scheduler.delays == [0.3, 1, 30])
+    #expect(harness.scheduler.pendingCount == 1)
 
-    // Nothing more is printed: no reading, and a later trigger is ignored.
-    harness.tap.counters.add(frames: 512, sumOfSquares: 10, peak: 0.5)
-    harness.time += 1
-    harness.controller.printReading()
-    harness.controller.handle(.outputDeviceChanged)
-    #expect(harness.lines.count == 3)
-    #expect(harness.scheduler.pendingCount == 0)
+    harness.tap.failure = nil
+    harness.date += 30
+    harness.scheduler.fireNext()
+    #expect(harness.lines.suffix(2) == [
+        "audio: rebuilt 09:41:38 after woke from sleep, 48000 Hz 2 ch",
+        "audio: can't hear audio cleared 09:41:38",
+    ])
+    #expect(harness.lines.count == 6)
+    #expect(harness.tap.isRunning)
+    #expect(!harness.controller.cannotHearAudio)
 }
 
 @MainActor
@@ -320,8 +326,10 @@ private let format44k = AudioTapFormat(sampleRate: 44100, channelCount: 2, isInt
     #expect(map[NSWorkspace.screensDidWakeNotification] == .screensWoke)
 }
 
-@Test func onlyTheThreePlanTriggersRebuild() {
-    let rebuilding: [ListeningController.Trigger] = [.outputDeviceChanged, .tapFormatChanged, .wokeFromSleep]
+@Test func onlyThePlanTriggersAndTheControllersOwnRebuild() {
+    let rebuilding: [ListeningController.Trigger] = [
+        .outputDeviceChanged, .tapFormatChanged, .wokeFromSleep, .nothingHeard, .tapNotRunning,
+    ]
     let printed: [ListeningController.Trigger] = [.willSleep, .screensSlept, .screensWoke]
     #expect(rebuilding.allSatisfy { $0.causesRebuild })
     #expect(printed.allSatisfy { !$0.causesRebuild })
@@ -343,6 +351,8 @@ private let format44k = AudioTapFormat(sampleRate: 44100, channelCount: 2, isInt
     let plain: [(ListeningController.Trigger, String)] = [
         (.tapFormatChanged, "tap format changed"),
         (.wokeFromSleep, "woke from sleep"),
+        (.nothingHeard, "nothing heard"),
+        (.tapNotRunning, "tap not running"),
         (.willSleep, "will sleep"),
         (.screensSlept, "screens slept"),
         (.screensWoke, "screens woke"),
@@ -358,13 +368,26 @@ private let format44k = AudioTapFormat(sampleRate: 44100, channelCount: 2, isInt
     )
     #expect(
         ListeningController.statsLine(
-            .rebuildFailed(reasons: [.wokeFromSleep], time: "09:41:07", error: "it broke", retrying: true)
+            .rebuildFailed(reasons: [.wokeFromSleep], time: "09:41:07", error: "it broke", retryIn: 1)
         ) == "audio: rebuild failed 09:41:07 after woke from sleep: it broke; retrying in 1 s"
     )
     #expect(
         ListeningController.statsLine(
-            .rebuildFailed(reasons: [.wokeFromSleep], time: "09:41:08", error: "it broke", retrying: false)
-        ) == "audio: rebuild failed 09:41:08 after woke from sleep: it broke; listening stopped"
+            .rebuildFailed(reasons: [.wokeFromSleep], time: "09:41:08", error: "it broke", retryIn: 30)
+        ) == "audio: rebuild failed 09:41:08 after woke from sleep: it broke; retrying in 30 s"
+    )
+
+    #expect(
+        ListeningController.statsLine(.cannotHearAudio(.nothingHeard, time: "09:41:17"))
+            == "audio: can't hear audio 09:41:17: the output device is in use but nothing is heard"
+    )
+    #expect(
+        ListeningController.statsLine(.cannotHearAudio(.tapNotRunning, time: "09:41:08"))
+            == "audio: can't hear audio 09:41:08: the tap is not running"
+    )
+    #expect(
+        ListeningController.statsLine(.cannotHearAudioCleared(time: "09:41:30"))
+            == "audio: can't hear audio cleared 09:41:30"
     )
 }
 

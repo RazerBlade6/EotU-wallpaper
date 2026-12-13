@@ -23,6 +23,8 @@ protocol AudioTapping: AnyObject {
     /// The current default output device without its name, as "built-in, 48000 Hz";
     /// `nil` if it cannot be read.
     func outputDeviceDescription() -> String?
+    /// Whether the default output device is running in any process; nil if it cannot be read.
+    func isOutputDeviceInUse() -> Bool?
 }
 
 /// What a running tap watches for: the PLAN 4.7 rebuild triggers it can see itself.
@@ -593,6 +595,25 @@ final class AudioTap: AudioTapping {
         size = UInt32(MemoryLayout<Float64>.size)
         guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &rate) == noErr else { return nil }
         return describeOutputDevice(transportType: transport, sampleRate: rate)
+    }
+
+    func isOutputDeviceInUse() -> Bool? {
+        Self.isOutputDeviceRunningSomewhere()
+    }
+
+    /// Reads whether the default output device is running in any process. Our own tap does not
+    /// make it read as running; anything playing does, even digital silence.
+    static func isOutputDeviceRunningSomewhere() -> Bool? {
+        guard let device = try? defaultOutputDevice() else { return nil }
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var running: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &running) == noErr else { return nil }
+        return running != 0
     }
 
     /// "built-in, 48000 Hz".

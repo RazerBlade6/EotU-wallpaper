@@ -76,8 +76,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         updateStartAtLoginItems()
     }
 
-    /// Listening can stop by itself, after a rebuild fails twice, and the login item can be
-    /// changed in System Settings, so both are checked again each time the menu opens.
+    /// Listening can start without the menu (`--listen` starts it once the wallpaper has drawn),
+    /// and the login item can be changed in System Settings, so both are checked each time the
+    /// menu opens.
     func menuNeedsUpdate(_ menu: NSMenu) {
         updateListeningItem()
         updateStartAtLoginItems()

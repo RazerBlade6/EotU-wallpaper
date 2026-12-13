@@ -48,38 +48,37 @@ private func makeStatusMenu(tap: FakeTap = FakeTap()) -> StatusMenu {
 }
 
 @MainActor
-@Test func failedStartKeepsStartListening() {
+@Test func aFailedStartStillOffersStop() {
     let tap = FakeTap()
     tap.failure = .coreAudio(.startDevice, -50)
     let statusMenu = makeStatusMenu(tap: tap)
 
+    // Listening is wanted, and the tap is being retried.
     statusMenu.toggleListening(statusMenu.listeningItem)
     #expect(!tap.isRunning)
     #expect(tap.startCalls == 1)
+    #expect(statusMenu.listeningItem.title == "Stop Listening")
+
+    statusMenu.toggleListening(statusMenu.listeningItem)
     #expect(statusMenu.listeningItem.title == "Start Listening")
+    #expect(tap.startCalls == 1)
 }
 
 @MainActor
 @Test func listeningItemIsRefreshedWhenTheMenuOpens() {
     let tap = FakeTap()
-    var scheduled: [@MainActor () -> Void] = []
-    let listening = ListeningController(tap: tap, printsStats: false, schedule: { _, work in scheduled.append(work) })
+    let listening = ListeningController(tap: tap, printsStats: false)
     let statusMenu = StatusMenu(listening: listening, loginItem: makeLoginItem())
     #expect(statusMenu.menu.delegate === statusMenu)
+    #expect(statusMenu.listeningItem.title == "Start Listening")
 
-    statusMenu.toggleListening(statusMenu.listeningItem)
-    #expect(statusMenu.listeningItem.title == "Stop Listening")
-
-    // A rebuild that fails, and whose retry fails too, stops listening with no menu action.
-    listening.handle(.wokeFromSleep)
-    tap.failure = .coreAudio(.createTap, -50)
-    scheduled.removeFirst()()
-    scheduled.removeFirst()()
-    #expect(!listening.isListening)
-    #expect(statusMenu.listeningItem.title == "Stop Listening")
+    // Started without the menu, as `--listen` does once the wallpaper has drawn.
+    listening.start()
+    #expect(statusMenu.listeningItem.title == "Start Listening")
 
     statusMenu.menuNeedsUpdate(statusMenu.menu)
-    #expect(statusMenu.listeningItem.title == "Start Listening")
+    #expect(statusMenu.listeningItem.title == "Stop Listening")
+    listening.stop()
 }
 
 // MARK: - Start at Login
