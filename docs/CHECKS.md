@@ -239,6 +239,17 @@ No check failed in a way that conflicts with a logged decision, so no choice wen
 - No start failure or rebuild failure was seen in any run, so the retry-every-30-s path for a tap that cannot start is covered by unit tests only.
 - Not checked: output devices other than the built-in speakers; the first-run prompt answered with "Don't Allow" (access was switched off in System Settings instead); the "tap format changed" trigger, which has still never been seen live.
 
+## M3.6 live check: the test signal
+
+**Outcome: passed**, on 2026-12-14, at M3.6. Run on macOS 26.7.3.
+
+- Method: the app was built with `scripts/bundle.sh`, signed with the certificate, and launched through `open` with `--test-signal --stats` (no `--listen`), left running for 41 s and then quit. Everything was read from the `audio:` stats lines. A probe read `kAudioDevicePropertyDeviceIsRunningSomewhere` on the default output device twice a second for the first six seconds.
+- Start: the app printed `audio: test signal in place of the tap` and then `audio: listening started, 48000 Hz 1 ch` by itself, with no prompt. The output device read idle throughout the probe's six seconds, so nothing was played.
+- One loop, as designed: four one-second readings of `silent (all zeros)` with `features silent`; eight seconds of the intro with no beats (captured level rising to -38.2 dBFS RMS, hats showing in `high` from the fifth second of it); eight seconds of the groove at -29.3 dBFS RMS with 2 beats in every second; eight seconds of the loud passage at -15.2 dBFS RMS, peak -3.7 dBFS, with 2 beats in every second; three seconds of the tail with no beats; then silent again. That is 32 beats for the loop's 32 kicks, with strengths from 0.96 to 1.00 in the one-second lines.
+- Drama: 0.00 through the intro, rising through the groove from 0.20 to 0.56, and through the loud passage from 0.66 to 0.84; then falling through the tail (0.72, 0.57, 0.44).
+- The first loop's intro read loud (`level` about 0.90), and the second loop's intro read quiet (`level` about 0.2), as expected: on the first pass the normaliser has heard nothing louder yet.
+- Not checked: the Start/Stop Listening menu item with the test signal; a run longer than one loop and nine seconds.
+
 ## Carried forward from M2
 
 Things found or left open during M2, grouped by the step that closes them.
