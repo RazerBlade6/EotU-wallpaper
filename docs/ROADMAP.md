@@ -33,10 +33,10 @@ Description: A music-reactive animated wallpaper for macOS that draws the Eye of
 - [x] 2. Spectrum analysis: loudness and bass, mid and high band energies, tested on synthetic signals
 - [x] 3. Normalisation, silence gate and envelopes; volume independence proven by a test
 - [x] 4. Beat detection and the drama value, tested on click tracks and steady tones
-- [ ] 5. Production audio tap: rebuild triggers, watchdog and the "can't hear audio" condition
+- [x] 5. Production audio tap: rebuild triggers, watchdog and the "can't hear audio" condition
   - [x] 5.1. Samples reach the analyser: mono mixdown into the ring buffer, the reader that feeds
         the analysis, and listening started only after the wallpaper has drawn
-  - [ ] 5.2. Rebuild triggers kept, the watchdog and the "can't hear audio" condition
+  - [x] 5.2. Rebuild triggers kept, the watchdog and the "can't hear audio" condition
 - [ ] 6. Synthetic test signal (`--test-signal`) feeding the analyser without making sound
 
 ## M4 — Drawing the eye

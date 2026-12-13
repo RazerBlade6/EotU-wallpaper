@@ -227,14 +227,24 @@ No check failed in a way that conflicts with a logged decision, so no choice wen
 - Supporting measurement for M3.5.2 (the watchdog): a throwaway probe read `kAudioDevicePropertyDeviceIsRunningSomewhere` on the default output device twice a second. It read idle with nothing playing; running within half a second of another process starting to play four seconds of digital silence, and idle again within half a second of it ending; and idle throughout seven seconds of this app listening in silence. So the app's own tap does not make the output device read as in use, and an app that holds the output open while silent looks the same as one playing music.
 - Not checked: output devices other than the built-in speakers; real music (only the generated track was used).
 
+## M3.5.2 live check: the watchdog and the "can't hear audio" condition
+
+**Outcome: passed**, on 2026-12-13 (the last run ended just after midnight on 2026-12-14), at M3.5.2. Run on macOS 26.7.3 with the built-in output.
+
+- Method: the app was built with `scripts/bundle.sh`, signed with the certificate, and launched through `open` with `--stats --listen`; everything was read from the `audio:` stats lines. Sound came from another process: 16 s of digital silence, and the generated test track from the M3.5.1 check. In the permission runs the output was not muted, so the track was played at about -54 dB, which the tap captured at -69.0 dBFS RMS; that is enough for the watchdog, which only asks whether anything non-zero arrived.
+- False alarm, as expected: with the app listening, another process played digital silence from 23:49:49. The app printed `event: nothing heard` and rebuilt the tap at 23:49:55, and raised `can't hear audio: the output device is in use but nothing is heard` at 23:50:02, 13 s after the silent playback began. The test track started at 23:50:06 and the condition was cleared in the same second; beats then read 2 a second as before.
+- Switching access off for a running app: with the app listening and the track playing, the app's audio access was switched off in System Settings (System Audio Recording Only). macOS showed a Quit & Reopen dialog. Until the app was quit it kept receiving audio: every reading stayed at about -69 dBFS with no all-zero reading. When Quit & Reopen was chosen (after switching access back on), the app printed `listening stopped` and exited cleanly, and macOS started a new copy three seconds later with no command-line flags, so not listening.
+- Starting without access: with access switched off, the app was launched at 23:59:10. The tap started with no error and no prompt, at 48000 Hz 2 ch, and delivered only zeros at about 94 callbacks/s. The watchdog rebuilt the tap at 23:59:17 and raised the condition at 23:59:23, 13 s after launch. While it stayed raised the tap was rebuilt every 30 s (23:59:54 and 00:00:24).
+- Access switched back on: access was switched on while that same process was running, and it was not quit. The rebuild at 23:59:54 still gave zeros; the reading straight after the rebuild at 00:00:24 heard the track, and the condition was cleared at 00:00:25. The process was the one started at 23:59:10, so no relaunch was needed. It was not established whether audio would have returned without a rebuild, since the moment of the switch-on relative to the rebuilds is not known.
+- No start failure or rebuild failure was seen in any run, so the retry-every-30-s path for a tap that cannot start is covered by unit tests only.
+- Not checked: output devices other than the built-in speakers; the first-run prompt answered with "Don't Allow" (access was switched off in System Settings instead); the "tap format changed" trigger, which has still never been seen live.
+
 ## Carried forward from M2
 
 Things found or left open during M2, grouped by the step that closes them.
 
 - M3.5.1 (production audio tap, first part): closed. The tap stays on the main thread and is started only once the wallpaper has drawn, and the first-run prompt was seen with the wallpaper behind it (see the M3.5.1 live check). This was the item "build the tap off the main thread, or at least after the windows are up" from check 2.
-- M3.5.2 (rebuild triggers and the watchdog):
-  - On macOS 26.7.3 the IOProc keeps firing with all-zero buffers when nothing plays, which the watchdog has to treat as the normal silent case (check 1).
-  - Decide whether to keep the rebuild triggers: on the development Mac the tap followed device switches and woke from sleep without being rebuilt (check 10). The "tap format changed" trigger and the retry after a failed rebuild have never been seen live. Other kinds of output device (USB, HDMI or DisplayPort, AirPlay, multi-channel interfaces) are untried.
+- M3.5.2 (rebuild triggers and the watchdog): closed. The watchdog treats zeros with the output device idle as the normal silent case. All three rebuild triggers were kept, because other kinds of output device (USB, HDMI or DisplayPort, AirPlay, multi-channel interfaces) are untried and a rebuild costs about a second. The "tap format changed" trigger and a failed rebuild have still never been seen live (see the M3.5.2 live check).
 - M4.1: time distance field generation, to complete check 11 (target: under half a second in total with shader compilation).
 - M6.4 (visibility suspension):
   - Stopping capture when nothing is visible is now a requirement for the Mac to idle-sleep, not only a saving (check 9). Until it is built, the development build keeps the Mac awake for as long as it is listening.
@@ -243,6 +253,6 @@ Things found or left open during M2, grouped by the step that closes them.
   - Per-display suspension with more than one display is covered by unit tests only.
 - M6.5.3 (Start at Login toggle): registering by default at first launch is not built yet. Still unchecked: that it stays off across a log-out, that the registration survives the app being replaced by a newer build, and the needs-approval path (check 8).
 - M7.1 (performance): the built-in display runs in a scaled mode, so the drawable is 3600 x 2338 pixels, larger than the panel's native size, which is 3024 x 1964: about 42% more pixels (PLAN section 1.2).
-- M7.4 (robustness walkthrough): connecting and disconnecting an external display, resolution and arrangement changes (check 5); the screen saver and fast user switching (check 6).
+- M7.4 (robustness walkthrough): connecting and disconnecting an external display, resolution and arrangement changes (check 5); the screen saver and fast user switching (check 6); other kinds of output device with the rebuild triggers (check 10).
 - At the end: checks 13 and 14.
 - Accepted, with no step: while a widget is being added or moved macOS shows the real wallpaper (check 5); a window covering the desktop and Mission Control raise no visibility signal, so the wallpaper keeps drawing behind them (check 6).
