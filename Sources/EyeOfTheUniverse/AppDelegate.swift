@@ -17,14 +17,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let arguments = CommandLine.arguments.dropFirst()
         let printsStats = arguments.contains("--stats")
+        // `--test-signal` feeds the analysis a synthetic track instead of the system audio, without
+        // making a sound or touching Core Audio.
+        let usesTestSignal = arguments.contains("--test-signal")
 
-        // Listening never starts by itself; only the menu item or `--listen` starts it.
+        // Listening never starts by itself; only the menu item, `--listen` or `--test-signal` starts it.
         // `--no-rebuild` is for trials: triggers are printed but the tap is left as it is.
+        let tap: any AudioTapping = usesTestSignal ? TestSignalTap() : AudioTap()
         let listening = ListeningController(
-            tap: AudioTap(),
+            tap: tap,
             printsStats: printsStats,
             rebuildsOnTriggers: !arguments.contains("--no-rebuild")
         )
+        if usesTestSignal && printsStats {
+            ListeningController.writeToStandardOutput("audio: test signal in place of the tap")
+        }
         listening.observeWorkspace()
         self.listening = listening
         // Only reads the status at launch: registering by itself on first launch comes at M6.5.3.
@@ -64,11 +71,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         visibility.refresh()
         self.visibility = visibility
 
-        // A development flag, for trials that should need no click. Use it through `open` only:
-        // macOS raises the permission prompt against whatever launched the process. The first start
-        // blocks the main thread while that prompt is up, so it waits until a window has drawn,
-        // or two seconds, whichever comes first.
-        if arguments.contains("--listen") {
+        // `--listen` is a development flag, for trials that should need no click. Use it through
+        // `open` only: macOS raises the permission prompt against whatever launched the process. The
+        // first start blocks the main thread while that prompt is up, so it waits until a window has
+        // drawn, or two seconds, whichever comes first. The test signal needs no permission, so it
+        // has no reason to wait for a click either, and starts the same way.
+        if arguments.contains("--listen") || usesTestSignal {
             let deferred = DeferredStart(
                 isReady: { [weak manager] in
                     manager?.windows.values.contains { window in
