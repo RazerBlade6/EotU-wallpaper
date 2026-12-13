@@ -206,3 +206,44 @@ private func floatFormat(rate: Double = 48000, channels: UInt32 = 2, interleaved
     }
     #expect(counters.snapshot() == LevelCounters.Snapshot(callbacks: 1, frames: 512, sumOfSquares: 0, peak: 0))
 }
+
+// MARK: - The output device
+
+@Test func transportKinds() {
+    let kinds: [(UInt32, String)] = [
+        (kAudioDeviceTransportTypeBuiltIn, "built-in"),
+        (kAudioDeviceTransportTypeBluetooth, "bluetooth"),
+        (kAudioDeviceTransportTypeBluetoothLE, "bluetooth"),
+        (kAudioDeviceTransportTypeUSB, "usb"),
+        (kAudioDeviceTransportTypeHDMI, "hdmi"),
+        (kAudioDeviceTransportTypeDisplayPort, "displayport"),
+        (kAudioDeviceTransportTypeAirPlay, "airplay"),
+        (kAudioDeviceTransportTypeThunderbolt, "thunderbolt"),
+        (kAudioDeviceTransportTypeVirtual, "virtual"),
+        (kAudioDeviceTransportTypeAggregate, "aggregate"),
+        (kAudioDeviceTransportTypeAutoAggregate, "aggregate"),
+        (kAudioDeviceTransportTypeUnknown, "other"),
+        (kAudioDeviceTransportTypePCI, "other"),
+        (kAudioDeviceTransportTypeFireWire, "other"),
+        (kAudioDeviceTransportTypeAVB, "other"),
+        (0x7A7A_7A7A, "other"),
+    ]
+    for (transport, word) in kinds {
+        #expect(AudioTap.transportKind(transport) == word)
+    }
+}
+
+@Test func outputDeviceDescriptions() {
+    #expect(
+        AudioTap.describeOutputDevice(transportType: kAudioDeviceTransportTypeBuiltIn, sampleRate: 48000)
+            == "built-in, 48000 Hz"
+    )
+    #expect(
+        AudioTap.describeOutputDevice(transportType: kAudioDeviceTransportTypeBluetooth, sampleRate: 44100)
+            == "bluetooth, 44100 Hz"
+    )
+    #expect(
+        AudioTap.describeOutputDevice(transportType: kAudioDeviceTransportTypeUSB, sampleRate: 22050.5)
+            == "usb, 22050.5 Hz"
+    )
+}

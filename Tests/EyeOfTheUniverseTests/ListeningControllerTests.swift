@@ -12,6 +12,16 @@ final class FakeTap: AudioTapping {
     private(set) var isRunning = false
     private(set) var format: AudioTapFormat?
     let counters = LevelCounters()
+    var onTrigger: (@MainActor (AudioTapTrigger) -> Void)?
+    /// What `outputDeviceDescription()` returns; unreadable unless a test sets it.
+    var outputDevice: String?
+
+    func outputDeviceDescription() -> String? { outputDevice }
+
+    /// Reports a trigger as the real tap's listeners would.
+    func fire(_ trigger: AudioTapTrigger) {
+        onTrigger?(trigger)
+    }
 
     func start() throws(AudioTapError) {
         guard !isRunning else { return }

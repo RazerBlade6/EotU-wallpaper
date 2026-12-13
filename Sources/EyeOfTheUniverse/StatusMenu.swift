@@ -3,7 +3,7 @@ import EyeCore
 
 /// The app's menu-bar item and its menu.
 @MainActor
-final class StatusMenu: NSObject {
+final class StatusMenu: NSObject, NSMenuDelegate {
     let menu: NSMenu
     /// Temporary: starts and stops the audio tap until the real Pause/Resume arrives at M6.
     let listeningItem: NSMenuItem
@@ -18,6 +18,7 @@ final class StatusMenu: NSObject {
         listeningItem = NSMenuItem(title: "", action: #selector(toggleListening(_:)), keyEquivalent: "")
         super.init()
 
+        menu.delegate = self
         listeningItem.target = self
         updateListeningItem()
         menu.addItem(listeningItem)
@@ -45,6 +46,12 @@ final class StatusMenu: NSObject {
 
     @objc func toggleListening(_ sender: Any?) {
         listening.toggle()
+        updateListeningItem()
+    }
+
+    /// Listening can stop by itself, after a rebuild fails twice, so the title is checked again
+    /// each time the menu opens.
+    func menuNeedsUpdate(_ menu: NSMenu) {
         updateListeningItem()
     }
 

@@ -55,3 +55,26 @@ private func makeStatusMenu(tap: FakeTap = FakeTap()) -> StatusMenu {
     #expect(tap.startCalls == 1)
     #expect(statusMenu.listeningItem.title == "Start Listening")
 }
+
+@MainActor
+@Test func listeningItemIsRefreshedWhenTheMenuOpens() {
+    let tap = FakeTap()
+    var scheduled: [@MainActor () -> Void] = []
+    let listening = ListeningController(tap: tap, printsStats: false, schedule: { _, work in scheduled.append(work) })
+    let statusMenu = StatusMenu(listening: listening)
+    #expect(statusMenu.menu.delegate === statusMenu)
+
+    statusMenu.toggleListening(statusMenu.listeningItem)
+    #expect(statusMenu.listeningItem.title == "Stop Listening")
+
+    // A rebuild that fails, and whose retry fails too, stops listening with no menu action.
+    listening.handle(.wokeFromSleep)
+    tap.failure = .coreAudio(.createTap, -50)
+    scheduled.removeFirst()()
+    scheduled.removeFirst()()
+    #expect(!listening.isListening)
+    #expect(statusMenu.listeningItem.title == "Stop Listening")
+
+    statusMenu.menuNeedsUpdate(statusMenu.menu)
+    #expect(statusMenu.listeningItem.title == "Start Listening")
+}

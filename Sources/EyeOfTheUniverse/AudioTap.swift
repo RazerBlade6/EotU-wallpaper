@@ -10,10 +10,24 @@ protocol AudioTapping: AnyObject {
     /// The running tap's stream format; `nil` when not running.
     var format: AudioTapFormat? { get }
     var counters: LevelCounters { get }
+    /// Called on the main thread when something happens that may need the tap rebuilt. The tap
+    /// only reports; deciding what to do is the caller's job.
+    var onTrigger: (@MainActor (AudioTapTrigger) -> Void)? { get set }
     /// Does nothing if already running.
     func start() throws(AudioTapError)
     /// Does nothing if not running.
     func stop()
+    /// The current default output device without its name, as "built-in, 48000 Hz";
+    /// `nil` if it cannot be read.
+    func outputDeviceDescription() -> String?
+}
+
+/// What a running tap watches for: the PLAN 4.7 rebuild triggers it can see itself.
+enum AudioTapTrigger: Equatable, Sendable {
+    /// The system's default output device changed.
+    case outputDeviceChanged
+    /// The tap's own stream format changed, as it does when the output device's rate changes.
+    case formatChanged
 }
 
 /// Why a tap could not start.
@@ -109,10 +123,13 @@ struct AudioTapFormat: Sendable, Equatable {
 
     /// "48000 Hz 2 ch"; the rate keeps a decimal only if it has one.
     var summary: String {
-        let rate = sampleRate == sampleRate.rounded()
-            ? String(format: "%.0f", sampleRate)
-            : String(format: "%.1f", sampleRate)
-        return "\(rate) Hz \(channelCount) ch"
+        "\(Self.describeRate(sampleRate)) \(channelCount) ch"
+    }
+
+    /// "48000 Hz", or "22050.5 Hz" when the rate has a fraction.
+    static func describeRate(_ rate: Double) -> String {
+        let number = rate == rate.rounded() ? String(format: "%.0f", rate) : String(format: "%.1f", rate)
+        return "\(number) Hz"
     }
 
     /// A one-line account of a format, for the unsupported-format error.
@@ -134,6 +151,15 @@ final class AudioTap: AudioTapping {
     let counters = LevelCounters()
     private(set) var format: AudioTapFormat?
     var isRunning: Bool { deviceStarted }
+    var onTrigger: (@MainActor (AudioTapTrigger) -> Void)?
+
+    /// A registered property listener, kept so that exactly it can be removed again.
+    private struct Listener {
+        let object: AudioObjectID
+        let address: AudioObjectPropertyAddress
+        let proc: AudioObjectPropertyListenerProc
+        let what: String
+    }
 
     /// Whether the aggregate device also holds the default output device as its main sub-device.
     /// Which arrangement works on this macOS is still to be settled on the first real run.
@@ -143,6 +169,8 @@ final class AudioTap: AudioTapping {
     private var aggregateID = AudioObjectID(kAudioObjectUnknown)
     private var ioProcID: AudioDeviceIOProcID?
     private var deviceStarted = false
+    /// In the order they were added.
+    private var listeners: [Listener] = []
 
     /// Touches no Core Audio: nothing happens until `start()`.
     init(includesOutputDevice: Bool = false) {
@@ -162,6 +190,7 @@ final class AudioTap: AudioTapping {
             tearDown()
             throw error
         }
+        addListeners()
         let layout = format.map { $0.isInterleaved ? "interleaved" : "non-interleaved" } ?? "unknown layout"
         let arrangement = includesOutputDevice ? "with the output device" : "tap only"
         Self.logger.notice(
@@ -224,9 +253,10 @@ final class AudioTap: AudioTapping {
         deviceStarted = true
     }
 
-    /// Strictly the reverse of `build()`, undoing only what was done. Failures are logged and the
-    /// teardown carries on, so nothing is left behind that could be undone.
+    /// Strictly the reverse of `build()` and `addListeners()`, undoing only what was done. Failures
+    /// are logged and the teardown carries on, so nothing is left behind that could be undone.
     private func tearDown() {
+        removeListeners()
         if deviceStarted {
             logIfFailed(AudioDeviceStop(aggregateID, ioProcID), "stopping the aggregate device")
             deviceStarted = false
@@ -253,6 +283,92 @@ final class AudioTap: AudioTapping {
 
     private static func check(_ status: OSStatus, _ step: AudioTapError.Step) throws(AudioTapError) {
         guard status == noErr else { throw .coreAudio(step, status) }
+    }
+
+    // MARK: - Rebuild triggers
+
+    // The listeners use the function-pointer API, not AudioObjectAddPropertyListenerBlock: Swift
+    // imports the block type as a Swift closure and wraps it in a new block on every call, so
+    // AudioObjectRemovePropertyListenerBlock never finds the block that was added (it still
+    // returns noErr), and every start would leave one more listener behind. A function pointer
+    // and a context pointer are passed through unchanged, so removal finds them.
+
+    /// Watches the default output device and the tap's format. Added only once the tap runs; a
+    /// listener that cannot be added is logged and done without, since the tap still works.
+    private func addListeners() {
+        addListener(
+            on: AudioObjectID(kAudioObjectSystemObject),
+            selector: kAudioHardwarePropertyDefaultOutputDevice,
+            proc: Self.outputDeviceListener,
+            what: "the default output device listener"
+        )
+        addListener(on: tapID, selector: kAudioTapPropertyFormat, proc: Self.formatListener, what: "the tap format listener")
+    }
+
+    /// Each registered listener holds a retain on the tap, released when it is removed, so the
+    /// context pointer it carries can never outlive the tap.
+    private func addListener(
+        on object: AudioObjectID,
+        selector: AudioObjectPropertySelector,
+        proc: AudioObjectPropertyListenerProc,
+        what: String
+    ) {
+        var address = AudioObjectPropertyAddress(
+            mSelector: selector,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let context = Unmanaged.passRetained(self)
+        let status = AudioObjectAddPropertyListener(object, &address, proc, context.toOpaque())
+        guard status == noErr else {
+            context.release()
+            logIfFailed(status, "adding \(what)")
+            return
+        }
+        listeners.append(Listener(object: object, address: address, proc: proc, what: what))
+    }
+
+    /// In the reverse order of adding, with the same function and context, as removal requires.
+    private func removeListeners() {
+        let context = Unmanaged.passUnretained(self)
+        for listener in listeners.reversed() {
+            var address = listener.address
+            logIfFailed(
+                AudioObjectRemovePropertyListener(listener.object, &address, listener.proc, context.toOpaque()),
+                "removing \(listener.what)"
+            )
+            context.release()
+        }
+        listeners = []
+    }
+
+    // The listeners themselves. Core Audio calls them on a thread of its own, so they are C
+    // functions, isolated to nothing, that only hand the trigger to the main queue.
+    nonisolated private static let outputDeviceListener: AudioObjectPropertyListenerProc = { _, _, _, context in
+        deliver(.outputDeviceChanged, context: context)
+        return noErr
+    }
+
+    nonisolated private static let formatListener: AudioObjectPropertyListenerProc = { _, _, _, context in
+        deliver(.formatChanged, context: context)
+        return noErr
+    }
+
+    /// Hops to the main queue. Built here, in a nonisolated function, for the same reason as the
+    /// IOProc: a closure formed in a main-actor method would trap when called off the main thread.
+    nonisolated private static func deliver(_ trigger: AudioTapTrigger, context: UnsafeMutableRawPointer?) {
+        guard let context else { return }
+        let tap = Unmanaged<AudioTap>.fromOpaque(context).takeUnretainedValue()
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { tap.report(trigger) }
+        }
+    }
+
+    /// A trigger already queued when its listener was removed may still arrive; it is dropped.
+    private func report(_ trigger: AudioTapTrigger) {
+        guard deviceStarted else { return }
+        Self.logger.notice("Rebuild trigger: \(String(describing: trigger), privacy: .public)")
+        onTrigger?(trigger)
     }
 
     // MARK: - The IOProc
@@ -345,8 +461,8 @@ final class AudioTap: AudioTapping {
         return object
     }
 
-    /// The UID of the current default output device.
-    static func defaultOutputDeviceUID() throws(AudioTapError) -> String {
+    /// The current default output device.
+    private static func defaultOutputDevice() throws(AudioTapError) -> AudioObjectID {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDefaultOutputDevice,
             mScope: kAudioObjectPropertyScopeGlobal,
@@ -359,14 +475,69 @@ final class AudioTap: AudioTapping {
             .readOutputDevice
         )
         guard device != kAudioObjectUnknown else { throw .noDefaultOutputDevice }
+        return device
+    }
 
-        address.mSelector = kAudioDevicePropertyDeviceUID
+    /// The UID of the current default output device.
+    static func defaultOutputDeviceUID() throws(AudioTapError) -> String {
+        let device = try defaultOutputDevice()
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDeviceUID,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
         // The property hands over a retained CFString, which the caller releases.
         var uid: Unmanaged<CFString>?
-        size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
         try check(AudioObjectGetPropertyData(device, &address, 0, nil, &size, &uid), .readOutputDevice)
         guard let uid else { throw .noDefaultOutputDevice }
         return uid.takeRetainedValue() as String
+    }
+
+    func outputDeviceDescription() -> String? {
+        Self.currentOutputDeviceDescription()
+    }
+
+    /// Reads the default output device's transport type and nominal rate. The name is left out on
+    /// purpose: these lines end up in trial notes, and the kind of device is what matters.
+    static func currentOutputDeviceDescription() -> String? {
+        guard let device = try? defaultOutputDevice() else { return nil }
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyTransportType,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var transport: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &transport) == noErr else { return nil }
+
+        address.mSelector = kAudioDevicePropertyNominalSampleRate
+        var rate: Float64 = 0
+        size = UInt32(MemoryLayout<Float64>.size)
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &rate) == noErr else { return nil }
+        return describeOutputDevice(transportType: transport, sampleRate: rate)
+    }
+
+    /// "built-in, 48000 Hz".
+    nonisolated static func describeOutputDevice(transportType: UInt32, sampleRate: Double) -> String {
+        "\(transportKind(transportType)), \(AudioTapFormat.describeRate(sampleRate))"
+    }
+
+    /// A word for a `kAudioDevicePropertyTransportType` value. Kinds with no word of their own,
+    /// including unknown, are "other".
+    nonisolated static func transportKind(_ transportType: UInt32) -> String {
+        switch transportType {
+        case kAudioDeviceTransportTypeBuiltIn: "built-in"
+        case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE: "bluetooth"
+        case kAudioDeviceTransportTypeUSB: "usb"
+        case kAudioDeviceTransportTypeHDMI: "hdmi"
+        case kAudioDeviceTransportTypeDisplayPort: "displayport"
+        case kAudioDeviceTransportTypeAirPlay: "airplay"
+        case kAudioDeviceTransportTypeThunderbolt: "thunderbolt"
+        case kAudioDeviceTransportTypeVirtual: "virtual"
+        case kAudioDeviceTransportTypeAggregate, kAudioDeviceTransportTypeAutoAggregate: "aggregate"
+        default: "other"
+        }
     }
 
     private static func streamDescription(ofTap tap: AudioObjectID) throws(AudioTapError) -> AudioStreamBasicDescription {

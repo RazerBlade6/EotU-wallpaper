@@ -17,7 +17,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let printsStats = arguments.contains("--stats")
 
         // Listening never starts by itself; only the menu item or `--listen` starts it.
-        let listening = ListeningController(tap: AudioTap(), printsStats: printsStats)
+        // `--no-rebuild` is for trials: triggers are printed but the tap is left as it is.
+        let listening = ListeningController(
+            tap: AudioTap(),
+            printsStats: printsStats,
+            rebuildsOnTriggers: !arguments.contains("--no-rebuild")
+        )
+        listening.observeWorkspace()
         self.listening = listening
         // A development flag, for trials that should need no click. Use it through `open` only:
         // macOS raises the permission prompt against whatever launched the process.
