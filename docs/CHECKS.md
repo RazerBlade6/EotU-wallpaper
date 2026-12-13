@@ -95,11 +95,13 @@ The outcome of each numbered check in the risk table in section 6 of `docs/PLAN.
 - Nothing attributed to the app prevents display sleep, and there is no `PreventSystemSleep` from it.
 - Supporting observation from a later listening session the same day: the display was off for 15 minutes (905 s) with the app listening in silence, on battery, with system sleep set to 1 minute. The tap delivered callbacks in every one of those 905 one-second readings, so the Mac did not sleep. The assertion list was not read during that stretch, so other holders cannot be ruled out for it.
 - Consequence: the fallback in PLAN 4.4 (stop capture when nothing is visible, which includes the display being asleep) is now required for the Mac to idle-sleep, not only a power saving. It is built at M6.4; the M2.4 prototype only stops frames. Until then the development build keeps the Mac awake for as long as it is listening.
-- Not checked: that Stop Listening alone, without quitting, releases the assertion. This is expected, since quitting runs the same teardown and check 4 showed the indicator clearing on Stop, but it was not read from `pmset`; to be confirmed when capture-stops-when-hidden is built. Also not checked: the Mac actually idle-sleeping with listening stopped, because another process held its own idle-sleep assertion during the readings.
+- Stop Listening alone releases it (a second run the same day, the assertion list read once a second): the assertion went within about two seconds of Stop Listening while the app kept running, and stayed away. (The stop itself is not time-stamped, so the delay is judged from the one-second readings.)
+- The system also drops the assertion by itself during system sleep. It was gone about 7 s after "will sleep" and was back within 2 s of waking, with no rebuild of the tap.
+- Not checked: the Mac actually idle-sleeping with listening stopped, because another process held its own idle-sleep assertion during the readings.
 
 ## Check 10: the tap survives output device changes, sample-rate changes and sleep
 
-**Outcome: passed**, with the rebuild triggers on, on 2026-12-13, at M2.3.3. The app was launched through `open` with `--stats --listen`, and levels and events were read from the stats output.
+**Outcome: passed**, with the rebuild triggers on and again with them off, on 2026-12-13, at M2.3.3. The app was launched through `open` with `--stats --listen`, and levels and events were read from the stats output.
 
 - Sample-rate changes (automated: a 1 kHz test tone played with the output muted, built-in speakers switched 48000, 44100, 96000, then 48000 Hz, once in the default mode and once with `--no-rebuild`):
   - The tap's format stayed at 48000 Hz 2 ch throughout, and it kept delivering about 48100 frames per second.
@@ -116,7 +118,11 @@ The outcome of each numbered check in the risk table in section 6 of `docs/PLAN.
   - After the rebuild the tap delivered zeros until playback was resumed (the music app pauses on sleep and does not resume by itself), then music at normal level.
   - "screens woke" and "woke from sleep" arrived in either order.
 - No rebuild failed in any trial, and nothing was printed on stderr.
-- Not checked: whether the rebuilds for device switches and wake are actually needed, because those trials were run only with rebuilding on, not with `--no-rebuild`.
+- The same trials repeated with `--no-rebuild` (by the user, same order, music playing): the rebuilds were not needed.
+  - The events were logged as before: wired headphones in at 21:07:39 and out at 21:07:56, Bluetooth headphones connected at 21:08:11 (44100 Hz) and disconnected at 21:08:32, system sleep at 21:08:56 and wake at 21:09:40.
+  - With no rebuild after any of them, the tap kept delivering callbacks at 48000 Hz 2 ch and captured the music at its normal level on each new device, and again after the wake.
+  - During the sleep there were no callbacks, and they resumed by themselves on waking.
+  - So on this Mac, with these devices, the tap follows the default output device and survives sleep without being rebuilt. The rebuild triggers are a precaution here, not a necessity.
 - Not checked: the "tap format changed" trigger never fired in any trial, so its path from Core Audio is exercised only up to the unit tests of the policy. The retry path (a rebuild failing) was never seen live, only in unit tests.
 - Not checked: other kinds of output device (USB, HDMI or DisplayPort, AirPlay, multi-channel interfaces). An automated display-sleep trial was inconclusive: the display woke at once because another app was holding it awake. The app logged "screens slept" and "screens woke" and kept running.
 - The watchdog does not exist yet (M3.5).
