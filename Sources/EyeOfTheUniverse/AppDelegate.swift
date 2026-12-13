@@ -13,11 +13,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var windowManager: WallpaperWindowManager?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let printsStats = CommandLine.arguments.dropFirst().contains("--stats")
+        let arguments = CommandLine.arguments.dropFirst()
+        let printsStats = arguments.contains("--stats")
 
-        // Listening never starts by itself here; only the menu item starts it.
+        // Listening never starts by itself; only the menu item or `--listen` starts it.
         let listening = ListeningController(tap: AudioTap(), printsStats: printsStats)
         self.listening = listening
+        // A development flag, for trials that should need no click. Use it through `open` only:
+        // macOS raises the permission prompt against whatever launched the process.
+        if arguments.contains("--listen") {
+            listening.start()
+        }
+        // Built after the start, so the item's title is right from the beginning.
         let menu = StatusMenu(listening: listening)
         menu.install()
         statusMenu = menu
