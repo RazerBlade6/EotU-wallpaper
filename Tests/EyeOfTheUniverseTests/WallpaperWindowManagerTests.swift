@@ -297,3 +297,49 @@ private final class FactoryRecorder {
     #expect(window.contentView != nil)
     #expect(!(window.contentView is MetalView))
 }
+
+// MARK: - onWindowsChanged
+
+@MainActor
+@Test func onWindowsChangedFiresOnlyAfterASyncThatChangesSomething() throws {
+    let harness = Harness(displays: [1: main])
+    defer { harness.closeAll() }
+    var calls = 0
+    harness.manager.onWindowsChanged = { calls += 1 }
+
+    harness.manager.sync()
+    #expect(calls == 1)
+
+    harness.manager.sync()
+    #expect(calls == 1)
+
+    harness.displays[2] = side
+    harness.manager.sync()
+    #expect(calls == 2)
+
+    harness.displays[1] = CGRect(x: 0, y: 0, width: 1280, height: 800)
+    harness.manager.sync()
+    #expect(calls == 3)
+
+    harness.displays[2] = nil
+    harness.manager.sync()
+    #expect(calls == 4)
+
+    harness.manager.sync()
+    #expect(calls == 4)
+}
+
+@MainActor
+@Test func onWindowsChangedSeesTheWindowsAlreadyInPlace() throws {
+    let harness = Harness(displays: [1: main, 2: side])
+    defer { harness.closeAll() }
+    var seen: [[CGDirectDisplayID]] = []
+    harness.manager.onWindowsChanged = { [unowned harness] in
+        seen.append(harness.manager.windows.keys.sorted())
+    }
+
+    harness.manager.sync()
+    harness.displays[2] = nil
+    harness.manager.sync()
+    #expect(seen == [[1, 2], [1]])
+}

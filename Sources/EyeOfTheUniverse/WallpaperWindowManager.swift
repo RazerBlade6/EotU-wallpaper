@@ -51,6 +51,9 @@ final class WallpaperWindowManager {
 
     private(set) var windows: [CGDirectDisplayID: NSWindow] = [:]
 
+    /// Called at the end of a `sync()` that created, closed or re-framed at least one window.
+    var onWindowsChanged: (() -> Void)?
+
     private let displays: DisplaySource
     private let present: Presenter
     private let makeContentView: ContentViewFactory?
@@ -118,6 +121,10 @@ final class WallpaperWindowManager {
             Self.logger.info(
                 "Re-framed window for display \(change.display, privacy: .public) to \(Self.size(change.frame), privacy: .public)"
             )
+        }
+
+        if !diff.isEmpty {
+            onWindowsChanged?()
         }
     }
 

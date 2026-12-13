@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusMenu: StatusMenu?
     private var listening: ListeningController?
     private var windowManager: WallpaperWindowManager?
+    private var visibility: VisibilityMonitor?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let arguments = CommandLine.arguments.dropFirst()
@@ -36,8 +37,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusMenu = menu
 
         let manager = WallpaperWindowManager(makeContentView: Self.makeContentViewFactory(printsStats: printsStats))
+        // `--no-suspend` is for trials: hidden and visible are printed but no display link is paused.
+        // Without a Metal view (the plain black windows) there is nothing to suspend and no frames.
+        let visibility = VisibilityMonitor(
+            displays: { [weak manager] in manager.map { Array($0.windows.keys) } ?? [] },
+            isWindowVisible: { [weak manager] display in
+                manager?.windows[display]?.occlusionState.contains(.visible) ?? false
+            },
+            setSuspended: { [weak manager] display, suspended in
+                (manager?.windows[display]?.contentView as? MetalView)?.isSuspended = suspended
+            },
+            framesDrawn: { [weak manager] display in
+                (manager?.windows[display]?.contentView as? MetalView)?.framesDrawn ?? 0
+            },
+            suspends: !arguments.contains("--no-suspend"),
+            printsStats: printsStats
+        )
+        manager.onWindowsChanged = { [weak visibility] in visibility?.refresh() }
         manager.start()
         windowManager = manager
+        visibility.observe()
+        visibility.refresh()
+        self.visibility = visibility
     }
 
     /// Releases the tap, the aggregate device and the IOProc rather than leaving them to process exit.

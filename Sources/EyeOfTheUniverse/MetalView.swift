@@ -31,6 +31,27 @@ final class MetalView: NSView {
     private var lastDrawable: (format: MTLPixelFormat, width: Int, height: Int)?
     private var lastFailure: String?
 
+    /// Every frame committed on this view since it was made. Never reset.
+    private(set) var framesDrawn = 0
+
+    /// True while the wallpaper on this display is hidden: the display link is paused, not
+    /// invalidated, and resumes where it left off. A link made while suspended starts paused.
+    var isSuspended = false {
+        didSet {
+            guard isSuspended != oldValue else { return }
+            displayLink?.isPaused = isSuspended
+            if !isSuspended {
+                // Fresh measurements, so the hidden gap is not reported as one long interval.
+                callbacks = FrameRateMeter()
+                frames = FrameRateMeter()
+                lastStatsTimestamp = nil
+            }
+        }
+    }
+
+    /// Whether the display link is paused, or `nil` when there is none. For tests.
+    var isDisplayLinkPaused: Bool? { displayLink?.isPaused }
+
     /// `printsStats` turns on the once-a-second line on standard output.
     init(displayID: CGDirectDisplayID, renderer: TestPatternRenderer, printsStats: Bool = false) {
         self.displayID = displayID
@@ -136,6 +157,7 @@ final class MetalView: NSView {
         guard displayLink == nil else { return }
         let link = displayLink(target: self, selector: #selector(step(_:)))
         link.preferredFrameRateRange = Self.frameRateRange
+        link.isPaused = isSuspended
         link.add(to: .main, forMode: .common)
         displayLink = link
     }
@@ -158,6 +180,7 @@ final class MetalView: NSView {
             let commandBuffer = try renderer.encodeFrame(time: timestamp - start, into: drawable.texture)
             commandBuffer.present(drawable)
             commandBuffer.commit()
+            framesDrawn += 1
             frames.record(timestamp)
             lastDrawable = (drawable.texture.pixelFormat, drawable.texture.width, drawable.texture.height)
             lastFailure = nil

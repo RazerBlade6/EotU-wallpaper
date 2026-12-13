@@ -6,7 +6,7 @@ import Metal
 import QuartzCore
 import Testing
 
-// None of these tests puts the view in a window, so no display link is ever started.
+// The tests down to the suspension section put no view in a window, so they start no display link.
 
 @MainActor
 private func makeView() throws -> (MetalView, TestPatternRenderer) {
@@ -89,4 +89,56 @@ private func makeView() throws -> (MetalView, TestPatternRenderer) {
         displayID: 2, callbacks: FrameRateMeter(), frames: FrameRateMeter(), screenMaximum: nil, drawable: nil
     )
     #expect(empty == "display 2: n/a callbacks/s, n/a frames/s, interval n/a, screen max n/a, drawable none")
+}
+
+// MARK: - Suspension
+
+// Unlike the tests above, these put the view in a window, so a display link is made. The window
+// is never shown, and closing it at the end of each test stops the link.
+
+@MainActor
+private func makeWindow() -> NSWindow {
+    WallpaperWindowManager.makeWindow(frame: CGRect(x: 0, y: 0, width: 64, height: 64))
+}
+
+@MainActor
+@Test func aNewViewIsNotSuspendedAndHasDrawnNothing() throws {
+    let (view, _) = try makeView()
+    #expect(!view.isSuspended)
+    #expect(view.framesDrawn == 0)
+    #expect(view.isDisplayLinkPaused == nil)
+}
+
+@MainActor
+@Test func suspendingPausesTheLinkAndResumingUnpausesIt() throws {
+    let (view, _) = try makeView()
+    let window = makeWindow()
+    defer { window.close() }
+    window.contentView = view
+    #expect(view.isDisplayLinkPaused == false)
+
+    view.isSuspended = true
+    #expect(view.isDisplayLinkPaused == true)
+
+    view.isSuspended = false
+    #expect(view.isDisplayLinkPaused == false)
+    #expect(view.framesDrawn == 0)
+
+    window.close()
+    #expect(view.isDisplayLinkPaused == nil)
+}
+
+@MainActor
+@Test func aViewSuspendedBeforeItHasAWindowStartsWithAPausedLink() throws {
+    let (view, _) = try makeView()
+    view.isSuspended = true
+    #expect(view.isDisplayLinkPaused == nil)
+
+    let window = makeWindow()
+    defer { window.close() }
+    window.contentView = view
+    #expect(view.isDisplayLinkPaused == true)
+
+    view.isSuspended = false
+    #expect(view.isDisplayLinkPaused == false)
 }
