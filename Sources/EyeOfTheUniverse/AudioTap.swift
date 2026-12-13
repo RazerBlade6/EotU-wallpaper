@@ -1,3 +1,4 @@
+import Accelerate
 import CoreAudio
 import EyeCore
 import Foundation
@@ -10,6 +11,8 @@ protocol AudioTapping: AnyObject {
     /// The running tap's stream format; `nil` when not running.
     var format: AudioTapFormat? { get }
     var counters: LevelCounters { get }
+    /// The mono samples the IOProc writes, for the main thread to read.
+    var ring: RingBuffer { get }
     /// Called on the main thread when something happens that may need the tap rebuilt. The tap
     /// only reports; deciding what to do is the caller's job.
     var onTrigger: (@MainActor (AudioTapTrigger) -> Void)? { get set }
@@ -143,12 +146,14 @@ struct AudioTapFormat: Sendable, Equatable {
 }
 
 /// A Core Audio process tap on everything the Mac plays, except this app, read through a private
-/// aggregate device. Its IOProc only adds to `counters`.
+/// aggregate device. Its IOProc adds to `counters` and writes the mono mix to `ring`.
 @MainActor
 final class AudioTap: AudioTapping {
     private static let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "audio")
 
     let counters = LevelCounters()
+    /// Made once and kept across rebuilds, so the reader never has to be handed a new one.
+    let ring = RingBuffer()
     private(set) var format: AudioTapFormat?
     var isRunning: Bool { deviceStarted }
     var onTrigger: (@MainActor (AudioTapTrigger) -> Void)?
@@ -246,7 +251,7 @@ final class AudioTap: AudioTapping {
 
         // 6.
         var newIOProc: AudioDeviceIOProcID?
-        let block = Self.makeIOBlock(counters: counters, format: streamFormat)
+        let block = Self.makeIOBlock(counters: counters, ring: ring, format: streamFormat)
         try Self.check(AudioDeviceCreateIOProcIDWithBlock(&newIOProc, aggregateID, nil, block), .createIOProc)
         ioProcID = newIOProc
         try Self.check(AudioDeviceStart(aggregateID, ioProcID), .startDevice)
@@ -375,10 +380,15 @@ final class AudioTap: AudioTapping {
 
     /// The IOProc. Built here, in a nonisolated function, on purpose: a closure formed inside a
     /// main-actor method inherits main-actor isolation, and Swift 6 then traps when Core Audio calls
-    /// it on its own IO thread. It captures only `Sendable` values: the counters and the format.
-    nonisolated static func makeIOBlock(counters: LevelCounters, format: AudioTapFormat) -> AudioDeviceIOBlock {
+    /// it on its own IO thread. It captures only `Sendable` values: the counters, the ring and the format.
+    nonisolated static func makeIOBlock(
+        counters: LevelCounters,
+        ring: RingBuffer,
+        format: AudioTapFormat
+    ) -> AudioDeviceIOBlock {
         { _, inputData, _, _, _ in
             accumulate(inputData, format: format, into: counters)
+            mixDown(inputData, format: format, into: ring)
         }
     }
 
@@ -407,6 +417,73 @@ final class AudioTap: AudioTapping {
             peak = max(peak, measured.peak)
         }
         counters.add(frames: frames, sumOfSquares: sumOfSquares, peak: peak)
+    }
+
+    /// Writes one callback's input to `ring` as mono: the mean of the channels, straight into the
+    /// ring's storage. Runs on the real-time thread: it allocates nothing, takes no locks and logs
+    /// nothing. A disabled stream, whose data pointer is null, adds nothing but still counts in the
+    /// divisor, so the level does not jump when one turns off. No buffer is read past its own size.
+    nonisolated static func mixDown(
+        _ inputData: UnsafePointer<AudioBufferList>,
+        format: AudioTapFormat,
+        into ring: RingBuffer
+    ) {
+        let buffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inputData))
+        guard buffers.count > 0 else { return }
+        let frames = Int(buffers[0].mDataByteSize) / format.bytesPerFrame
+        let channels = format.channelCount
+        ring.write(count: frames) { destination, offset in
+            guard let target = destination.baseAddress else { return }
+            let count = destination.count
+            var scale = 1 / Float(channels)
+
+            /// How many of this region's frames `buffer` holds.
+            func available(in buffer: AudioBuffer) -> Int {
+                let held = Int(buffer.mDataByteSize) / format.bytesPerFrame
+                return max(0, min(count, held - offset))
+            }
+
+            if format.isInterleaved {
+                // Channel `c` of frame `i` is at `i * channels + c`.
+                let buffer = buffers[0]
+                var filled = 0
+                if let data = buffer.mData {
+                    filled = available(in: buffer)
+                    let source = data.assumingMemoryBound(to: Float.self) + offset * channels
+                    let stride = vDSP_Stride(channels)
+                    if filled > 0 {
+                        vDSP_vsmul(source, stride, &scale, target, 1, vDSP_Length(filled))
+                        for channel in 1 ..< channels {
+                            vDSP_vsma(source + channel, stride, &scale, target, 1, target, 1, vDSP_Length(filled))
+                        }
+                    }
+                }
+                if filled < count {
+                    vDSP_vclr(target + filled, 1, vDSP_Length(count - filled))
+                }
+            } else {
+                var started = false
+                for buffer in buffers {
+                    guard let data = buffer.mData else { continue }
+                    let taken = available(in: buffer)
+                    guard taken > 0 else { continue }
+                    let source = data.assumingMemoryBound(to: Float.self) + offset
+                    if started {
+                        vDSP_vsma(source, 1, &scale, target, 1, target, 1, vDSP_Length(taken))
+                    } else {
+                        // The first stream sets every frame: those it does not hold are zero.
+                        vDSP_vsmul(source, 1, &scale, target, 1, vDSP_Length(taken))
+                        if taken < count {
+                            vDSP_vclr(target + taken, 1, vDSP_Length(count - taken))
+                        }
+                        started = true
+                    }
+                }
+                if !started {
+                    vDSP_vclr(target, 1, vDSP_Length(count))
+                }
+            }
+        }
     }
 
     // MARK: - The aggregate device

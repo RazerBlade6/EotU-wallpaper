@@ -283,7 +283,10 @@ private let format44k = AudioTapFormat(sampleRate: 44100, channelCount: 2, isInt
     }
     harness.time += 0.5
     harness.controller.printReading()
-    #expect(harness.lines.last == "audio: silent (all zeros), 94 callbacks/s, 48128 frames/s, 48000 Hz 2 ch")
+    #expect(harness.lines.suffix(2) == [
+        "audio: silent (all zeros), 94 callbacks/s, 48128 frames/s, 48000 Hz 2 ch",
+        "audio: features silent",
+    ])
 }
 
 @MainActor

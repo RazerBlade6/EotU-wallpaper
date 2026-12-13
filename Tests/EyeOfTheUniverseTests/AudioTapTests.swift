@@ -207,6 +207,148 @@ private func floatFormat(rate: Double = 48000, channels: UInt32 = 2, interleaved
     #expect(counters.snapshot() == LevelCounters.Snapshot(callbacks: 1, frames: 512, sumOfSquares: 0, peak: 0))
 }
 
+// MARK: - The mono mix
+
+/// Reads everything `ring` holds.
+private func drain(_ ring: RingBuffer) -> [Float] {
+    var out = [Float](repeating: -9, count: ring.capacity)
+    let count = out.withUnsafeMutableBufferPointer { ring.read(into: $0) }
+    return Array(out.prefix(count))
+}
+
+/// Mixes `samples`, one interleaved buffer of `channels` channels, into `ring`.
+private func mixInterleaved(_ samples: [Float], channels: Int, into ring: RingBuffer) {
+    let format = AudioTapFormat(sampleRate: 48000, channelCount: channels, isInterleaved: true)
+    var samples = samples
+    samples.withUnsafeMutableBytes { bytes in
+        var list = AudioBufferList(
+            mNumberBuffers: 1,
+            mBuffers: AudioBuffer(
+                mNumberChannels: UInt32(channels), mDataByteSize: UInt32(bytes.count), mData: bytes.baseAddress
+            )
+        )
+        AudioTap.mixDown(&list, format: format, into: ring)
+    }
+}
+
+@Test func mixDownAveragesInterleavedChannels() {
+    let ring = RingBuffer(capacity: 16)
+    // Frames (0.5, 0.25), (1, -0.5), (0, 0), (-1, -1).
+    mixInterleaved([0.5, 0.25, 1, -0.5, 0, 0, -1, -1], channels: 2, into: ring)
+    #expect(drain(ring) == [0.375, 0.25, 0, -1])
+}
+
+@Test func mixDownAveragesNonInterleavedChannelsAndCountsDisabledOnes() {
+    let format = AudioTapFormat(sampleRate: 48000, channelCount: 4, isInterleaved: false)
+    var first: [Float] = [0.5, 1, -1]
+    var second: [Float] = [0.5, 0, 0.5]
+    var third: [Float] = [1, 1, 0.5]
+    let ring = RingBuffer(capacity: 16)
+
+    let list = AudioBufferList.allocate(maximumBuffers: 4)
+    defer { free(list.unsafeMutablePointer) }
+    first.withUnsafeMutableBytes { firstBytes in
+        second.withUnsafeMutableBytes { secondBytes in
+            third.withUnsafeMutableBytes { thirdBytes in
+                let size = UInt32(firstBytes.count)
+                list[0] = AudioBuffer(mNumberChannels: 1, mDataByteSize: size, mData: firstBytes.baseAddress)
+                list[1] = AudioBuffer(mNumberChannels: 1, mDataByteSize: size, mData: secondBytes.baseAddress)
+                list[2] = AudioBuffer(mNumberChannels: 1, mDataByteSize: size, mData: thirdBytes.baseAddress)
+                // A disabled stream: no data, but the size is still given.
+                list[3] = AudioBuffer(mNumberChannels: 1, mDataByteSize: size, mData: nil)
+                AudioTap.mixDown(list.unsafePointer, format: format, into: ring)
+            }
+        }
+    }
+    // The sum of all four channels times 0.25, the disabled one counting as zeros.
+    #expect(drain(ring) == [0.5, 0.5, 0])
+}
+
+@Test func mixDownPassesMonoThrough() {
+    let ring = RingBuffer(capacity: 16)
+    let samples: [Float] = [0.1, -0.7, 0.333, 1, -1, 0]
+    mixInterleaved(samples, channels: 1, into: ring)
+    #expect(drain(ring) == samples)
+}
+
+@Test func mixDownWritesAcrossTheEndOfTheRing() {
+    let ring = RingBuffer(capacity: 8)
+    // Moves the indices six frames in, so the next four frames wrap.
+    _ = [Float](repeating: 7, count: 6).withUnsafeBufferPointer { ring.write($0) }
+    #expect(drain(ring).count == 6)
+
+    mixInterleaved([0.5, 0.5, 1, 0, -0.5, -0.25, 0.25, 0.75], channels: 2, into: ring)
+    #expect(drain(ring) == [0.5, 0.5, -0.375, 0.5])
+}
+
+@Test func mixDownIntoAFullRingDropsTheFrames() {
+    let ring = RingBuffer(capacity: 8)
+    let contents: [Float] = [1, 2, 3, 4, 5, 6, 7, 8]
+    _ = contents.withUnsafeBufferPointer { ring.write($0) }
+
+    mixInterleaved([0.5, 0.5, 1, 0, -0.5, -0.25, 0.25, 0.75], channels: 2, into: ring)
+    #expect(ring.droppedFrames == 4)
+    #expect(drain(ring) == contents)
+}
+
+/// A ring of eight whose every slot holds 7 and which is empty, so a write has to overwrite them.
+private func dirtyRing() -> RingBuffer {
+    let ring = RingBuffer(capacity: 8)
+    _ = [Float](repeating: 7, count: 8).withUnsafeBufferPointer { ring.write($0) }
+    _ = drain(ring)
+    return ring
+}
+
+@Test func mixDownWritesZerosForAnInterleavedBufferWithNoData() {
+    let format = AudioTapFormat(sampleRate: 48000, channelCount: 2, isInterleaved: true)
+    let ring = dirtyRing()
+    // Five stereo frames' worth of bytes, but no data.
+    var list = AudioBufferList(
+        mNumberBuffers: 1,
+        mBuffers: AudioBuffer(mNumberChannels: 2, mDataByteSize: 40, mData: nil)
+    )
+    AudioTap.mixDown(&list, format: format, into: ring)
+    #expect(drain(ring) == [0, 0, 0, 0, 0])
+}
+
+@Test func mixDownWritesZerosWhenEveryStreamIsDisabled() {
+    let format = AudioTapFormat(sampleRate: 48000, channelCount: 2, isInterleaved: false)
+    let ring = dirtyRing()
+    let list = AudioBufferList.allocate(maximumBuffers: 2)
+    defer { free(list.unsafeMutablePointer) }
+    // Three frames' worth of bytes in each stream, but no data in either.
+    list[0] = AudioBuffer(mNumberChannels: 1, mDataByteSize: 12, mData: nil)
+    list[1] = AudioBuffer(mNumberChannels: 1, mDataByteSize: 12, mData: nil)
+    AudioTap.mixDown(list.unsafePointer, format: format, into: ring)
+    #expect(drain(ring) == [0, 0, 0])
+}
+
+@Test func theIOBlockCountsAndMixes() {
+    let format = AudioTapFormat(sampleRate: 48000, channelCount: 2, isInterleaved: true)
+    let counters = LevelCounters()
+    let ring = RingBuffer(capacity: 16)
+    let block = AudioTap.makeIOBlock(counters: counters, ring: ring, format: format)
+
+    // Frames (0.5, 0.25), (1, -0.5), (0, 0), (-1, -1).
+    var samples: [Float] = [0.5, 0.25, 1, -0.5, 0, 0, -1, -1]
+    var now = AudioTimeStamp()
+    var inputTime = AudioTimeStamp()
+    var outputTime = AudioTimeStamp()
+    var output = AudioBufferList(mNumberBuffers: 0, mBuffers: AudioBuffer())
+    samples.withUnsafeMutableBytes { bytes in
+        var input = AudioBufferList(
+            mNumberBuffers: 1,
+            mBuffers: AudioBuffer(mNumberChannels: 2, mDataByteSize: UInt32(bytes.count), mData: bytes.baseAddress)
+        )
+        block(&now, &input, &inputTime, &output, &outputTime)
+    }
+
+    let snapshot = counters.snapshot()
+    #expect(snapshot.callbacks == 1)
+    #expect(snapshot.frames == 4)
+    #expect(drain(ring) == [0.375, 0.25, 0, -1])
+}
+
 // MARK: - The output device
 
 @Test func transportKinds() {

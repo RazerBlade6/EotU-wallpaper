@@ -12,6 +12,7 @@ final class FakeTap: AudioTapping {
     private(set) var isRunning = false
     private(set) var format: AudioTapFormat?
     let counters = LevelCounters()
+    let ring = RingBuffer()
     var onTrigger: (@MainActor (AudioTapTrigger) -> Void)?
     /// What `outputDeviceDescription()` returns; unreadable unless a test sets it.
     var outputDevice: String?
@@ -140,8 +141,11 @@ private final class Harness {
     #expect(harness.lines == [
         "audio: listening started, 48000 Hz 2 ch",
         "audio: rms -20.0 dBFS, peak -6.0 dBFS, 94 callbacks/s, 48128 frames/s, 48000 Hz 2 ch",
+        "audio: features silent",
         "audio: no callbacks, 48000 Hz 2 ch",
+        "audio: features silent",
         "audio: silent (all zeros), 94 callbacks/s, 48128 frames/s, 48000 Hz 2 ch",
+        "audio: features silent",
     ])
 }
 

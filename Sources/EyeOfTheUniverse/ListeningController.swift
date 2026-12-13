@@ -2,8 +2,9 @@ import AppKit
 import EyeCore
 import Foundation
 
-/// Starts and stops the audio tap on request, rebuilds it after the PLAN 4.7 triggers, and with
-/// `--stats` prints its level once a second and what happened to it.
+/// Starts and stops the audio tap on request, rebuilds it after the PLAN 4.7 triggers, reads its
+/// samples into the analysis, and with `--stats` prints its level and features once a second and
+/// what happened to it.
 ///
 /// Temporary, with the menu item that drives it, until the playback controller takes over capture at M6.
 @MainActor
@@ -21,6 +22,8 @@ final class ListeningController {
     static let rebuildDelay = 0.3
     /// How long after a failed rebuild the one retry comes.
     static let retryDelay = 1.0
+    /// How often the analysis is read while listening.
+    static let drainInterval = 1.0 / 60
 
     /// Something that happened to the audio system or the Mac. The first three rebuild the tap;
     /// the rest are only printed, to show in trials what came before a rebuild.
@@ -72,6 +75,8 @@ final class ListeningController {
         /// The default output device, described without its name.
         case outputDevice(String)
         case reading(AudioLevel.Reading, AudioTapFormat)
+        /// The latest features, with the beats counted since the previous reading and the strongest.
+        case features(AudioFeatures, beats: Int, strongest: Float)
         case stopped
         case startFailed(String)
         /// `outputDevice` describes the new default output device, and is printed only for
@@ -95,7 +100,17 @@ final class ListeningController {
     private let wallClock: WallClock
     private let schedule: Scheduler
 
+    /// Reads the tap's ring into the analysis.
+    let feed: AudioFeed
+    /// The latest read; silent while not listening.
+    private(set) var features: AudioFeatures = .silent
+
     private var timer: Timer?
+    /// Drives `drain()`. Temporary, until the frame loop takes over at M5.4.
+    private var drainTimer: Timer?
+    /// Beats read since the previous reading, and the strongest of them.
+    private var beatCount = 0
+    private var strongestBeat: Float = 0
     /// The snapshot the next reading is measured from, and when it was taken.
     private var baseline: (snapshot: LevelCounters.Snapshot, time: Double)?
     private var pending: PendingRebuild?
@@ -121,6 +136,7 @@ final class ListeningController {
         self.now = now
         self.wallClock = wallClock
         self.schedule = schedule
+        feed = AudioFeed(ring: tap.ring)
         tap.onTrigger = { [weak self] trigger in
             self?.handle(Trigger(trigger))
         }
@@ -128,6 +144,7 @@ final class ListeningController {
 
     isolated deinit {
         timer?.invalidate()
+        drainTimer?.invalidate()
         for observer in workspaceObservers {
             observer.center.removeObserver(observer.token)
         }
@@ -155,6 +172,14 @@ final class ListeningController {
             emit(.startFailed(error.description))
             return false
         }
+        startFeed()
+        let drainTimer = Timer(timeInterval: Self.drainInterval, repeats: true) { [weak self] _ in
+            // Scheduled on the main run loop, so this runs on the main thread.
+            MainActor.assumeIsolated { self?.drain() }
+        }
+        RunLoop.main.add(drainTimer, forMode: .common)
+        self.drainTimer = drainTimer
+
         guard printsStats, let format = tap.format else { return true }
         emit(.started(format))
         // Left out when it cannot be read: the started line already says listening began.
@@ -193,6 +218,25 @@ final class ListeningController {
         )
         self.baseline = (snapshot, time)
         emit(.reading(reading, format))
+        emit(.features(features, beats: beatCount, strongest: strongestBeat))
+        beatCount = 0
+        strongestBeat = 0
+    }
+
+    /// Reads what the tap has delivered into the analysis. Called by the 60 Hz timer while listening.
+    func drain() {
+        guard tap.isRunning else { return }
+        features = feed.read(at: now())
+        if features.beat > 0 {
+            beatCount += 1
+            strongestBeat = max(strongestBeat, features.beat)
+        }
+    }
+
+    /// The tap has just started or been rebuilt: a new stream begins at its rate.
+    private func startFeed() {
+        guard let format = tap.format else { return }
+        feed.start(sampleRate: format.sampleRate, at: now())
     }
 
     // MARK: - Triggers and rebuilds
@@ -257,6 +301,7 @@ final class ListeningController {
             return
         }
         pending = nil
+        startFeed()
         // The next reading covers only the time since the rebuild.
         if baseline != nil {
             baseline = (tap.counters.snapshot(), now())
@@ -271,10 +316,16 @@ final class ListeningController {
         generation += 1
     }
 
+    /// Listening has stopped: no more readings or draining, and the features go back to silent.
     private func stopReadings() {
         timer?.invalidate()
         timer = nil
         baseline = nil
+        drainTimer?.invalidate()
+        drainTimer = nil
+        features = .silent
+        beatCount = 0
+        strongestBeat = 0
     }
 
     /// On the main queue, which the main actor runs on.
@@ -318,6 +369,20 @@ final class ListeningController {
                 let levels = String(format: "rms %.1f dBFS, peak %.1f dBFS", rms, peak)
                 return "audio: \(levels), \(rates), \(format.summary)"
             }
+        case let .features(features, beats, strongest):
+            guard !features.isSilent else { return "audio: features silent" }
+            let values = String(
+                format: "level %.2f, bass %.2f, mid %.2f, high %.2f, drama %.2f",
+                Double(features.level), Double(features.bass), Double(features.mid),
+                Double(features.high), Double(features.drama)
+            )
+            let strongestText = String(format: "%.2f", Double(strongest))
+            let beatText = switch beats {
+            case 0: "no beats"
+            case 1: "1 beat (strongest \(strongestText))"
+            default: "\(beats) beats (strongest \(strongestText))"
+            }
+            return "audio: features \(values), \(beatText)"
         case let .event(trigger, time, device):
             let detail = trigger == .outputDeviceChanged ? " (\(device ?? "unknown"))" : ""
             return "audio: event \(time): \(trigger.name)\(detail)"

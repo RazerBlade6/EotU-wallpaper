@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var listening: ListeningController?
     private var windowManager: WallpaperWindowManager?
     private var visibility: VisibilityMonitor?
+    private var deferredListen: DeferredStart?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let arguments = CommandLine.arguments.dropFirst()
@@ -26,11 +27,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         listening.observeWorkspace()
         self.listening = listening
-        // A development flag, for trials that should need no click. Use it through `open` only:
-        // macOS raises the permission prompt against whatever launched the process.
-        if arguments.contains("--listen") {
-            listening.start()
-        }
         // Only reads the status at launch: registering by itself on first launch comes at M6.5.3.
         let loginItem = LoginItemController(
             service: MainAppLoginItem(),
@@ -38,7 +34,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             printsStats: printsStats
         )
         loginItem.reportLaunch()
-        // Built after the start, so the item's title is right from the beginning.
+        // The menu sets its listening item's title each time it opens, so it is right whenever
+        // listening starts.
         let menu = StatusMenu(listening: listening, loginItem: loginItem)
         menu.install()
         statusMenu = menu
@@ -66,6 +63,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         visibility.observe()
         visibility.refresh()
         self.visibility = visibility
+
+        // A development flag, for trials that should need no click. Use it through `open` only:
+        // macOS raises the permission prompt against whatever launched the process. The first start
+        // blocks the main thread while that prompt is up, so it waits until a window has drawn,
+        // or two seconds, whichever comes first.
+        if arguments.contains("--listen") {
+            let deferred = DeferredStart(
+                isReady: { [weak manager] in
+                    manager?.windows.values.contains { window in
+                        ((window.contentView as? MetalView)?.framesDrawn ?? 0) > 0
+                    } ?? false
+                },
+                action: { [weak listening] in
+                    listening?.start()
+                }
+            )
+            deferred.begin()
+            deferredListen = deferred
+        }
     }
 
     /// Releases the tap, the aggregate device and the IOProc rather than leaving them to process exit.
