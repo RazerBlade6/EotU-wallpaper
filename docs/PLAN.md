@@ -74,7 +74,7 @@ This section is the technical design produced by the planner. The idea above is 
 Package.swift                 swift-tools-version 6.2, platforms: [.macOS(.v26)]
 Sources/
   EyeCore/                    Pure logic. No AppKit, no Metal. Fully unit-testable.
-    Audio/                    RingBuffer, SpectrumAnalyzer, FeatureExtractor,
+    Audio/                    RingBuffer, HopFramer, SpectrumAnalyzer, FeatureExtractor,
                               OnsetDetector, Normalizer, AudioLevel, LevelCounters (M2.3.1)
     FrameRateMeter            Measures a rate over the last second (M2.2)
     Visibility                The rule for when a display's wallpaper is visible (M2.4)
@@ -228,8 +228,8 @@ Capture is started and stopped only by the playback controller: it runs when the
 All values below are starting points and are exposed in the tuning panel.
 
 - **Input.** Mono samples from the ring buffer (capacity 16 384 frames, about 341 ms at 48 kHz; built at M3.1). When the buffer is full the audio thread drops the newest samples and counts them, so it never touches unread data. The reader treats a rise in the dropped count as a break in the stream: it discards what is buffered and restarts its analysis window.
-- **Framing.** 2048-sample Hann window, 512-sample hop, real FFT through vDSP. At 48 kHz that is one analysis step every 10.7 ms. Band edges are computed from the actual sample rate.
-- **Raw features per hop.** Overall loudness (RMS in dB), and energy in three bands: bass 30 to 150 Hz, mid 150 to 2000 Hz, high 2000 to 12 000 Hz.
+- **Framing.** 2048-sample Hann window, 512-sample hop, real FFT through vDSP. At 48 kHz that is one analysis step every 10.7 ms. Band edges are computed from the actual sample rate. No frame is produced until 2048 real samples have arrived, so analysis starts about 43 ms after a start or a break in the stream. The window size is fixed whatever the sample rate; at 96 kHz the bass band would hold only three bins, but the tap has reported 48 kHz in every trial (4.7).
+- **Raw features per hop.** Overall loudness (RMS in dB), and energy in three bands: bass 30 to 150 Hz, mid 150 to 2000 Hz, high 2000 to 12 000 Hz. Loudness is the Hann-weighted mean square of the same frame the bands come from, and each band is the part of it in that band, on a scale where a full-scale sine is 0.5 (-3.01 dBFS). A frame holding a NaN or an infinity reads as silence.
 - **Normalisation (P07).** Each feature is mapped to 0 to 1 against a slowly adapting reference: a running peak with a half-life of about 10 s, and a 30 dB window below it. A quiet track and a loud track therefore produce a similar range of motion, and the Mac's volume setting has no effect.
 - **Silence gate.** If loudness stays below about -65 dBFS for half a second, the output is flagged silent, all features fall to zero and the references are frozen, so a pause between tracks does not reset the adaptation and noise is never amplified.
 - **Envelopes.** Each feature is smoothed with a fast attack (about 15 ms) and a slower release (about 250 ms).
@@ -238,7 +238,7 @@ All values below are starting points and are exposed in the tuning panel.
 
 Output, once per frame: `level`, `bass`, `mid`, `high`, `beat` (strongest impulse since the last frame), `drama`, `isSilent`.
 
-Expected delay from sound to screen: about 10 to 20 ms for the tap, 11 ms for a hop and up to 17 ms for a frame, so under 60 ms.
+Expected delay from sound to screen: about 10 to 20 ms for the tap, 21 ms because a frame describes the middle of its window, 11 ms for a hop and up to 17 ms for a frame, so about 70 ms at worst. M5.6 measures it.
 
 ### 4.9 Director: from sound to motion
 

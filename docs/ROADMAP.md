@@ -30,7 +30,7 @@ Description: A music-reactive animated wallpaper for macOS that draws the Eye of
 ## M3 — Listening
 
 - [x] 1. Ring buffer between the audio thread and the main thread, with wrap-around tests
-- [ ] 2. Spectrum analysis: loudness and bass, mid and high band energies, tested on synthetic signals
+- [x] 2. Spectrum analysis: loudness and bass, mid and high band energies, tested on synthetic signals
 - [ ] 3. Normalisation, silence gate and envelopes; volume independence proven by a test
 - [ ] 4. Beat detection and the drama value, tested on click tracks and steady tones
 - [ ] 5. Production audio tap: rebuild triggers, watchdog and the "can't hear audio" condition
