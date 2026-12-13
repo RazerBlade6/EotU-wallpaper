@@ -9,15 +9,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "render")
 
     private var statusMenu: StatusMenu?
+    private var listening: ListeningController?
     private var windowManager: WallpaperWindowManager?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        statusMenu = StatusMenu()
-
         let printsStats = CommandLine.arguments.dropFirst().contains("--stats")
+
+        // Listening never starts by itself here; only the menu item starts it.
+        let listening = ListeningController(tap: AudioTap(), printsStats: printsStats)
+        self.listening = listening
+        let menu = StatusMenu(listening: listening)
+        menu.install()
+        statusMenu = menu
+
         let manager = WallpaperWindowManager(makeContentView: Self.makeContentViewFactory(printsStats: printsStats))
         manager.start()
         windowManager = manager
+    }
+
+    /// Releases the tap, the aggregate device and the IOProc rather than leaving them to process exit.
+    func applicationWillTerminate(_ notification: Notification) {
+        listening?.stop()
     }
 
     /// One renderer shared by every display's view. `nil`, so the windows stay plain black,

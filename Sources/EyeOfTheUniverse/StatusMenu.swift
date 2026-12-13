@@ -3,28 +3,52 @@ import EyeCore
 
 /// The app's menu-bar item and its menu.
 @MainActor
-final class StatusMenu {
-    private let statusItem: NSStatusItem
+final class StatusMenu: NSObject {
+    let menu: NSMenu
+    /// Temporary: starts and stops the audio tap until the real Pause/Resume arrives at M6.
+    let listeningItem: NSMenuItem
 
-    init() {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    private let listening: ListeningController
+    private var statusItem: NSStatusItem?
 
-        // The system "eye" symbol is a placeholder until the real glyph arrives in M6.5.1.
-        let image = NSImage(systemSymbolName: "eye", accessibilityDescription: AppIdentity.name)
-        image?.isTemplate = true
-        statusItem.button?.image = image
+    /// Builds the menu only; `install()` puts it in the menu bar, so tests need no status item.
+    init(listening: ListeningController) {
+        self.listening = listening
+        menu = NSMenu()
+        listeningItem = NSMenuItem(title: "", action: #selector(toggleListening(_:)), keyEquivalent: "")
+        super.init()
 
-        statusItem.menu = StatusMenu.makeMenu()
-    }
-
-    static func makeMenu() -> NSMenu {
-        let menu = NSMenu()
+        listeningItem.target = self
+        updateListeningItem()
+        menu.addItem(listeningItem)
+        menu.addItem(.separator())
         // No target: the action goes up the responder chain to the application.
         menu.addItem(
             withTitle: "Quit \(AppIdentity.name)",
             action: #selector(NSApplication.terminate(_:)),
             keyEquivalent: "q"
         )
-        return menu
+    }
+
+    func install() {
+        guard statusItem == nil else { return }
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+
+        // The system "eye" symbol is a placeholder until the real glyph arrives in M6.5.1.
+        let image = NSImage(systemSymbolName: "eye", accessibilityDescription: AppIdentity.name)
+        image?.isTemplate = true
+        item.button?.image = image
+
+        item.menu = menu
+        statusItem = item
+    }
+
+    @objc func toggleListening(_ sender: Any?) {
+        listening.toggle()
+        updateListeningItem()
+    }
+
+    private func updateListeningItem() {
+        listeningItem.title = listening.isListening ? "Stop Listening" : "Start Listening"
     }
 }
