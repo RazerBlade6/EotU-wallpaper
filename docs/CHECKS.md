@@ -85,6 +85,42 @@ The outcome of each numbered check in the risk table in section 6 of `docs/PLAN.
 - By eye, the orbiting dot of the test pattern moved smoothly, with no stutter.
 - So the display link honours the 60 fps range, and the frame-skipping fallback in PLAN 4.3 was not built.
 
+## Check 9: listening does not stop the Mac from idle-sleeping
+
+**Outcome: failed; the planned fallback applies**, on 2026-12-13, at M2.3.3. Run on macOS 26.7.3, on battery power.
+
+- Method: `pmset -g assertions` was read before launch, while listening with nothing playing and the display on, while listening with the display asleep, and after quitting.
+- While the tap runs, the system audio service (`coreaudiod`) holds a `PreventUserIdleSystemSleep` assertion on the app's behalf. It is named `com.apple.audio.<UUID>.context.preventuseridlesleep`, is marked "Created for PID" with the app's PID, and has the resource `audio-in`. It is held even when nothing is playing.
+- It was not there before launch, and it was gone after the app quit (quitting stops the tap first).
+- Nothing attributed to the app prevents display sleep, and there is no `PreventSystemSleep` from it.
+- Supporting observation from a later listening session the same day: the display was off for 15 minutes (905 s) with the app listening in silence, on battery, with system sleep set to 1 minute. The tap delivered callbacks in every one of those 905 one-second readings, so the Mac did not sleep. The assertion list was not read during that stretch, so other holders cannot be ruled out for it.
+- Consequence: the fallback in PLAN 4.4 (stop capture when nothing is visible, which includes the display being asleep) is now required for the Mac to idle-sleep, not only a power saving. It is built at M6.4; the M2.4 prototype only stops frames. Until then the development build keeps the Mac awake for as long as it is listening.
+- Not checked: that Stop Listening alone, without quitting, releases the assertion. This is expected, since quitting runs the same teardown and check 4 showed the indicator clearing on Stop, but it was not read from `pmset`; to be confirmed when capture-stops-when-hidden is built. Also not checked: the Mac actually idle-sleeping with listening stopped, because another process held its own idle-sleep assertion during the readings.
+
+## Check 10: the tap survives output device changes, sample-rate changes and sleep
+
+**Outcome: passed**, with the rebuild triggers on, on 2026-12-13, at M2.3.3. The app was launched through `open` with `--stats --listen`, and levels and events were read from the stats output.
+
+- Sample-rate changes (automated: a 1 kHz test tone played with the output muted, built-in speakers switched 48000, 44100, 96000, then 48000 Hz, once in the default mode and once with `--no-rebuild`):
+  - The tap's format stayed at 48000 Hz 2 ch throughout, and it kept delivering about 48100 frames per second.
+  - No trigger fired in either mode: neither "tap format changed" nor "output device changed". So no rebuild happened, and none was needed.
+  - The captured level stayed at -15.1 dBFS RMS / -12.0 dBFS peak (the file's own level), except that the one-second reading at each switch was about 1 dB low (-16.0 to -16.2 dBFS), which is a gap of roughly a fifth of a second.
+  - A tap started while the speakers were set to 44100 Hz also reported 48000 Hz 2 ch and captured the tone at the right level. So on this Mac the tap's format does not follow the output device's sample rate.
+- Output device switches (by the user, music playing from a music app, default rebuilding mode):
+  - Wired headphones plugged in, then unplugged: each raised "output device changed" and one rebuild completed within about a second (for example event 20:54:42, rebuilt 20:54:43). The wired headphones are a separate output device whose transport kind is also "built-in", at 48000 Hz. Capture carried on after each rebuild at music level, and the user heard the music continue normally both times.
+  - Bluetooth headphones connected: "output device changed (bluetooth, 44100 Hz)" at 20:56:19, rebuilt 20:56:20. The tap still reported 48000 Hz 2 ch and capture carried on at music level.
+  - Bluetooth headphones disconnected: "output device changed (built-in, 48000 Hz)" at 20:56:43, rebuilt 20:56:44. The tap then delivered zeros because the music app paused itself on the disconnect (normal behaviour for the music app), and captured music again once the user resumed playback.
+  - The user reported nothing odd in the music and that the wallpaper behaved normally throughout.
+- System sleep and wake (by the user, music playing; four sleeps across two sessions, lasting about 2 s, 66 s, 28 s and 5 s):
+  - Each time: "will sleep" and "screens slept" events, then no callbacks while asleep, then "woke from sleep" and "screens woke", and one rebuild within about a second of waking (for example woke 20:57:32, rebuilt 20:57:32; woke 09:44:38, rebuilt 09:44:39).
+  - After the rebuild the tap delivered zeros until playback was resumed (the music app pauses on sleep and does not resume by itself), then music at normal level.
+  - "screens woke" and "woke from sleep" arrived in either order.
+- No rebuild failed in any trial, and nothing was printed on stderr.
+- Not checked: whether the rebuilds for device switches and wake are actually needed, because those trials were run only with rebuilding on, not with `--no-rebuild`.
+- Not checked: the "tap format changed" trigger never fired in any trial, so its path from Core Audio is exercised only up to the unit tests of the policy. The retry path (a rebuild failing) was never seen live, only in unit tests.
+- Not checked: other kinds of output device (USB, HDMI or DisplayPort, AirPlay, multi-channel interfaces). An automated display-sleep trial was inconclusive: the display woke at once because another app was holding it awake. The app logged "screens slept" and "screens woke" and kept running.
+- The watchdog does not exist yet (M3.5).
+
 ## Check 11: shader compilation and distance field generation are quick at launch
 
 **Outcome: shader compilation is quick; the check is completed at M4.1, when distance field generation is timed**, on 2026-12-13, at M2.2. This entry covers the shader part only. The target is under half a second in total.

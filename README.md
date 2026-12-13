@@ -2,7 +2,7 @@
 
 A music-reactive animated wallpaper for macOS that draws the Eye of the Universe behind the desktop icons. It is a small native app, written in Swift and Metal, that lives in the menu bar.
 
-Status: the first milestone is done and the second (platform proof) is under way. The app is a signed menu-bar shell with a self-test. It draws a temporary test pattern at 60 fps on each display, behind the desktop icons. It can listen to the Mac's audio through a temporary Start Listening menu item and report its level, but it does not yet react to the audio or draw the eye. The design is in `docs/PLAN.md`, the steps are in `docs/ROADMAP.md`, and the outcomes of the platform checks are in `docs/CHECKS.md`.
+Status: the first milestone is done and the second (platform proof) is under way. The app is a signed menu-bar shell with a self-test. It draws a temporary test pattern at 60 fps on each display, behind the desktop icons. It can listen to the Mac's audio through a temporary Start Listening menu item and report its level, and rebuild the listener when the output device changes or the Mac wakes, but it does not yet react to the audio or draw the eye. The design is in `docs/PLAN.md`, the steps are in `docs/ROADMAP.md`, and the outcomes of the platform checks are in `docs/CHECKS.md`.
 
 ## Requirements
 
@@ -107,11 +107,15 @@ open --stdout <file> "build/Eye of the Universe.app" --args --stats --listen
 
 While the permission prompt is up the app is frozen, and with `--listen` no wallpaper is drawn until it is answered.
 
-With `--stats`, listening also prints `audio:` lines to standard output: one when it starts, about one a second while it runs, one when it stops, and `audio: start failed: ...` if it cannot start. For example:
+With `--stats`, listening also prints `audio:` lines to standard output: one when it starts, about one a second while it runs, one when it stops, and `audio: start failed: ...` if it cannot start. It also prints the output device (its kind and rate, never its name) after the start line, `audio: event` lines when the output device or the tap's format changes or the Mac sleeps or wakes, and `audio: rebuilt` lines when the tap is rebuilt in response. For example:
 
 ```
 audio: rms -15.1 dBFS, peak -12.0 dBFS, 94 callbacks/s, 48128 frames/s, 48000 Hz 2 ch
 ```
+
+The tap rebuilds itself when the default output device or the tap's format changes, or after wake from sleep. The development flag `--no-rebuild` prints those events but leaves the tap as it is; it is for trials only.
+
+While it is listening, the app currently keeps the Mac from idle-sleeping. Stop listening or quit to let it sleep.
 
 Only one instance runs at a time. A second launch exits immediately with status 0 and the message "Eye of the Universe is already running." This also holds between the bare binary and the bundled app, because the guard is a lock file, `~/Library/Application Support/Eye of the Universe/instance.lock`.
 

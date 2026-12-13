@@ -86,7 +86,7 @@ Sources/
     Shaders/                  .metal source files, declared as .copy("Shaders")
   EyeOfTheUniverse/           Executable. AppKit shell and system integration.
     main, AppDelegate, InstanceLock, SelfTest, WallpaperWindowManager, MetalView, AudioTap,
-    ListeningController (temporary until M6), PowerMonitor, VisibilityMonitor, PlaybackController, StatusMenu,
+    ListeningController (temporary until M6; holds the rebuild policy), PowerMonitor, VisibilityMonitor, PlaybackController, StatusMenu,
     TuningPanel, StillExporter, Diagnostics, LoginItem
     Resources/                Eye stencil PNG, menu bar glyph
 Tests/
@@ -132,7 +132,7 @@ Per frame, on the first display link callback for a given timestamp: drain the r
 - `NSAudioCaptureUsageDescription`: "Eye of the Universe listens to what your Mac is playing so the wallpaper can move with the music. Nothing is recorded or saved."
 - Single instance: a second launch exits immediately, with status 0. The guard is an exclusive file lock on `instance.lock` in `~/Library/Application Support/Eye of the Universe/`, so it covers the bare binary and the bundled app alike, and a crash leaves no stale lock. If the lock file cannot be opened, the app runs without the guard.
 - The app sets the accessory activation policy in code as well, so the bare binary has no Dock icon either.
-- Command-line flags for development: `--selftest` (compile shaders, build pipelines, generate the distance field, exit with a status code: 0 for a pass, 1 for a failure; it runs before the single-instance check and creates no menu-bar item, so it works while the wallpaper is running; from M1.5 it compiles the bundled shaders, and later steps add the rest), `--window` (render in an ordinary resizable window instead of the desktop), `--test-signal` (feed the analyser a synthetic signal instead of the tap), `--stats` (print one line per display about once a second to standard output: callback and frame rates, intervals and drawable format; while listening, it also prints `audio:` lines), `--listen` (start listening at launch; for use through `open`, because macOS raises the permission prompt against whatever launched the process).
+- Command-line flags for development: `--selftest` (compile shaders, build pipelines, generate the distance field, exit with a status code: 0 for a pass, 1 for a failure; it runs before the single-instance check and creates no menu-bar item, so it works while the wallpaper is running; from M1.5 it compiles the bundled shaders, and later steps add the rest), `--window` (render in an ordinary resizable window instead of the desktop), `--test-signal` (feed the analyser a synthetic signal instead of the tap), `--stats` (print one line per display about once a second to standard output: callback and frame rates, intervals and drawable format; while listening, it also prints `audio:` lines, including output device events and rebuilds), `--listen` (start listening at launch; for use through `open`, because macOS raises the permission prompt against whatever launched the process), `--no-rebuild` (print the rebuild triggers but leave the tap as it is; for trials only).
 
 ### 4.2 Wallpaper windows
 
@@ -153,7 +153,7 @@ Per frame, on the first display link callback for a given timestamp: drain the r
 - A display's wallpaper counts as visible when its window's `occlusionState` contains `.visible`, the screens are awake, the login session is active and the screen is not locked.
 - Signals used: `NSWindow.didChangeOcclusionStateNotification`, `NSWorkspace` `screensDidSleep` / `screensDidWake` and `sessionDidResignActive` / `sessionDidBecomeActive`, and the `com.apple.screenIsLocked` / `com.apple.screenIsUnlocked` distributed notifications. The last two are undocumented and are treated as extra hints only.
 - A hidden display's display link is paused (P09). When no display is visible for 2 seconds, audio capture stops too; it restarts when any display becomes visible. This is a suspension, not a pause: the playback state does not change and there is no rest-pose settle.
-- Stopping capture while hidden also removes the purple indicator and lets the Mac idle-sleep normally.
+- Stopping capture while hidden also removes the purple indicator and lets the Mac idle-sleep normally. Check 9 found that a running tap holds an idle-sleep assertion, so stopping capture when nothing is visible, including when the display is asleep, is a requirement for the Mac to idle-sleep, not only a saving.
 - Whenever a window is created, resized or becomes visible while the app is paused, one rest-pose frame is drawn so the screen is never stale or blank.
 
 ### 4.5 Playback state machine
@@ -201,7 +201,7 @@ Setup, in order:
 2. Create `CATapDescription(stereoGlobalTapButExcludeProcesses: [own])`, private, with `muteBehavior = .unmuted`.
 3. `AudioHardwareCreateProcessTap`.
 4. Create a private aggregate device whose tap list contains the tap's UUID, with drift compensation on. Check 1's run confirmed that an aggregate holding only the tap delivers audio, with no output device in it.
-5. Read the stream format from `kAudioTapPropertyFormat`. The sample rate follows the output device, so nothing is assumed about it.
+5. Read the stream format from `kAudioTapPropertyFormat`. Nothing is assumed about the sample rate. At M2.3.3, on macOS 26.7.3, the tap reported 48000 Hz 2 ch whatever the output device's rate (built-in speakers at 44100 and 96000 Hz, Bluetooth headphones at 44100 Hz), so the format is still read every time.
 6. Create an IOProc with `AudioDeviceCreateIOProcIDWithBlock` and start the device. The system permission prompt appears on the first start.
 
 Teardown is strictly the reverse: stop, destroy the IOProc, destroy the aggregate device, destroy the tap.
@@ -209,8 +209,10 @@ Teardown is strictly the reverse: stop, destroy the IOProc, destroy the aggregat
 Behaviour to handle:
 
 - **No callbacks means silence.** On macOS 27 the IOProc fires only while something is playing. The analyser treats "no new samples for 150 ms" as silence. On macOS 26.7.3 the IOProc keeps firing with all-zero buffers when nothing is playing, so zeros are the normal silent case there.
-- **Rebuild triggers.** The whole chain is torn down and rebuilt when the default output device changes, when the tap's format changes, and after wake from sleep.
+- **Rebuild triggers.** The whole chain is torn down and rebuilt when the default output device changes, when the tap's format changes, and after wake from sleep. Check 10 found that device switches and wake rebuilds worked within about a second, and that a rate change on the same device raised no trigger and needed no rebuild. Triggers are coalesced into one rebuild 0.3 s after the first, with one retry after 1 s if it fails. Whether the rebuilds are strictly needed was not tested.
 - **Watchdog.** If the default output device reports that it is running (`kAudioDevicePropertyDeviceIsRunningSomewhere`) but the tap has delivered only zeros or nothing for 5 s, rebuild once. If it is still silent after that, raise the "can't hear audio" condition, which shows the warning line in the menu (P18). Denied permission looks exactly like this, since macOS reports denial as silence and offers no public way to query it.
+- **Use the function-pointer listener API from Swift** (`AudioObjectAddPropertyListener` and `AudioObjectRemovePropertyListener`) for the device and format listeners. `AudioObjectRemovePropertyListenerBlock` cannot remove a listener added with `AudioObjectAddPropertyListenerBlock`, because Swift wraps the closure in a new block on every call; removal still returns `noErr`, so the leak is silent.
+- **A running tap holds an idle-sleep assertion** (check 9). The audio service holds a `PreventUserIdleSystemSleep` assertion for the app while the tap runs, even in silence, and releases it when the tap is torn down.
 - **Multi-channel interfaces** can attenuate a global tap. The normaliser (4.8) absorbs this.
 - **The first start blocks the calling thread** until the permission prompt is answered (found at M2.3.2): the tap setup waits inside `AudioDeviceCreateIOProcIDWithBlock`. The production tap must therefore be built off the main thread, or at least after the windows are up. Capture then works without restarting the tap.
 
