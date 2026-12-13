@@ -1,4 +1,5 @@
 @testable import EyeOfTheUniverse
+import EyeCore
 import EyeRender
 import Foundation
 import Testing
@@ -25,4 +26,24 @@ private struct LoaderFailure: Error {}
         encoding: .utf8
     )
     #expect(SelfTest.run(loadSource: { fullscreenOnly }) == 1)
+}
+
+@Test func selfTestFailsWhenTheStencilCannotBeLoaded() {
+    #expect(SelfTest.run(loadStencil: { throw LoaderFailure() }) == 1)
+}
+
+@Test func selfTestFailsOnAStencilOfTheWrongSize() {
+    let mask = AlphaMask(width: EyeArt.width - 1, height: EyeArt.height, coverage: stencilCoverage(width: EyeArt.width - 1))
+    #expect(SelfTest.run(loadStencil: { mask }) == 1)
+}
+
+@Test func selfTestFailsOnABlankStencil() {
+    let count = EyeArt.width * EyeArt.height
+    let mask = AlphaMask(width: EyeArt.width, height: EyeArt.height, coverage: [UInt8](repeating: 0, count: count))
+    #expect(SelfTest.run(loadStencil: { mask }) == 1)
+}
+
+/// Coverage with an edge in it, half covered and half not, so only the size can be wrong.
+private func stencilCoverage(width: Int) -> [UInt8] {
+    (0 ..< width * EyeArt.height).map { $0 % width < width / 2 ? 255 : 0 }
 }

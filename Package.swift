@@ -13,7 +13,8 @@ let package = Package(
         ),
         .executableTarget(
             name: "EyeOfTheUniverse",
-            dependencies: ["EyeCore", "EyeRender"]
+            dependencies: ["EyeCore", "EyeRender"],
+            resources: [.copy("Resources")]
         ),
         .testTarget(name: "EyeCoreTests", dependencies: ["EyeCore"]),
         .testTarget(name: "EyeRenderTests", dependencies: ["EyeRender"]),
