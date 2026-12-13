@@ -75,7 +75,7 @@ Package.swift                 swift-tools-version 6.2, platforms: [.macOS(.v26)]
 Sources/
   EyeCore/                    Pure logic. No AppKit, no Metal. Fully unit-testable.
     Audio/                    RingBuffer, SpectrumAnalyzer, FeatureExtractor,
-                              OnsetDetector, Normalizer
+                              OnsetDetector, Normalizer, AudioLevel, LevelCounters (M2.3.1)
     FrameRateMeter            Measures a rate over the last second (M2.2)
     Scene/                    Tuning, Director, SceneState, ParticleSystem
     Playback/                 PlaybackStateMachine
@@ -86,7 +86,7 @@ Sources/
     Shaders/                  .metal source files, declared as .copy("Shaders")
   EyeOfTheUniverse/           Executable. AppKit shell and system integration.
     main, AppDelegate, InstanceLock, SelfTest, WallpaperWindowManager, MetalView, AudioTap,
-    PowerMonitor, VisibilityMonitor, PlaybackController, StatusMenu,
+    ListeningController (temporary until M6), PowerMonitor, VisibilityMonitor, PlaybackController, StatusMenu,
     TuningPanel, StillExporter, Diagnostics, LoginItem
     Resources/                Eye stencil PNG, menu bar glyph
 Tests/
@@ -200,7 +200,7 @@ Setup, in order:
 1. Translate the app's own PID to an audio object with `kAudioHardwarePropertyTranslatePIDToProcessObject`.
 2. Create `CATapDescription(stereoGlobalTapButExcludeProcesses: [own])`, private, with `muteBehavior = .unmuted`.
 3. `AudioHardwareCreateProcessTap`.
-4. Create a private aggregate device whose tap list contains the tap's UUID, with drift compensation on.
+4. Create a private aggregate device whose tap list contains the tap's UUID, with drift compensation on. Check 1's run confirmed that an aggregate holding only the tap delivers audio, with no output device in it.
 5. Read the stream format from `kAudioTapPropertyFormat`. The sample rate follows the output device, so nothing is assumed about it.
 6. Create an IOProc with `AudioDeviceCreateIOProcIDWithBlock` and start the device. The system permission prompt appears on the first start.
 
@@ -208,7 +208,7 @@ Teardown is strictly the reverse: stop, destroy the IOProc, destroy the aggregat
 
 Behaviour to handle:
 
-- **No callbacks means silence.** On macOS 27 the IOProc fires only while something is playing. The analyser treats "no new samples for 150 ms" as silence.
+- **No callbacks means silence.** On macOS 27 the IOProc fires only while something is playing. The analyser treats "no new samples for 150 ms" as silence. On macOS 26.7.3 the IOProc keeps firing with all-zero buffers when nothing is playing, so zeros are the normal silent case there.
 - **Rebuild triggers.** The whole chain is torn down and rebuilt when the default output device changes, when the tap's format changes, and after wake from sleep.
 - **Watchdog.** If the default output device reports that it is running (`kAudioDevicePropertyDeviceIsRunningSomewhere`) but the tap has delivered only zeros or nothing for 5 s, rebuild once. If it is still silent after that, raise the "can't hear audio" condition, which shows the warning line in the menu (P18). Denied permission looks exactly like this, since macOS reports denial as silence and offers no public way to query it.
 - **Multi-channel interfaces** can attenuate a global tap. The normaliser (4.8) absorbs this.
@@ -302,6 +302,8 @@ Always shown:
 - Audio Access…, which opens the Screen & System Audio Recording page of System Settings (P18).
 - Quit Eye of the Universe.
 
+Until M6, the menu carries a temporary Start Listening / Stop Listening item above Quit, and listening does not start by itself.
+
 Shown only while Option is held: Tuning…, Save Still Image…, Copy Diagnostics, and the version number.
 
 The icon is a simplified silhouette of the emblem as a template image, drawn dimmed while paused (P11).
@@ -343,7 +345,7 @@ It contains no audio, no device names and no file paths, and nothing is sent any
 
 - **Build.** `swift build -c release`, with the output directory taken from `--show-bin-path`.
 - **Bundle.** `scripts/bundle.sh` creates `build/Eye of the Universe.app`: the binary in `Contents/MacOS`, the SwiftPM resource bundles in `Contents/Resources` (where the generated `Bundle.module` code looks first, with no fallback to the build folder), `support/Info.plist` copied as it is, and, from M6.8, an `.icns` made with `iconutil`. The version number is edited in `support/Info.plist` directly. The script builds with the swiftly toolchain when it is installed, otherwise with `swift` on the path; `SWIFT=...` overrides both.
-- **Sign (P20).** The user creates a self-signed certificate once in Keychain Access (Certificate Assistant, Identity Type "Self Signed Root", Certificate Type "Code Signing"), named "Eye of the Universe Signing", with the validity period raised from the default 365 days to 3650. `scripts/bundle.sh` signs the inner resource bundles first, then the app with `--options runtime --timestamp=none`, never `--deep`, and finishes with `codesign --verify --strict`. It looks the certificate up with `security find-identity -p codesigning`, without the valid-only filter, because a self-signed certificate is listed as not trusted. If the certificate is missing, the script falls back to ad-hoc signing and prints a warning that the audio permission will be asked for again. If the certificate is present but signing with it fails, the script fails instead of falling back. `SIGN_IDENTITY=...` names a different certificate, and `SIGN_IDENTITY=-` forces ad-hoc signing.
+- **Sign (P20).** The user creates a self-signed certificate once in Keychain Access (Certificate Assistant, Identity Type "Self Signed Root", Certificate Type "Code Signing"), named "Eye of the Universe Signing", with the validity period raised from the default 365 days to 3650. `scripts/bundle.sh` signs the inner resource bundles first, then the app with `--options runtime --timestamp=none`, never `--deep`, and finishes with `codesign --verify --strict`. Capture works under the hardened runtime with no entitlements (found at M2.3.1). It looks the certificate up with `security find-identity -p codesigning`, without the valid-only filter, because a self-signed certificate is listed as not trusted. If the certificate is missing, the script falls back to ad-hoc signing and prints a warning that the audio permission will be asked for again. If the certificate is present but signing with it fails, the script fails instead of falling back. `SIGN_IDENTITY=...` names a different certificate, and `SIGN_IDENTITY=-` forces ad-hoc signing.
 - **Self-test.** As its last step, `scripts/bundle.sh` runs the signed app's binary with `--selftest` and fails if it does not exit 0. This is what proves that the bundled app finds its resources.
 - **Package.** `scripts/package.sh` makes a zip with `ditto -c -k --keepParent` containing the app and a read-me.
 - **Friend's read-me.** Unzip; drag the app into Applications; open it and dismiss the "Apple could not verify" message; go to System Settings, Privacy & Security, and choose "Open Anyway" (needs an administrator password or Touch ID); open it again; allow the audio prompt; hold Option on the menu, save the still image and set it as the wallpaper. A Terminal alternative, `xattr -dr com.apple.quarantine` on the app, is included in case "Open Anyway" misbehaves. This is repeated for each new version.

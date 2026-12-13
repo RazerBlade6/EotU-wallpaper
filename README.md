@@ -2,7 +2,7 @@
 
 A music-reactive animated wallpaper for macOS that draws the Eye of the Universe behind the desktop icons. It is a small native app, written in Swift and Metal, that lives in the menu bar.
 
-Status: the first milestone is done and the second (platform proof) is under way. The app is a signed menu-bar shell with a self-test. It draws a temporary test pattern at 60 fps on each display, behind the desktop icons, but it does not draw the eye or listen to audio yet. The design is in `docs/PLAN.md`, the steps are in `docs/ROADMAP.md`, and the outcomes of the platform checks are in `docs/CHECKS.md`.
+Status: the first milestone is done and the second (platform proof) is under way. The app is a signed menu-bar shell with a self-test. It draws a temporary test pattern at 60 fps on each display, behind the desktop icons. It can listen to the Mac's audio through a temporary Start Listening menu item and report its level, but it does not yet react to the audio or draw the eye. The design is in `docs/PLAN.md`, the steps are in `docs/ROADMAP.md`, and the outcomes of the platform checks are in `docs/CHECKS.md`.
 
 ## Requirements
 
@@ -54,7 +54,7 @@ This can be run from any directory. In order, it:
 
 Signing uses the certificate named "Eye of the Universe Signing", with the hardened runtime. Making that certificate is described in [Making the certificate](#making-the-certificate).
 
-- If no certificate with that name exists, the script prints a warning and signs ad-hoc instead. An ad-hoc signed app runs, but its identity changes with every build, so macOS will ask for the audio permission again after every rebuild (this will matter once the app captures audio).
+- If no certificate with that name exists, the script prints a warning and signs ad-hoc instead. An ad-hoc signed app runs, but its identity changes with every build, so macOS will ask for the audio permission again after every rebuild.
 - If the certificate exists but signing with it fails, the script stops with an error rather than falling back.
 
 Two environment variables change its behaviour:
@@ -77,7 +77,7 @@ The version number is edited directly in `support/Info.plist` (`CFBundleShortVer
 open "build/Eye of the Universe.app"
 ```
 
-There is no Dock icon and no ordinary window. Each display's desktop shows a temporary test pattern behind the icons, in place of plain black: a dim violet glow fading to black, and a small bright dot orbiting the centre once every 4 seconds. Clicks still reach Finder. An eye icon appears in the menu bar (a placeholder system symbol for now); its menu has "Quit Eye of the Universe", which brings the normal wallpaper back. The lock screen, Mission Control and the widget adding and moving mode show the real macOS wallpaper.
+There is no Dock icon and no ordinary window. Each display's desktop shows a temporary test pattern behind the icons, in place of plain black: a dim violet glow fading to black, and a small bright dot orbiting the centre once every 4 seconds. Clicks still reach Finder. An eye icon appears in the menu bar (a placeholder system symbol for now); its menu has a temporary "Start Listening" / "Stop Listening" item, and "Quit Eye of the Universe", which brings the normal wallpaper back. The lock screen, Mission Control and the widget adding and moving mode show the real macOS wallpaper.
 
 To see the frame rate, run the bundled binary in a terminal with the development flag `--stats`:
 
@@ -89,6 +89,20 @@ It prints one line per display about once a second to standard output, for examp
 
 ```
 display 1: 60.0 callbacks/s, 60.0 frames/s, interval 16.7–16.7 ms, screen max 120 Hz, drawable bgr10a2Unorm 3600x2338
+```
+
+Listening never starts by itself. Choosing "Start Listening" taps everything the Mac plays except the app itself, and the first time, macOS raises a permission prompt for audio capture, which must be allowed. While the app is listening, the purple recording indicator shows in the menu bar. "Stop Listening" ends it. The item is temporary and is replaced by Pause / Resume at M6.
+
+Start listening from the bundled app opened with `open` or from Finder. macOS raises the permission prompt against the app that launched the process, so a binary run directly from a terminal may be attributed to the terminal. To see the output of `--stats` from an app opened with `open`, send its standard output to a file:
+
+```
+open --stdout <file> "build/Eye of the Universe.app" --args --stats
+```
+
+With `--stats`, listening also prints `audio:` lines to standard output: one when it starts, about one a second while it runs, one when it stops, and `audio: start failed: ...` if it cannot start. For example:
+
+```
+audio: rms -15.1 dBFS, peak -12.0 dBFS, 94 callbacks/s, 48128 frames/s, 48000 Hz 2 ch
 ```
 
 Only one instance runs at a time. A second launch exits immediately with status 0 and the message "Eye of the Universe is already running." This also holds between the bare binary and the bundled app, because the guard is a lock file, `~/Library/Application Support/Eye of the Universe/instance.lock`.

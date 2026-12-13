@@ -2,6 +2,29 @@
 
 The outcome of each numbered check in the risk table in section 6 of `docs/PLAN.md`, run on the development Mac (M5 Pro, macOS 26.7.3). Checks are added here as they are run; M2.6 closes out the rest.
 
+## Check 1: tapped audio is taken before the system volume and mute
+
+**Outcome: passed**, on 2026-12-13, at M2.3.1.
+
+- Run with the app as the bundle signed with the certificate and the hardened runtime, with no entitlements, launched with `open` and `--stats`, with standard output going to a file.
+- The first Start Listening raised a system permission prompt that named "Eye of the Universe", and it was allowed. The prompt's exact wording was not recorded, so whether the app's usage text was displayed is unconfirmed. It is to be read when the prompt is next raised, at M2.3.2.
+- Listening started with the tap's format reported as 48000 Hz, 2 channels (32-bit float), and about 94 callbacks per second, which is 512 frames each.
+- The aggregate device holding only the tap delivers audio. The default output device does not need to be in it.
+- The hardened runtime with no entitlements does not block capture.
+- Over the session, listening was started and stopped three times from the menu, with no start failure.
+- With nothing playing, callbacks kept arriving at about 94 per second carrying all zeros. PLAN 4.7 expects silence to show as no callbacks at all (it says that of macOS 27); on 26.7.3 zeros arriving is the normal silent case.
+- Method: a 1 kHz sine at a quarter of full scale (so -12.0 dBFS peak and -15.1 dBFS RMS in the file) was played with `afplay` from another process. The output volume was stepped with `osascript` and the level was read from the `--stats` lines, three readings per step.
+- Readings, as captured RMS and captured peak in dBFS:
+  - volume 25 as found: -15.1, -12.0
+  - volume 50: -15.1, -12.0
+  - volume 25: -15.1, -12.0
+  - volume 6: -15.1, -12.1
+  - volume 0 (which macOS reports as muted): -15.1, -12.0
+  - muted at volume 25: -15.1, -12.0
+  - unmuted at 25: -15.1, -12.0
+- So the captured level did not change with the volume or with mute, and it equals the file's own level. The tap takes audio before the system volume and mute, which is what decision P07 relies on.
+- Scope: one output device, the one current at the time, at 48 kHz stereo. Other devices and sample rates are checked at M2.3.3.
+
 ## Check 3: a self-signed certificate is usable by `codesign` without extra trust settings
 
 **Outcome: passed**, on 2026-12-13, at M1.4.
@@ -15,6 +38,14 @@ The outcome of each numbered check in the risk table in section 6 of `docs/PLAN.
   `identifier "local.eotu.wallpaper" and certificate leaf = H"2ce091d47c4d874fb54aba52ee2ebe7292540d79"`.
   Whether the audio permission survives a rebuild on that basis is check 2, run at M2.3.2.
 - The first signing shows a keychain dialog asking to let `codesign` use the key; "Always Allow" stops it appearing again.
+
+## Check 4: the purple indicator appears only while capturing and clears when capture stops
+
+**Outcome: passed**, on 2026-12-13, at M2.3.1.
+
+- The purple indicator stayed in the menu bar for as long as the app was listening.
+- On Stop Listening it disappeared almost at once, in under half a second.
+- When listening was started and stopped in quick succession, the indicator appeared immediately and disappeared about a second after stopping.
 
 ## Check 5: the desktop-level window sits behind icons, passes clicks to Finder, and behaves across Spaces, Stage Manager, Show Desktop and desktop widgets
 

@@ -19,7 +19,7 @@ Description: A music-reactive animated wallpaper for macOS that draws the Eye of
 - [x] 2. Metal view and frame pacing: a test pattern at 60 fps through the display link
       (checks 7 and 12; shader compile time for check 11)
 - [ ] 3. Audio tap prototype with a raw level readout
-  - [ ] 3.1. Tap setup and teardown, the permission prompt and the level readout (checks 1 and 4)
+  - [x] 3.1. Tap setup and teardown, the permission prompt and the level readout (checks 1 and 4)
   - [ ] 3.2. The permission survives a rebuild signed with the certificate (check 2)
   - [ ] 3.3. Output device and sample-rate changes, sleep and wake, idle sleep not blocked (checks 9 and 10)
 - [ ] 4. Visibility: frames stop under a full-screen app, on lock and on sleep (check 6)
