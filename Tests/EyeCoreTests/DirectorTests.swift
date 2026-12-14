@@ -330,7 +330,7 @@ private func phases(_ scene: SceneState) -> [Double] {
     }
 }
 
-// M5.3.4 replaces this test, when silence gains its effect.
+// The Director does not read the mid or the silent flag: in silence every feature is already 0.
 @Test func theMidAndSilenceHaveNoEffect() {
     var generator = SplitMix64(state: 0x1E7E_1000)
     var plain = Director()

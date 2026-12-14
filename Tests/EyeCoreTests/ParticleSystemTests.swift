@@ -261,3 +261,19 @@ private func length(_ v: SIMD2<Float>) -> Float {
     system.burst(-3)
     #expect(system.count == count)
 }
+
+@Test func removeAllLeavesNoSparks() {
+    var system = ParticleSystem(seed: 15)
+    system.burst(50)
+    for _ in 0 ..< 30 {
+        system.advance(by: 1.0 / 60, flowSpeed: 0.5, emissionRate: 100)
+    }
+    #expect(system.count > 50)
+    system.removeAll()
+    #expect(system.count == 0)
+    #expect(system.sparks().isEmpty)
+
+    system.burst(10)
+    #expect(system.count == 10)
+    #expect(system.sparks().count == 10)
+}

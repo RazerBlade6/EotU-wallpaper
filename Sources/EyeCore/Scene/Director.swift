@@ -26,6 +26,20 @@ import Foundation
 ///
 /// The wobble's and the shimmer's speeds are integrated through `Phase`, so a change of loudness
 /// changes how fast they move without making them jump.
+///
+/// The swell falls more slowly than it rises, so that when the music stops the flow and the wobble
+/// glide down over a few seconds, while the values that follow each hit, such as the glow, the rays'
+/// length and the bulge, stop with the sound. The Director does not read the silent
+/// flag: in silence every feature is already 0, and what is left is the idle floors.
+///
+/// The rest pose is reached through `isResting`. While it is true the scene eases to the tuning's
+/// rest pose over `Tuning.restEaseOut` seconds; while it is false it eases back to the live values
+/// over `Tuning.restEaseIn`. `wake` says how far the scene is from the rest pose, 0 at rest and 1
+/// live, and `isAtRest` is true when it is 0. At rest the scene is exactly the tuning's rest pose,
+/// with no wobble, shimmer or sparks, and the swell, the breath, the flash, the rings and the sparks
+/// are cleared, so that a resume starts clean; the features are not read and nothing moves. `wake`
+/// moves linearly with time, so the rest pose is reached at a definite frame, and the blend between
+/// the live scene and the rest pose follows a smoothstep of it, so that neither end jolts.
 public struct Director: Sendable, Equatable {
     /// Each wobble layer's share of the wobble rate. They are of different sizes and one is
     /// reversed, so that the layers never move in step.
@@ -57,6 +71,17 @@ public struct Director: Sendable, Equatable {
     /// The flash, from 0 to 1: the strongest recent beat, fading with the flash decay.
     public private(set) var flash: Double
 
+    /// Whether the scene is to rest. While it is true the scene eases to the rest pose; while it is
+    /// false it eases back to the live values. Setting it does not change `scene` until the next
+    /// `update(features:by:)`.
+    public var isResting = false
+    /// How far the scene is from the rest pose, from 0 to 1: 0 is the rest pose and 1 the live
+    /// values. It moves linearly with time, by the step over `Tuning.restEaseOut` a step while
+    /// resting and by the step over `Tuning.restEaseIn` otherwise.
+    public private(set) var wake: Double
+    /// Whether the scene is at the rest pose: `wake` is 0.
+    public var isAtRest: Bool { wake == 0 }
+
     /// A shockwave ring launched by a beat.
     private struct Ring: Sendable, Equatable {
         /// The time since the ring was launched, in seconds.
@@ -82,25 +107,47 @@ public struct Director: Sendable, Equatable {
     /// layers and the shimmer at 0, no rings and no sparks yet, and the scene the rest pose of
     /// `tuning` with the idle wobble and the idle shimmer. `seed` seeds the random values of the
     /// sparks.
-    public init(tuning: Tuning = .defaults, seed: UInt64 = 1) {
+    ///
+    /// With `atRest` true the Director starts at the rest pose instead: `wake` is 0 and the scene
+    /// is exactly the tuning's rest pose. `isResting` is false either way, so a Director made at rest
+    /// eases to the live values from its first update.
+    public init(tuning: Tuning = .defaults, seed: UInt64 = 1, atRest: Bool = false) {
         let tuning = tuning.clamped()
         self.tuning = tuning
         restScene = tuning.restScene
         swell = 0
         breath = 0
         flash = 0
+        wake = atRest ? 0 : 1
         flowSpeed = tuning.flowIdle
         emissionRate = tuning.emissionIdle
         particles = ParticleSystem(seed: seed, settings: tuning.particleSettings)
         // Every property must be set before `makeScene` can be called; the rest pose stands in.
         scene = restScene
-        scene = makeScene(loud: 0, thump: 0, sparkle: 0, warpCeiling: 1, expansionCeiling: 1)
+        if !atRest {
+            scene = makeScene(loud: 0, thump: 0, sparkle: 0, warpCeiling: 1, expansionCeiling: 1)
+        }
     }
 
     /// Moves the scene on by `step`, in seconds, with `features` the latest audio features. A step
     /// that is not finite, or not greater than 0, changes nothing, and a beat in it launches nothing.
+    ///
+    /// `wake` moves first. If the Director is resting and `wake` has reached 0, it is at rest: the
+    /// state is cleared, the scene is the rest pose and the features are not read. Otherwise the live
+    /// scene is made from the features and, while `wake` is below 1, blended towards the rest pose.
     public mutating func update(features: AudioFeatures, by step: Double) {
         guard step.isFinite, step > 0 else {
+            return
+        }
+
+        if isResting {
+            wake = max(wake - step / tuning.restEaseOut, 0)
+        } else {
+            wake = min(wake + step / tuning.restEaseIn, 1)
+        }
+
+        if isResting, wake == 0 {
+            settleAtRest()
             return
         }
 
@@ -117,8 +164,10 @@ public struct Director: Sendable, Equatable {
         // Loudness.
         let loud = pow(level, tuning.loudnessCurve)
 
-        if tuning.loudnessSmoothing > 0 {
-            swell += (loud - swell) * (1 - exp(-step / tuning.loudnessSmoothing))
+        // The swell rises with one time constant and falls with another, slower one.
+        let tau = loud > swell ? tuning.loudnessSmoothing : tuning.loudnessSettle
+        if tau > 0 {
+            swell += (loud - swell) * (1 - exp(-step / tau))
         } else {
             swell = loud
         }
@@ -167,10 +216,49 @@ public struct Director: Sendable, Equatable {
         emissionRate = tuning.emissionIdle + tuning.emissionGain * sparkle
         particles.advance(by: Float(step), flowSpeed: Float(flowSpeed), emissionRate: Float(emissionRate))
 
-        scene = makeScene(
+        let live = makeScene(
             loud: loud, thump: thump, sparkle: sparkle,
             warpCeiling: warpCeiling, expansionCeiling: expansionCeiling
         )
+        scene = wake < 1 ? blendedTowardsRest(live) : live
+    }
+
+    /// Puts the Director at rest: no swell, breath or flash, no rings or sparks, the idle flow and
+    /// emission, and the scene exactly the rest pose. The phases are left where they are.
+    private mutating func settleAtRest() {
+        swell = 0
+        breath = 0
+        flash = 0
+        for index in rings.indices {
+            rings[index] = nil
+        }
+        particles.removeAll()
+        flowSpeed = tuning.flowIdle
+        emissionRate = tuning.emissionIdle
+        scene = restScene
+    }
+
+    /// `live` blended towards the rest pose by a smoothstep of `wake`: the eye's size, the glow, the
+    /// wobble's strength, the bulge, the rays' length and shimmer and the rings' strengths move from
+    /// the rest pose's towards the live values, and the sparks' strength from nothing, so that the
+    /// sparks are invisible by the time they are removed. Every other field is the live scene's.
+    private func blendedTowardsRest(_ live: SceneState) -> SceneState {
+        let w = Float(wake * wake * (3 - 2 * wake))
+        let rest = restScene
+        func blend(_ rest: Float, _ live: Float) -> Float {
+            rest + (live - rest) * w
+        }
+        var scene = live
+        scene.eyeScale = blend(rest.eyeScale, live.eyeScale)
+        scene.haloStrength = blend(rest.haloStrength, live.haloStrength)
+        scene.hazeStrength = blend(rest.hazeStrength, live.hazeStrength)
+        scene.wobbleStrength = blend(rest.wobbleStrength, live.wobbleStrength)
+        scene.bulge = blend(rest.bulge, live.bulge)
+        scene.rayLength = blend(rest.rayLength, live.rayLength)
+        scene.rayShimmer = blend(rest.rayShimmer, live.rayShimmer)
+        scene.ringStrengths = rest.ringStrengths + (live.ringStrengths - rest.ringStrengths) * w
+        scene.sparkStrength = live.sparkStrength * w
+        return scene
     }
 
     /// `value` widened to `Double` and held between 0 and 1; a value that is not finite counts as 0.

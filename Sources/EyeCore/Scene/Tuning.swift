@@ -99,9 +99,12 @@ public struct Tuning: Sendable, Equatable {
     /// The power the loudness is raised to before it drives anything. 1 is a straight line; more
     /// spreads quiet and loud passages further apart.
     public var loudnessCurve: Double = 2
-    /// The time constant, in seconds, with which the flow and the wobble's strength follow the
-    /// loudness. 0 is none: they follow it at once.
+    /// The time constant, in seconds, with which the swell rises: with which the flow and the
+    /// wobble's strength follow the loudness as it rises. 0 is none: they rise with it at once.
     public var loudnessSmoothing: Double = 0.4
+    /// The time constant, in seconds, with which the swell falls: with which the flow and the
+    /// wobble's strength follow the loudness as it falls. 0 is none: they fall with it at once.
+    public var loudnessSettle: Double = 1
     /// The flow speed in silence, in scene units a second.
     public var flowIdle: Double = 0.1
     /// What full loudness adds to the flow speed, in scene units a second.
@@ -171,6 +174,13 @@ public struct Tuning: Sendable, Equatable {
     public var dramaWarp: Double = 2.5
     /// What the breath gain and the ray length gain are multiplied by at full drama. 1 is no change.
     public var dramaExpansion: Double = 2
+
+    // MARK: Idle and rest
+
+    /// How long the scene takes to settle to the rest pose, in seconds.
+    public var restEaseOut: Double = 1
+    /// How long the scene takes to return from the rest pose to its live values, in seconds.
+    public var restEaseIn: Double = 0.5
 
     // MARK: Bands
 

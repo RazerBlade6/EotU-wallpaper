@@ -1,6 +1,6 @@
 /// The groups the tuning panel shows the parameters in, in the order it shows them.
 public enum TuningGroup: String, Sendable, CaseIterable {
-    case eye, glow, rays, sparks, warp, loudness, pulse, highs, ceilings, bands, normalisation, beats, drama
+    case eye, glow, rays, sparks, warp, loudness, pulse, highs, ceilings, rest, bands, normalisation, beats, drama
 
     /// The group's heading in the tuning panel.
     public var title: String {
@@ -14,6 +14,7 @@ public enum TuningGroup: String, Sendable, CaseIterable {
         case .pulse: "Pulse"
         case .highs: "Highs"
         case .ceilings: "Drama ceilings"
+        case .rest: "Idle and rest"
         case .bands: "Bands"
         case .normalisation: "Normalisation"
         case .beats: "Beats"
@@ -103,7 +104,8 @@ extension Tuning {
 
         // Loudness
         TuningParameter("loudnessCurve", "Curve", .loudness, 0.5 ... 4, \.loudnessCurve),
-        TuningParameter("loudnessSmoothing", "Smoothing", unit: "s", .loudness, 0 ... 3, \.loudnessSmoothing),
+        TuningParameter("loudnessSmoothing", "Swell rise", unit: "s", .loudness, 0 ... 3, \.loudnessSmoothing),
+        TuningParameter("loudnessSettle", "Swell fall", unit: "s", .loudness, 0 ... 5, \.loudnessSettle),
         TuningParameter("flowIdle", "Flow at idle", .loudness, 0 ... 0.5, \.flowIdle),
         TuningParameter("flowGain", "Flow gain", .loudness, 0 ... 2, \.flowGain),
         TuningParameter("wobbleRate", "Wobble rate", .loudness, 0 ... 12, \.wobbleRate),
@@ -137,6 +139,10 @@ extension Tuning {
         // Drama ceilings
         TuningParameter("dramaWarp", "Warp at full drama", .ceilings, 1 ... 4, \.dramaWarp),
         TuningParameter("dramaExpansion", "Expansion at full drama", .ceilings, 1 ... 4, \.dramaExpansion),
+
+        // Idle and rest
+        TuningParameter("restEaseOut", "Ease to rest", unit: "s", .rest, 0.1 ... 5, \.restEaseOut),
+        TuningParameter("restEaseIn", "Ease from rest", unit: "s", .rest, 0.1 ... 5, \.restEaseIn),
 
         // Bands. The ranges do not overlap, so the edges are always in order.
         TuningParameter("bassFrom", "Bass from", unit: "Hz", .bands, 20 ... 60, \.bassFrom),

@@ -114,6 +114,20 @@ public struct ParticleSystem: Sendable, Equatable {
         }
     }
 
+    /// Removes every spark, keeping the room reserved for them, and drops the share of a spark not
+    /// yet emitted. The generator and the last flow speed are left as they are.
+    public mutating func removeAll() {
+        positionX.removeAll(keepingCapacity: true)
+        positionY.removeAll(keepingCapacity: true)
+        directionX.removeAll(keepingCapacity: true)
+        directionY.removeAll(keepingCapacity: true)
+        speedShare.removeAll(keepingCapacity: true)
+        size.removeAll(keepingCapacity: true)
+        baseBrightness.removeAll(keepingCapacity: true)
+        travelled.removeAll(keepingCapacity: true)
+        pending = 0
+    }
+
     /// Moves the sparks on by `dt` seconds at `flowSpeed` scene units a second, emits new ones at
     /// `emissionRate` a second, and removes those that have reached `reach`.
     ///
