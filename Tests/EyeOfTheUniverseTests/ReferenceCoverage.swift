@@ -72,8 +72,9 @@ struct StoredField {
 /// The glow's level, G, is worked out from the distance at the pixel's centre, d, no less than 0, and
 /// the pixel centre's distance from the eye's centre, r, both in source pixels:
 /// halo = haloStrength exp(-d / haloRadius),
-/// haze = hazeStrength exp(-d / hazeRadius) exp(-max(r - rimRadius, 0) / hazeReach),
-/// mask = smoothstep(1.2 holeRadius, 1.6 holeRadius, r), or 1 without a hole, and
+/// haze = hazeStrength (1 - exp(-d / hazeOnset)) exp(-d / hazeRadius) exp(-max(r - rimRadius, 0) / hazeReach),
+/// without the second factor when there is no onset,
+/// mask = smoothstep(holeRadius, 1.25 holeRadius, r), or 1 without a hole, and
 /// G = (halo + haze) mask. The brightness, k, as a fraction of the eye's in the blue channel, is
 /// coverage + (1 - coverage) G glowBlue / colourBlue, with both blues in linear light. None of them
 /// has the shoulder or the dither.
@@ -115,6 +116,7 @@ struct ReferenceCoverage {
         let hazeStrength = Double(uniforms.hazeStrength)
         let hazeRadius = Double(uniforms.hazeRadius)
         let hazeReach = Double(uniforms.hazeReach)
+        let hazeOnset = Double(uniforms.hazeOnset)
         let rimRadius = Double(uniforms.rimRadius)
         let holeRadius = Double(uniforms.holeRadius)
         let glowToColour = Double(uniforms.glowColour.z) / Double(uniforms.colour.z)
@@ -171,9 +173,10 @@ struct ReferenceCoverage {
                                 let dy = position.y - centreY
                                 let r = (dx * dx + dy * dy).squareRoot()
                                 let halo = haloStrength * exp(-outside / haloRadius)
-                                let haze = hazeStrength * exp(-outside / hazeRadius)
+                                let rise = hazeOnset > 0 ? 1 - exp(-outside / hazeOnset) : 1
+                                let haze = hazeStrength * rise * exp(-outside / hazeRadius)
                                     * exp(-max(r - rimRadius, 0) / hazeReach)
-                                let mask = holeRadius > 0 ? smoothstep(1.2 * holeRadius, 1.6 * holeRadius, r) : 1
+                                let mask = holeRadius > 0 ? smoothstep(holeRadius, 1.25 * holeRadius, r) : 1
                                 glow = (halo + haze) * mask
                             }
                             values[y * width + x] = coverage

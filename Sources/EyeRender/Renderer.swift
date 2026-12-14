@@ -6,7 +6,7 @@ import Metal
 /// `Scene.metal`: `resolution` at offset 0, `artCentre` at 8, `artSize` at 16 (`SIMD2<Float>`, like
 /// `float2`, is 8-byte aligned), `pixelsPerUnit` at 24, `unitsPerSourcePixel` at 28, `edgeSamples`
 /// at 32, `ditherStep` at 36, `haloStrength` at 40, `haloRadius` at 44, `hazeStrength` at 48,
-/// `hazeRadius` at 52, `hazeReach` at 56, `rimRadius` at 60, `holeRadius` at 64, then `colour` at 80
+/// `hazeRadius` at 52, `hazeReach` at 56, `rimRadius` at 60, `holeRadius` at 64, `hazeOnset` at 68, then `colour` at 80
 /// and `glowColour` at 96 (`SIMD4<Float>`, like `float4`, is 16-byte aligned), 112 bytes in all.
 public struct SceneUniforms: Equatable, Sendable {
     /// The drawable's size in pixels.
@@ -42,6 +42,9 @@ public struct SceneUniforms: Equatable, Sendable {
     /// The radius of the eye's hole, in source pixels, within which the glow is masked off; 0 is no
     /// mask.
     public var holeRadius: Float
+    /// The distance over which the haze builds up moving away from the eye's edge, in source pixels;
+    /// 0 is no onset.
+    public var hazeOnset: Float
     /// The eye's colour in linear light, red, green and blue; the fourth value is unused.
     public var colour: SIMD4<Float>
     /// The glow's colour in linear light, red, green and blue; the fourth value is unused.
@@ -62,6 +65,7 @@ public struct SceneUniforms: Equatable, Sendable {
         hazeReach: Float,
         rimRadius: Float,
         holeRadius: Float,
+        hazeOnset: Float,
         colour: SIMD4<Float>,
         glowColour: SIMD4<Float>
     ) {
@@ -79,6 +83,7 @@ public struct SceneUniforms: Equatable, Sendable {
         self.hazeReach = hazeReach
         self.rimRadius = rimRadius
         self.holeRadius = holeRadius
+        self.hazeOnset = hazeOnset
         self.colour = colour
         self.glowColour = glowColour
     }
@@ -91,7 +96,8 @@ public struct SceneUniforms: Equatable, Sendable {
     /// scene's colours are gamma-encoded; the uniforms carry them in linear light, where the composite
     /// pass blends. The glow's lengths are carried in source pixels, the unit the distance field is
     /// read in; a length of zero or less is taken as a tiny one, so the shader never divides by zero.
-    /// The hole's and the core's radii are the geometry's, already in source pixels.
+    /// The haze's onset is the exception: 0 means none, and the shader checks for it. The hole's and
+    /// the core's radii are the geometry's, already in source pixels.
     public init(scene: SceneState, geometry: ArtGeometry, width: Int, height: Int, ditherStep: Float = 0) {
         let pixelsPerUnit = 0.5 * Float(min(width, height))
         let unitsPerSourcePixel = scene.eyeScale / geometry.radius
@@ -114,6 +120,7 @@ public struct SceneUniforms: Equatable, Sendable {
             hazeReach: sourcePixels(scene.hazeReach),
             rimRadius: geometry.rimRadius,
             holeRadius: geometry.holeRadius,
+            hazeOnset: max(scene.hazeOnset, 0) / unitsPerSourcePixel,
             colour: linear(scene.colour),
             glowColour: linear(scene.glowColour)
         )

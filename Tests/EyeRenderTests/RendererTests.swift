@@ -222,6 +222,7 @@ private func expectDisc(
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.hazeReach) == 56)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.rimRadius) == 60)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.holeRadius) == 64)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.hazeOnset) == 68)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.colour) == 80)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.glowColour) == 96)
 
@@ -245,7 +246,7 @@ private func expectDisc(
         "resolution": 0, "artCentre": 8, "artSize": 16,
         "pixelsPerUnit": 24, "unitsPerSourcePixel": 28, "edgeSamples": 32,
         "ditherStep": 36, "haloStrength": 40, "haloRadius": 44, "hazeStrength": 48,
-        "hazeRadius": 52, "hazeReach": 56, "rimRadius": 60, "holeRadius": 64,
+        "hazeRadius": 52, "hazeReach": 56, "rimRadius": 60, "holeRadius": 64, "hazeOnset": 68,
         "colour": 80, "glowColour": 96,
     ])
 }
@@ -275,6 +276,7 @@ private func expectDisc(
             hazeReach: 0.15 / uniforms.unitsPerSourcePixel,
             rimRadius: 1e6,
             holeRadius: 0,
+            hazeOnset: 0,
             colour: linear,
             glowColour: linearGlow
         ), "\(width) x \(height)")
@@ -635,6 +637,14 @@ private func expectReferenceBounds(
     #expect(near(uniforms.hazeStrength, 0.4), "\(uniforms.hazeStrength)")
     #expect(near(uniforms.hazeRadius, 8), "\(uniforms.hazeRadius)")
     #expect(near(uniforms.hazeReach, 12), "\(uniforms.hazeReach)")
+    // Without an onset the uniforms carry 0, which the shader takes as none; with one, its length in
+    // source pixels; and a negative one counts as none.
+    #expect(uniforms.hazeOnset == 0)
+    var withOnset = scene
+    withOnset.hazeOnset = 0.05
+    #expect(near(SceneUniforms(scene: withOnset, geometry: geometry, width: 128, height: 96).hazeOnset, 4))
+    withOnset.hazeOnset = -0.05
+    #expect(SceneUniforms(scene: withOnset, geometry: geometry, width: 128, height: 96).hazeOnset == 0)
     #expect(uniforms.ditherStep == 1.0 / 1023)
     #expect(uniforms.glowColour == SIMD4(
         SceneUniforms.decode(glowColour.x), SceneUniforms.decode(glowColour.y), SceneUniforms.decode(glowColour.z), 1
@@ -745,6 +755,33 @@ private func straightEdgeRenderer() throws -> Renderer {
 }
 
 @MainActor
+@Test func hazeBuildsUpOverItsOnset() throws {
+    let renderer = try straightEdgeRenderer()
+    let colour = SIMD3<Float>(0.2, 0.5, 0.9)
+    // A radius of 40 source pixels and an onset of 10, at 1 / 64 scene units each.
+    let scene = SceneState(
+        eyeScale: 1, colour: colour, hazeStrength: 0.5, hazeRadius: 40.0 / 64, hazeOnset: 10.0 / 64
+    )
+    let uniforms = SceneUniforms(scene: scene, geometry: renderer.geometry, width: 400, height: 128)
+    #expect(uniforms.pixelsPerUnit * uniforms.unitsPerSourcePixel == 1)
+    #expect(uniforms.hazeRadius == 40)
+    #expect(uniforms.hazeOnset == 10)
+    let frame = try render(renderer, scene: scene, width: 400, height: 128)
+
+    // The haze starts from nothing at the edge, peaks about 16 pixels out and then falls away.
+    let y = 64
+    func level(_ d: Double) -> Double { frame.glowLevel(x: 100 + Int(d), y: y, of: scene.glowColour) }
+    for d in [0.5, 2.5, 5.5, 16.5, 40.5, 80.5, 160.5] {
+        let expected = 0.5 * (1 - exp(-d / 10)) * exp(-d / 40)
+        #expect(abs(level(d) - expected) <= 0.004, "\(d) px outside: G \(level(d)) against \(expected)")
+    }
+    // A gap 5 pixels wide is never more than 2.5 pixels from an edge: the haze there is under half
+    // its peak (0.104 against 0.267 by the formula), where without an onset it would be nearly all
+    // of its strength.
+    #expect(level(2.5) < level(16.5) / 2, "G \(level(2.5)) 2.5 px out against \(level(16.5)) at the peak")
+}
+
+@MainActor
 @Test func hazeFadesBeyondTheRimOfTheCore() throws {
     // A disc of radius 30 source pixels about the centre of a 256 x 256 field, with the core's rim on
     // its edge. A 256 x 256 target makes a scene unit 128 pixels, and an eye scale of 0.25 over a
@@ -830,12 +867,16 @@ private func straightEdgeRenderer() throws -> Renderer {
         func gapPixel(_ along: Double) -> (x: Int, y: Int) {
             (Int((centre + along * s).rounded(.down)), Int(centre))
         }
-        let near = gapPixel(22)
+        // The mask is the hole's own size: black up to the hole's radius, and the glow back in the gap
+        // just beyond 1.25 hole radii, 25 source pixels, and further out.
+        let near = gapPixel(18.5)
         let nearDistance = (Double(near.x) + 0.5 - centre) / s
-        #expect(nearDistance <= 24)
+        #expect(nearDistance <= 20)
         #expect(frame[near.x, near.y].isBlack, "s = \(s): \(nearDistance) source px out in the gap: \(frame[near.x, near.y])")
-        let far = gapPixel(40)
-        #expect(!frame[far.x, far.y].isBlack, "s = \(s): 40 source px out in the gap is black")
+        for along in [26.0, 40.0] {
+            let lit = gapPixel(along)
+            #expect(!frame[lit.x, lit.y].isBlack, "s = \(s): \(along) source px out in the gap is black")
+        }
     }
 }
 

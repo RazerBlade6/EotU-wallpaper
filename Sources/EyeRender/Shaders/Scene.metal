@@ -2,8 +2,8 @@
 // Joined after Fullscreen.metal, whose include and namespace it relies on.
 
 // Must match SceneUniforms in Renderer.swift: float2 is 8-byte aligned, uint and float 4-byte aligned
-// and float4 16-byte aligned, so the offsets are 0, 8, 16, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60 and
-// 64, then 80 and 96 after padding to the float4s, and the struct is 112 bytes in all.
+// and float4 16-byte aligned, so the offsets are 0, 8, 16, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 64
+// and 68, then 80 and 96 after padding to the float4s, and the struct is 112 bytes in all.
 struct SceneUniforms {
     float2 resolution;           // drawable size in pixels
     float2 artCentre;            // the eye's centre in source pixels
@@ -14,11 +14,12 @@ struct SceneUniforms {
     float ditherStep;            // one code value of the target; 0 is no dither
     float haloStrength;          // the halo at the eye's edge, a multiple of the glow colour
     float haloRadius;            // the halo falls to 1/e over this, in source pixels
-    float hazeStrength;          // the haze at the edge of the eye's core, a multiple of the glow colour
+    float hazeStrength;          // the haze's strength, a multiple of the glow colour
     float hazeRadius;            // the haze falls to 1/e over this away from the edge, in source pixels
     float hazeReach;             // and over this beyond rimRadius, in source pixels
     float rimRadius;             // the radius of the eye's core, in source pixels
     float holeRadius;            // the radius of the eye's hole, in source pixels; 0 is no mask
+    float hazeOnset;             // the haze builds up over this away from the edge, in source pixels; 0 is none
     float4 colour;               // the eye's rgb in linear light; a unused
     float4 glowColour;           // the glow's rgb in linear light; a unused
 };
@@ -94,17 +95,20 @@ static float eye_coverage(float2 pixel,
 }
 
 // Where the glow comes back around the hole, as multiples of the hole's radius: nothing within the
-// inner radius of the eye's centre is lit, and the glow returns smoothly by the outer one, so the
-// centre of the eye stays fully black.
-constant float glowMaskInner = 1.2;
-constant float glowMaskOuter = 1.6;
+// inner radius of the eye's centre is lit, and the glow returns smoothly by the outer one. The inner
+// radius is the hole's own, so the hole stays fully black and the pattern around it keeps its glow;
+// the outer one takes in the corners where the hole's outline bulges beyond its circle.
+constant float glowMaskInner = 1.0;
+constant float glowMaskOuter = 1.25;
 
 // The glow at scene position p, `d` source pixels from the eye's edge (eye_distance at p), as a
 // multiple of the glow colour in linear light. Two parts: a tight halo that hugs the whole outline,
-// spokes included, and a wide haze that also fades with distance beyond the rim of the eye's core,
-// so it gathers around the core and leaves the spokes' far ends to the halo. Inside the eye d counts
-// as 0, as at the edge. Within the hole the glow is masked off. Computed from the distance field and
-// the position alone, it costs nothing beyond the tap the coverage takes.
+// spokes included, and a wide haze. The haze builds up over its onset moving away from the edge, so
+// it stays low in the narrow gaps of the eye's pattern, which would otherwise fill with light and
+// wash the eye out, and it fades with distance beyond the rim of the eye's core, so it gathers
+// around the core and leaves the spokes' far ends to the halo. Inside the eye d counts as 0, as at
+// the edge. Within the hole the glow is masked off. Computed from the distance field and the
+// position alone, it costs nothing beyond the tap the coverage takes.
 //
 // p is the position the centre tap reads the field at, so the glow and the eye stay together; the
 // warp (M4.5) will decide which position that is.
@@ -115,7 +119,9 @@ static float eye_glow(float2 p, float d, constant SceneUniforms &uniforms) {
     float outside = max(d, 0.0);
     float r = length(scene_to_source(p, uniforms) - uniforms.artCentre);
     float halo = uniforms.haloStrength * exp(-outside / uniforms.haloRadius);
-    float haze = uniforms.hazeStrength * exp(-outside / uniforms.hazeRadius)
+    float onset = uniforms.hazeOnset;
+    float rise = onset > 0.0 ? 1.0 - exp(-outside / onset) : 1.0;
+    float haze = uniforms.hazeStrength * rise * exp(-outside / uniforms.hazeRadius)
         * exp(-max(r - uniforms.rimRadius, 0.0) / uniforms.hazeReach);
     float hole = uniforms.holeRadius;
     float mask = hole > 0.0 ? smoothstep(glowMaskInner * hole, glowMaskOuter * hole, r) : 1.0;

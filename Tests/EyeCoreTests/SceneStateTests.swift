@@ -11,8 +11,9 @@ import Testing
     #expect(SceneState.restGlowColour == rest.glowColour)
     #expect(rest.haloStrength == 0.035)
     #expect(rest.haloRadius == 0.018)
-    #expect(rest.hazeStrength == 0.14)
+    #expect(rest.hazeStrength == 0.17)
     #expect(rest.hazeRadius == 0.10)
+    #expect(rest.hazeOnset == 0.03)
     #expect(rest.hazeReach == 0.15)
 }
 
@@ -23,6 +24,7 @@ import Testing
     #expect(scene.glowColour == SceneState.restGlowColour)
     #expect(scene.haloRadius == 0.018)
     #expect(scene.hazeRadius == 0.10)
+    #expect(scene.hazeOnset == 0)
     #expect(scene.hazeReach == 0.15)
 }
 

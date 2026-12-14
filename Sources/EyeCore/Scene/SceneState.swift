@@ -23,11 +23,18 @@ public struct SceneState: Sendable, Equatable {
     /// The distance, in scene units, over which the halo falls to 1/e moving away from the eye's
     /// edge. Being in scene units, the glow keeps its size relative to the display, like the eye.
     public var haloRadius: Float
-    /// The haze's brightness at the edge of the eye's core, as a multiple of the glow colour in linear
-    /// light. The haze is the wide part of the glow, gathered around the core. 0 is no haze.
+    /// The haze's strength, as a multiple of the glow colour in linear light: the brightness it has at
+    /// the eye's edge when there is no onset. With an onset it starts from nothing at the edge and
+    /// peaks a little way out, below this. The haze is the wide part of the glow, gathered around
+    /// the core. 0 is no haze.
     public var hazeStrength: Float
     /// The distance, in scene units, over which the haze falls to 1/e moving away from the eye's edge.
     public var hazeRadius: Float
+    /// The distance, in scene units, over which the haze builds up moving away from the eye's edge,
+    /// reaching 1 - 1/e of its strength. The gaps in the eye's pattern are narrow, so the haze stays
+    /// low in them and the pattern keeps its contrast, while the open space around the eye fills. 0 is
+    /// no onset: the haze is at full strength right at the edge.
+    public var hazeOnset: Float
     /// The distance, in scene units, over which the haze also falls to 1/e moving outward beyond the
     /// rim of the eye's core, so the spokes' far ends are left with the halo alone.
     public var hazeReach: Float
@@ -46,6 +53,7 @@ public struct SceneState: Sendable, Equatable {
         haloRadius: Float = 0.018,
         hazeStrength: Float = 0,
         hazeRadius: Float = 0.10,
+        hazeOnset: Float = 0,
         hazeReach: Float = 0.15
     ) {
         self.eyeScale = eyeScale
@@ -55,6 +63,7 @@ public struct SceneState: Sendable, Equatable {
         self.haloRadius = haloRadius
         self.hazeStrength = hazeStrength
         self.hazeRadius = hazeRadius
+        self.hazeOnset = hazeOnset
         self.hazeReach = hazeReach
     }
 
@@ -69,8 +78,9 @@ public struct SceneState: Sendable, Equatable {
         glowColour: restGlowColour,
         haloStrength: 0.035,
         haloRadius: 0.018,
-        hazeStrength: 0.14,
+        hazeStrength: 0.17,
         hazeRadius: 0.10,
+        hazeOnset: 0.03,
         hazeReach: 0.15
     )
 }

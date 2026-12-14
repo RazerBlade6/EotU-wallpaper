@@ -242,13 +242,14 @@ private func checkGlowingEye(width: Int, height: Int) throws -> (rendered: Stenc
     try checkGlowingEye(width: 720, height: 450)
 }
 
-/// Renders the eye at rest, glow and all, and checks that the centre of the eye is fully black: every
-/// pixel within 0.8 hole radii of the target's centre.
+/// Renders the eye at rest, glow and all, and checks that the hole is fully black: every pixel within
+/// 0.9 hole radii of the target's centre, which keeps a pixel's footprint clear of the hole's edge at
+/// the smallest size.
 @MainActor
 private func checkBlackCentre(width: Int, height: Int) throws {
     let rendered = try renderStencil(.rest, width: width, height: height)
     let centre = SIMD2(Double(width), Double(height)) / 2
-    let reach = 0.8 * Double(EyeArt.holeRadius) * rendered.scale
+    let reach = 0.9 * Double(EyeArt.holeRadius) * rendered.scale
     var inHole = 0
     var notBlackInHole = 0
     for y in 0 ..< height {
@@ -279,26 +280,28 @@ private func checkBlackCentre(width: Int, height: Int) throws {
         #expect(rendered.frame[x, y].isBlack, "(\(x), \(y)): \(rendered.frame[x, y])")
     }
 
-    // Just beyond the rim of the eye's core, between the spokes, the haze still shows. Along each of a
-    // few directions, the first pixel the eye does not cover at about 1.15 rim radii from the centre.
+    // Just beyond the rim of the eye's core, between the spokes, the haze still shows. In each eighth
+    // of the circle at about 1.15 rim radii from the centre, the brightest pixel the eye does not cover:
+    // the haze builds up away from the eye's edge, so it is looked for in the open, not at an edge.
     let centre = SIMD2(Double(rendered.width), Double(rendered.height)) / 2
     let radius = 1.15 * Double(EyeArt.rimRadius) * rendered.scale
     let glowBlue = Double(SceneUniforms.decode(SceneState.rest.glowColour.z))
     var found = 0
     for direction in 0 ..< 8 {
-        // Turn a little at a time from each direction until the pixel there is uncovered.
+        var brightest: Double?
         for step in 0 ..< 90 {
             let angle = (Double(direction) * 45 + Double(step) * 0.5) * .pi / 180
             let x = Int((centre.x + radius * cos(angle)).rounded(.down))
             let y = Int((centre.y - radius * sin(angle)).rounded(.down))
             guard reference[x, y] == 0 else { continue }
             let level = Double(SceneUniforms.decode(Float(rendered.frame[x, y].blue) / 1023)) / glowBlue
-            #expect(level >= 0.03, "(\(x), \(y)), \(Double(direction) * 45 + Double(step) * 0.5) degrees: G \(level)")
-            found += 1
-            break
+            brightest = max(brightest ?? 0, level)
         }
+        guard let brightest else { continue }
+        #expect(brightest >= 0.03, "from \(direction * 45) degrees: G \(brightest) at most")
+        found += 1
     }
-    #expect(found == 8, "only \(found) directions have an uncovered pixel at 1.15 rim radii")
+    #expect(found == 8, "only \(found) eighths have an uncovered pixel at 1.15 rim radii")
 }
 
 /// The built-in display's drawable size, for looking at by eye. Rendered only when frames are being
