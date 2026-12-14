@@ -46,7 +46,7 @@ Description: A music-reactive animated wallpaper for macOS that draws the Eye of
 - [x] 2. Renderer skeleton and preview window (`--window`), drawing from a hand-set scene state
 - [x] 3. The eye at rest: sharp, coloured, centred on its hole and scaled to each display, with an
       offscreen render test
-- [ ] 4. Glow that hugs the shape
+- [x] 4. Glow that hugs the shape
 - [ ] 5. Warp
   - [ ] 5.1. Liquid wobble
   - [ ] 5.2. Shockwave ripples, up to four rings at once
