@@ -203,7 +203,7 @@ M4.1 measurements, on the development Mac (M5 Pro, macOS 26.7.3):
 - The first run after the rebuild, inside `scripts/bundle.sh`: shaders 1.0 ms, distance field 37.2 ms (decode 15.4, transform 20.4, texture 1.3).
 - A copy of the app moved to another folder, run with the repository's `.build` folder temporarily renamed so that only the app's own bundles could be found: passed. Shaders compiled in 26.9 ms (a cold compile, since the copy is at a new path) and the distance field was made in 28.0 ms (decode 10.0, transform 16.7, texture 1.3). The stencil was found inside the app bundle.
 - Not checked at M4.1: the timing was from the self-test in a fresh process, not yet from the real launch path. Measured on the development Mac only.
-- M4.2 then timed the launch path and the new shaders (`Fullscreen.metal`, `Scene.metal` and `Composite.metal`); see the M4.2 live check. M4.3 changed the shaders again: the first run after the rebuild compiled them cold in 91.8 ms, and the worst total seen was about 122 ms (see the M4.3 live check). M4.4 changed them once more: cold compile 95.6 ms, and the worst total seen was about 125 ms (see the M4.4 live check). The shader half is to be looked at again as the shaders grow through M4.5 to M4.7.
+- M4.2 then timed the launch path and the new shaders (`Fullscreen.metal`, `Scene.metal` and `Composite.metal`); see the M4.2 live check. M4.3 changed the shaders again: the first run after the rebuild compiled them cold in 91.8 ms, and the worst total seen was about 122 ms (see the M4.3 live check). M4.4 changed them once more: cold compile 95.6 ms, and the worst total seen was about 125 ms (see the M4.4 live check). The revised glow changed them again: cold compile 94.2 ms, and the worst total seen was about 124 ms (see the M4.4 glow revision live check). The shader half is to be looked at again as the shaders grow through M4.5 to M4.7.
 
 ## Check 12: a 10-bit drawable is accepted and dark gradients do not band
 
@@ -297,13 +297,30 @@ M4.1 measurements, on the development Mac (M5 Pro, macOS 26.7.3):
 - The user looked at the M4.3 build and said the shade of violet is good (2026-12-14).
 - Not checked: the glow was not looked at on the screen itself, by the user or otherwise, only in PNGs, which are 8-bit and so are not a test of banding on the 10-bit display. An external display.
 
+## M4.4 glow revision live check
+
+**Outcome: passed**, on 2026-12-14, after M4.4, for what was measured. The glow was revised at the user's request: a black centre, a haze that gathers around the core and is stronger near the rim, and a colour of its own for the glow (see `docs/TUNING.md`, T1 to T3). Run on the development Mac (M5 Pro, macOS 26.7.3, built-in display). The revised glow was looked at in PNGs only, not on the screen; see below.
+
+- `swift test`: all 391 tests pass (34, 195 and 162 in the three targets).
+- Real stencil with the rest pose against the CPU reference, worst brightness difference: 0.0018 where there is only glow (allowance 0.005) and 0.0033 at the eye's edges (0.03) at 720 x 450; 0.0019 and 0.0035 at 1600 x 1000.
+- Black centre: every pixel within 0.8 hole radii of the centre is exactly 0, 0, 0 at 720 x 450, 450 x 720 and 1600 x 1000 (448, 448 and 2244 pixels).
+- At 1.15 rim radii from the centre, in eight directions, the glow level is 0.097 to 0.139 (required: at least 0.03). The four corners of a 1600 x 1000 frame are exactly black.
+- Synthetic shapes: the halo and haze profiles are within 0.0006 of the formula (0.004); the reach is within 0.0003 (0.02); the hole mask leaves no lit pixel at two scales; the glow's colour ratios are within 0.002 (0.02) and the eye's own colour is unchanged inside the shape.
+- Method: the app was assembled and signed with the certificate by `scripts/bundle.sh`.
+- Bundled `--selftest`: the first run after the rebuild, with the changed shaders compiled cold, took 94.2 ms for the shaders and 29.5 ms for the distance field. Three further runs: shaders 0.3 to 0.4 ms, distance field 27.8 to 27.9 ms. So the worst total seen is about 124 ms, against check 11's target of under half a second.
+- The launch path, timed with `--stats` on the bundled binary run directly for about seven seconds each time, with no other instance running:
+  - Desktop mode: `distance field: made in 30.2 ms (decode 11.6, transform 17.7, texture 0.9), ready 67.2 ms into launch`. The six display lines all read 60.0 callbacks/s, 60.0 frames/s, interval 16.7–16.7 ms, drawable bgr10a2Unorm 3600x2338.
+  - `--window`: `distance field: made in 30.5 ms (decode 11.5, transform 18.0, texture 1.0), ready 93.3 ms into launch`. The six display lines all read 60.0 frames/s, interval 16.7–16.7 ms, at 1920x1200.
+- The offscreen renders were inspected as PNGs (written with `EYE_RENDER_DUMP`): the hole is fully black; a lavender haze gathers around the core and has faded by the middle of the spokes; the spoke ends carry only the thin halo; the glow is lighter and bluer than the eye, whose own violet is unchanged; the corners are black, with no streaks.
+- Not checked: the revised glow was not looked at on the screen itself, by the user or otherwise, only in PNGs, which are 8-bit and so are not a test of banding on the 10-bit display. An external display.
+
 ## Carried forward from M2
 
 Things found or left open during M2, grouped by the step that closes them.
 
 - M3.5.1 (production audio tap, first part): closed. The tap stays on the main thread and is started only once the wallpaper has drawn, and the first-run prompt was seen with the wallpaper behind it (see the M3.5.1 live check). This was the item "build the tap off the main thread, or at least after the windows are up" from check 2.
 - M3.5.2 (rebuild triggers and the watchdog): closed. The watchdog treats zeros with the output device idle as the normal silent case. All three rebuild triggers were kept, because other kinds of output device (USB, HDMI or DisplayPort, AirPlay, multi-channel interfaces) are untried and a rebuild costs about a second. The "tap format changed" trigger and a failed rebuild have still never been seen live (see the M3.5.2 live check).
-- M4.1 (distance field): closed. Generation was timed in the self-test, at about 28 ms; the worst total seen, with a cold shader compile, was about 55 ms, against the target of under half a second (check 11). M4.2 timed the launch path and the new shaders (see the M4.2 live check). M4.3 measured a cold compile of 91.8 ms and a worst total of about 122 ms (see the M4.3 live check). M4.4 measured a cold compile of 95.6 ms and a worst total of about 125 ms (see the M4.4 live check). Still to look at again, as the shaders grow through M4.5 to M4.7: the shader half.
+- M4.1 (distance field): closed. Generation was timed in the self-test, at about 28 ms; the worst total seen, with a cold shader compile, was about 55 ms, against the target of under half a second (check 11). M4.2 timed the launch path and the new shaders (see the M4.2 live check). M4.3 measured a cold compile of 91.8 ms and a worst total of about 122 ms (see the M4.3 live check). M4.4 measured a cold compile of 95.6 ms and a worst total of about 125 ms (see the M4.4 live check). The revised glow measured a cold compile of 94.2 ms and a worst total of about 124 ms (see the M4.4 glow revision live check). Still to look at again, as the shaders grow through M4.5 to M4.7: the shader half.
 - M6.4 (visibility suspension):
   - Stopping capture when nothing is visible is now a requirement for the Mac to idle-sleep, not only a saving (check 9). Until it is built, the development build keeps the Mac awake for as long as it is listening.
   - Confirm then that the Mac does idle-sleep with capture stopped; that was never observed directly.

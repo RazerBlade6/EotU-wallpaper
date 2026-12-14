@@ -2,7 +2,7 @@
 
 A music-reactive animated wallpaper for macOS that draws the Eye of the Universe behind the desktop icons. It is a small native app, written in Swift and Metal, that lives in the menu bar.
 
-Status: the first three milestones are done, and the outcomes of the platform checks, including what is carried forward, are in `docs/CHECKS.md`. The app is a signed menu-bar shell with a self-test. It draws the eye in violet on black at 60 fps on each display, behind the desktop icons. It can listen to the Mac's audio through a temporary Start Listening menu item and report its level, and rebuild the listener when the output device changes or the Mac wakes. Drawing pauses on a display whose wallpaper is hidden: under an app in full screen, on the lock screen, and while the display sleeps. The menu has a Start at Login item, which works when the app is in the Applications folder and is off until turned on. The eye is drawn sharp and in its violet, with a soft glow, at rest; the movement and the reaction to the audio are still to come. The design is in `docs/PLAN.md` and the steps are in `docs/ROADMAP.md`.
+Status: the first three milestones are done, and the outcomes of the platform checks, including what is carried forward, are in `docs/CHECKS.md`. The app is a signed menu-bar shell with a self-test. It draws the eye in violet on black at 60 fps on each display, behind the desktop icons. It can listen to the Mac's audio through a temporary Start Listening menu item and report its level, and rebuild the listener when the output device changes or the Mac wakes. Drawing pauses on a display whose wallpaper is hidden: under an app in full screen, on the lock screen, and while the display sleeps. The menu has a Start at Login item, which works when the app is in the Applications folder and is off until turned on. The eye is drawn sharp and in its violet, with a soft glow, at rest; the movement and the reaction to the audio are still to come. The design is in `docs/PLAN.md` and the steps are in `docs/ROADMAP.md`. Requested changes to the look are tracked in `docs/TUNING.md`.
 
 ## Requirements
 
@@ -164,6 +164,6 @@ It should list "Eye of the Universe Signing" with the note `CSSMERR_TP_NOT_TRUST
 - `scripts/bundle.sh`: bundles and signs the app.
 - `support/Info.plist`: the app's Info.plist.
 - `images/`: source artwork.
-- `docs/`: the design, the roadmap and the check outcomes.
+- `docs/`: the design, the roadmap, the check outcomes and the tracked changes to the look.
 
 Two rules, because breaking them breaks the build. Every `.metal` file must live in `Sources/EyeRender/Shaders/`: this setup has no Metal shader compiler, so shaders are compiled at launch from source. And no test may import XCTest.
