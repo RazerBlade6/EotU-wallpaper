@@ -395,6 +395,16 @@ M4.1 measurements, on the development Mac (M5 Pro, macOS 26.7.3):
 - The offscreen renders were inspected as PNGs (the demo after 6 seconds, at 1600 x 1000 and at 3600 x 2338): a few hundred short pale-lavender streaks, all pointing outward from the centre, spread over the whole frame and denser near the core; none is drawn over the eye's strokes or in the hole.
 - Not checked: the particles have not been looked at on the screen itself or in motion, only in still PNGs, so how the stream, the bursts and the streaks read in motion is not judged. GPU time per frame. An external display. The user has not yet seen the rays (M4.6) or the particles (M4.7) on screen; the milestone review follows this step.
 
+## M5.4 live check: the live wallpaper
+
+**Outcome: passed**, on 2026-12-14, at M5.4, for what was measured. Run on the development Mac (M5 Pro, macOS 26.7.3), with the bundled binary run directly, `--window --test-signal --stats`, for 12 seconds.
+
+- `swift test`: all 570 tests pass (75, 214 and 281 in the three targets). No test of `MetalView` passing its link's timestamp could be written, because a frame cannot be driven in the tests without restructuring the view.
+- Every display line read 60.0 callbacks/s and 60.0 frames/s, interval 16.7 to 16.7 ms, at 1920x1200.
+- The `scene:` lines followed the signal: in its opening silence, swell 0.00, flow 0.10 and the sparks growing by 3 a second (3, 6, 9, 12); with the tone at level 0.90, swell 0.81 and flow 0.59 (the level squared, and 0.1 + 0.6 times it); and once the highs arrived at 0.49 the spark count rose (26, 42, 57).
+- Frames rendered through `dumpTheLiveScene` were looked at: the eye, the glow, the rays and the sparks are all drawn, and the idle frame shows the faint glow and a few sparks. At the peak of a full-strength beat the glow and the sparks read almost grey-white (noted in `docs/TUNING.md`).
+- Not checked, and the user's to check: the look on the desktop with real music, and sync across two displays.
+
 ## Carried forward from M2
 
 Things found or left open during M2, grouped by the step that closes them.

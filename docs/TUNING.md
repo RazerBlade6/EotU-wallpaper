@@ -35,7 +35,7 @@ The particles' values, in `ParticleSettings` (M4.7) and baked in `Tuning.default
 | Size range | 0.0015 to 0.0035 scene units | 0.0005 to 0.01 each | A spark's size: the distance from its centre line at which its light falls to 1/e | `Tuning.defaults` |
 | Brightness range | 0.35 to 1 | 0 to 1 each | A spark's brightness | `Tuning.defaults` |
 | Fade-in distance | 0.05 scene units | 0 to 0.3 | Distance of travel over which a spark fades in | `Tuning.defaults` |
-| Reach | 2.1 scene units | not tunable, from the displays at M5.4 | Distance from the centre at which a spark dies, beyond the furthest corner of a 16:9 display | `ParticleSettings` |
+| Reach | 2.1 scene units | not tunable, from the displays (M5.4) | Distance from the centre at which a spark dies, beyond the furthest corner of a 16:9 display | `ParticleSettings` |
 | Fade-out start | 0.75 of the reach | 0.2 to 1 | Distance from which a spark fades out, reaching 0 at the reach | `Tuning.defaults` |
 | Streak time | 0.03 s | 0 to 0.15 s | A spark is drawn as a streak as long as it travels in this time | `Tuning.defaults` |
 | Shimmer's lobes, shares and phase rates | 5 and 8 lobes, shares 0.6 and 0.4, phase rates 1 and -2 | not tunable | The pattern of the shimmer across the rays (the Director sets its depth and speed): whole numbers of lobes and phase rates so it closes round the circle and is continuous where the phase wraps, and shares that sum to 1 so it is never negative | `shimmerLobes`, `shimmerShares` and `shimmerPhaseRates`, shader constants in `Rays.metal` |
@@ -146,17 +146,18 @@ Why all were Now: each changes what the shader computes (a mask, a second fallof
 ## Later
 
 - The numbers for the halo, the haze and the glow colour are to be tuned by the user at M7.3, once the rays, the particles and the reaction to music exist. Rays and particles will add light around the eye and the music will drive the glow above its rest level, so values tuned now would be redone. The values above were chosen from three prototype renders on the real stencil.
-- The rays' values (strength, length and onset) are to be tuned by the user at M7.3 with the rest. The rest pose has them at their minimum; the values `--demo` pulses them to are placeholders.
+- The rays' values (strength, length and onset) are to be tuned by the user at M7.3 with the rest. The rest pose has them at their minimum; the values the removed `--demo` pulsed them to are placeholders.
 - The user looked at the warp in motion (M4.5) on 2026-12-14 and accepted it provisionally: "once again, accepted provisionally".
-- The particles' values (the table above, and the spark strength) are to be tuned by the user at M7.3 with the rest. The rates `--demo` uses (80 sparks a second, a burst of 80 with each launch, a flow speed of `0.4 + 0.4 * exp(-a / 0.4)` scene units a second) are placeholders.
+- The particles' values (the table above, and the spark strength) are to be tuned by the user at M7.3 with the rest. The rates the removed `--demo` used (80 sparks a second, a burst of 80 with each launch, a flow speed of `0.4 + 0.4 * exp(-a / 0.4)` scene units a second) were placeholders.
 - The sparks are drawn under the eye, like the glow and the rays, and never in the hole. It is a one-line choice in the composite, to be looked at again when the user has seen them.
-- The warp's strengths (wobble, rings and bulge) are set by the Director from M5 and tuned by the user at M7.3; the rest pose has no warp, so they are not in the table above. The values `--demo` uses are placeholders.
+- The warp's strengths (wobble, rings and bulge) are set by the Director from M5 and tuned by the user at M7.3; the rest pose has no warp, so they are not in the table above. The values the removed `--demo` used are placeholders.
 - T4 and T5 are to be looked at again once all the effects are in.
 - The Loudness values above (M5.3.1) were chosen without seeing them, because the Director is not joined to the app until M5.4; they are starting points, to be tuned by the user at M7.3.
 - The Pulse values above (M5.3.2) were also chosen without seeing them, for the same reason, and are to be tuned by the user at M7.3. One limit: the renderer holds a ring's push to half the ring width (0.035 at the default width of 0.07), so the top of the `ringStrength` range only takes effect with wider rings.
 - The Highs and Drama ceilings values above (M5.3.3) were also chosen without seeing them, for the same reason, and are to be tuned by the user at M7.3. One limit: at full drama a full-strength ring's push would be 0.05, which the renderer holds at 0.035 with the default ring width, so rings reach their limit at about half drama.
 - The Loudness swell's fall and the Idle and rest values above (M5.3.4) were also chosen without seeing them, for the same reason, and are to be tuned by the user at M7.3. No new idle motion was added at M5.3.4; if idle looks too still at M5.4, a slow idle breath of the eye's size and glow is the candidate.
 - The Colour values above (M5.3.5) were also chosen without seeing them, for the same reason, and are to be tuned by the user at M7.3. If the glow looks too blue on bass at M5.4 (a full swing towards bass takes it to about 230 degrees, periwinkle), the hue range is to be lowered.
+- At M5.4, in a frame dumped through `dumpTheLiveScene`, the glow and the sparks at the peak of a full-strength beat read almost grey-white, since `flashPale` 0.6 removes most of the glow colour's saturation. It is for the user to judge on screen, at M7.3.
 - An open question from M4.1, still unanswered by the user: whether to move the eye-centre constant from (946, 858) to the measured centre of the hole, (944.5, 859.5). It would shift the black centre's mask and the haze's rim by the same amount.
 
 ## Reference image

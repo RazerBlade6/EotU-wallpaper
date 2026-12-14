@@ -2,7 +2,7 @@
 
 A music-reactive animated wallpaper for macOS that draws the Eye of the Universe behind the desktop icons. It is a small native app, written in Swift and Metal, that lives in the menu bar.
 
-Status: the first three milestones are done, and the outcomes of the platform checks, including what is carried forward, are in `docs/CHECKS.md`. The app is a signed menu-bar shell with a self-test. It draws the eye in violet on black at 60 fps on each display, behind the desktop icons. It can listen to the Mac's audio through a temporary Start Listening menu item and report its level, and rebuild the listener when the output device changes or the Mac wakes. Drawing pauses on a display whose wallpaper is hidden: under an app in full screen, on the lock screen, and while the display sleeps. The menu has a Start at Login item, which works when the app is in the Applications folder and is off until turned on. The eye is drawn sharp and in its violet, with a soft glow, at rest, and it can now be warped (a liquid wobble, shockwave rings and a bulge), which the development flag `--demo` shows moving; the eye also has rays, faint at rest, which `--demo` pulses, and particles (sparks streaming outward from the eye), which `--demo` shows and which are absent at rest. Milestone M4, drawing the eye, is complete in code and awaits review; the reaction to the audio is still to come. The design is in `docs/PLAN.md` and the steps are in `docs/ROADMAP.md`. Requested changes to the look are tracked in `docs/TUNING.md`.
+Status: the first three milestones are done, and the outcomes of the platform checks, including what is carried forward, are in `docs/CHECKS.md`. The app is a signed menu-bar shell with a self-test. It draws the eye in violet on black at 60 fps on each display, behind the desktop icons. It can listen to the Mac's audio through a temporary Start Listening menu item and report its level, and rebuild the listener when the output device changes or the Mac wakes. Drawing pauses on a display whose wallpaper is hidden: under an app in full screen, on the lock screen, and while the display sleeps. The menu has a Start at Login item, which works when the app is in the Applications folder and is off until turned on. The eye is drawn sharp and in its violet, with a soft glow, at rest, and it can be warped (a liquid wobble, shockwave rings and a bulge), with rays and with particles (sparks streaming outward from the eye). From M5.4 the app is joined up: every display draws one shared scene, which the Director moves with the audio the app is listening to, so the eye reacts to the sound once listening has started. With no audio it idles. Milestone M5, sound into motion, is in progress; its tuning panel (M5.5) and the delay timing (M5.6) are still to come. The design is in `docs/PLAN.md` and the steps are in `docs/ROADMAP.md`. Requested changes to the look are tracked in `docs/TUNING.md`.
 
 ## Requirements
 
@@ -77,7 +77,7 @@ The version number is edited directly in `support/Info.plist` (`CFBundleShortVer
 open "build/Eye of the Universe.app"
 ```
 
-There is no Dock icon and no ordinary window. Each display's desktop shows the eye behind the icons, in place of plain black: the eye sharp and in its violet on black, with a soft glow, at rest, until the following steps add movement and the reaction to audio. Clicks still reach Finder. An eye icon appears in the menu bar (a placeholder system symbol for now); its menu has a temporary "Start Listening" / "Stop Listening" item, a "Start at Login" item, and "Quit Eye of the Universe", which brings the normal wallpaper back. The lock screen, Mission Control and the widget adding and moving mode show the real macOS wallpaper.
+There is no Dock icon and no ordinary window. Each display's desktop shows the eye behind the icons, in place of plain black: the eye sharp and in its violet on black, with a soft glow, at rest while nothing plays, and moving with the audio once listening has started. Clicks still reach Finder. An eye icon appears in the menu bar (a placeholder system symbol for now); its menu has a temporary "Start Listening" / "Stop Listening" item, a "Start at Login" item, and "Quit Eye of the Universe", which brings the normal wallpaper back. The lock screen, Mission Control and the widget adding and moving mode show the real macOS wallpaper.
 
 To see the frame rate, run the bundled binary in a terminal with the development flag `--stats`:
 
@@ -107,7 +107,7 @@ To look at the eye in an ordinary window instead of behind the icons, run the bu
 
 This opens one resizable window, "Eye of the Universe Preview", in place of the desktop windows; closing it quits the app. The rest is as in the normal mode, including the menu-bar item and the other flags. Only one instance runs at a time, so a running wallpaper must be quit first.
 
-To see the warp, the rays and the particles, add the development flag `--demo`, in the desktop mode or with `--window`: the eye is drawn with a wobble, a ring launched every 0.7 seconds and a bulge that pulses with each, the rays, which are faint at rest, flare with each ring, and sparks stream outward from the eye, with a burst at each ring. It is temporary and stands in for the reaction to audio, which comes later.
+To see the eye move, start listening: choose "Start Listening" in the menu and play something, or add the development flag `--listen` to react to the Mac's real audio (see below). To see it move without playing anything, add the development flag `--test-signal`, in the desktop mode or with `--window`: it feeds the analysis a synthetic 32-second loop of silence, a quiet intro, a groove, a loud passage and a fade instead of the system audio, makes no sound, needs no permission and starts listening by itself. The old `--demo` flag is gone. Without listening, or in silence, the eye idles: a faint glow, slow flow and a few sparks.
 
 Listening can also be started at launch with the development flag `--listen`. Without it, listening never starts by itself. Use it through `open` only, because macOS raises the permission prompt against whatever launched the process:
 
@@ -122,6 +122,14 @@ With `--stats`, listening also prints `audio:` lines to standard output: one whe
 ```
 audio: rms -15.1 dBFS, peak -12.0 dBFS, 94 callbacks/s, 48128 frames/s, 48000 Hz 2 ch
 ```
+
+With `--stats`, the shared scene also prints a `scene:` line about once a second, whether or not anything is playing, for example:
+
+```
+scene: swell 0.42, flow 0.35, 212 sparks, wake 1.00
+```
+
+It gives the loudness swell, the flow speed, the number of sparks alive and the wake (1.00 awake, 0.00 at rest).
 
 The tap rebuilds itself when the default output device or the tap's format changes, or after wake from sleep. The development flag `--no-rebuild` prints those events but leaves the tap as it is; it is for trials only.
 
