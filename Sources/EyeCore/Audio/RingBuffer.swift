@@ -11,6 +11,9 @@ import Synchronization
 /// rise treats it as a break in the stream and discards what it holds rather than join the two
 /// sides of the gap.
 ///
+/// A write can be stamped with the time it arrived. The writer keeps the latest stamp, with the count
+/// of frames written up to it, for the reader to read as one consistent pair in `latestArrival`.
+///
 /// `@unchecked Sendable` because the storage is a raw pointer. Sharing it is safe under the
 /// one-writer, one-reader contract: the writer only ever touches free slots and the reader only
 /// ever touches filled ones, and each hands slots to the other only by a releasing store of its
@@ -27,6 +30,11 @@ public final class RingBuffer: @unchecked Sendable {
     private let writeIndex = Atomic<UInt64>(0)
     private let readIndex = Atomic<UInt64>(0)
     private let droppedCount = Atomic<UInt64>(0)
+    /// The latest stamp, guarded by a sequence counter: odd while the writer is storing the pair, even
+    /// otherwise, and 0 until the first stamp. The writer never waits on it; the reader retries.
+    private let stampSequence = Atomic<UInt64>(0)
+    private let stampWritten = Atomic<UInt64>(0)
+    private let stampTime = Atomic<Double>(0)
 
     /// A buffer of `capacity` frames, all zero. The capacity must be a power of two.
     ///
@@ -47,13 +55,14 @@ public final class RingBuffer: @unchecked Sendable {
     // MARK: Writer
 
     /// Appends as many of `samples` as fit, from the front, and returns how many that was. The rest
-    /// are dropped and counted in `droppedFrames`.
+    /// are dropped and counted in `droppedFrames`. With a `time`, in seconds, the write is stamped
+    /// with it if it accepted anything.
     ///
     /// Audio thread only.
     @discardableResult
-    public func write(_ samples: UnsafeBufferPointer<Float>) -> Int {
+    public func write(_ samples: UnsafeBufferPointer<Float>, at time: Double? = nil) -> Int {
         guard let source = samples.baseAddress, !samples.isEmpty else { return 0 }
-        return write(count: samples.count) { destination, offset in
+        return write(count: samples.count, at: time) { destination, offset in
             guard let target = destination.baseAddress else { return }
             target.update(from: source + offset, count: destination.count)
         }
@@ -67,10 +76,14 @@ public final class RingBuffer: @unchecked Sendable {
     /// the stretch and how many frames of this write come before it; the stretches cover exactly the
     /// accepted frames. The reader sees none of them until `fill` has returned for every stretch.
     ///
+    /// With a `time`, in seconds, a write that accepted anything is stamped with it: the stamp pairs
+    /// the time with the count of frames ever written, this write's included.
+    ///
     /// Audio thread only. `fill` must not allocate, lock or log either.
     @discardableResult
     public func write(
         count: Int,
+        at time: Double? = nil,
         _ fill: (_ destination: UnsafeMutableBufferPointer<Float>, _ offset: Int) -> Void
     ) -> Int {
         guard count > 0 else { return 0 }
@@ -91,8 +104,24 @@ public final class RingBuffer: @unchecked Sendable {
             fill(UnsafeMutableBufferPointer(start: storage, count: accepted - first), first)
         }
         // Releasing: a reader that sees the new index also sees the frames.
-        writeIndex.store(written &+ UInt64(accepted), ordering: .releasing)
+        let newIndex = written &+ UInt64(accepted)
+        writeIndex.store(newIndex, ordering: .releasing)
+        if let time {
+            stamp(written: newIndex, time: time)
+        }
         return accepted
+    }
+
+    /// Stores the pair under the sequence counter: odd while storing, even again after.
+    private func stamp(written: UInt64, time: Double) {
+        let sequence = stampSequence.load(ordering: .relaxed)
+        stampSequence.store(sequence &+ 1, ordering: .relaxed)
+        // Releasing: a reader that sees either new value also sees the sequence made odd.
+        atomicMemoryFence(ordering: .releasing)
+        stampWritten.store(written, ordering: .relaxed)
+        stampTime.store(time, ordering: .relaxed)
+        // Releasing: a reader that sees the sequence even again also sees both values.
+        stampSequence.store(sequence &+ 2, ordering: .releasing)
     }
 
     // MARK: Reader
@@ -129,6 +158,34 @@ public final class RingBuffer: @unchecked Sendable {
         let read = readIndex.load(ordering: .relaxed)
         readIndex.store(written, ordering: .releasing)
         return Int(written &- read)
+    }
+
+    /// Frames ever read or discarded: the same count as the `written` of `latestArrival`.
+    ///
+    /// Main thread only.
+    public var totalRead: UInt64 {
+        readIndex.load(ordering: .relaxed)
+    }
+
+    /// The latest stamp: the count of frames ever written up to and including the stamped write, and
+    /// its time. `nil` before any write has been stamped, or if the writer kept changing it while it
+    /// was read.
+    ///
+    /// Main thread only.
+    public var latestArrival: (written: UInt64, time: Double)? {
+        for _ in 0 ..< 8 {
+            let before = stampSequence.load(ordering: .acquiring)
+            guard before & 1 == 0 else { continue }
+            guard before != 0 else { return nil }
+            let written = stampWritten.load(ordering: .relaxed)
+            let time = stampTime.load(ordering: .relaxed)
+            // Acquiring: the second load of the sequence comes after the two values.
+            atomicMemoryFence(ordering: .acquiring)
+            if stampSequence.load(ordering: .relaxed) == before {
+                return (written, time)
+            }
+        }
+        return nil
     }
 
     /// The number of unread frames.

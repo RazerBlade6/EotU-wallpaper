@@ -64,27 +64,29 @@ final class TestSignalTap: AudioTapping {
         format = nil
     }
 
-    /// Writes whatever is owed since the start. Called by the timer.
+    /// Writes whatever is owed since the start, stamped with the time of the pump. Called by the timer.
     func pump() {
         guard isRunning else { return }
-        let elapsed = now() - epoch
+        let time = now()
+        let elapsed = time - epoch
         // A clock that went backwards or gave a NaN owes nothing.
         guard elapsed.isFinite, elapsed > 0 else { return }
         // In `Double`, so that a huge gap cannot overflow an `Int`.
         let owed = elapsed * TestSignal.sampleRate - Double(position)
         guard owed >= 1 else { return }
         if owed > Double(Self.maximumCatchUp) {
-            write(count: Self.maximumCatchUp)
+            write(count: Self.maximumCatchUp, at: time)
             // The backlog is forgotten: the signal carries on from where it was, late.
-            epoch = now() - Double(position) / TestSignal.sampleRate
+            epoch = time - Double(position) / TestSignal.sampleRate
         } else {
-            write(count: Int(owed))
+            write(count: Int(owed), at: time)
         }
     }
 
-    /// Writes the next `count` samples to the ring and counts them as one callback. What the ring
-    /// refuses it counts itself as dropped; the position moves on regardless, as real audio would.
-    private func write(count: Int) {
+    /// Writes the next `count` samples to the ring, each chunk stamped with `time`, and counts them as
+    /// one callback. What the ring refuses it counts itself as dropped; the position moves on
+    /// regardless, as real audio would.
+    private func write(count: Int, at time: Double) {
         var sumOfSquares = 0.0
         var peak: Float = 0
         var remaining = count
@@ -92,7 +94,7 @@ final class TestSignalTap: AudioTapping {
             let length = min(remaining, scratch.count)
             let chunk = UnsafeMutableBufferPointer(rebasing: scratch[0 ..< length])
             TestSignal.render(from: position, into: chunk)
-            ring.write(UnsafeBufferPointer(chunk))
+            ring.write(UnsafeBufferPointer(chunk), at: time)
             let measured = AudioLevel.measure(UnsafeBufferPointer(chunk))
             sumOfSquares += measured.sumOfSquares
             peak = max(peak, measured.peak)

@@ -63,6 +63,9 @@ public final class FeatureExtractor {
     public var hopDuration: Double { Double(configuration.hopSize) / sampleRate }
     /// Hops analysed since creation.
     public private(set) var hopCount = 0
+    /// Samples taken since the last hop was analysed; `nil` if none has been since creation or the
+    /// last `reset()`.
+    public var samplesSinceLastHop: Int? { framer.samplesSinceLastFrame }
 
     private var framer: HopFramer
     private let analyzer: SpectrumAnalyzer

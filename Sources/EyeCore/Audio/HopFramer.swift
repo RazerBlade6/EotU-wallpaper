@@ -12,6 +12,8 @@ public struct HopFramer: Sendable {
     /// The samples of the frame being filled, from the front.
     private var buffer: [Float]
     private var filled = 0
+    /// Whether a frame has been handed out since creation or the last `reset()`.
+    private var hasFramed = false
 
     /// A framer for frames of `windowSize` samples that start `hopSize` samples apart.
     public init(windowSize: Int = 2048, hopSize: Int = 512) {
@@ -21,6 +23,13 @@ public struct HopFramer: Sendable {
         self.windowSize = windowSize
         self.hopSize = hopSize
         buffer = [Float](repeating: 0, count: windowSize)
+    }
+
+    /// How many samples have been appended since the last frame was handed out; `nil` if none has
+    /// been since creation or the last `reset()`.
+    public var samplesSinceLastFrame: Int? {
+        // After a frame the overlap is kept, so what is buffered beyond it came after that frame.
+        hasFramed ? filled - (windowSize - hopSize) : nil
     }
 
     /// Adds `samples` to the stream and calls `onFrame` once for each frame they complete, in order.
@@ -35,6 +44,7 @@ public struct HopFramer: Sendable {
         let windowSize = windowSize
         let overlap = windowSize - hopSize
         var filled = filled
+        var hasFramed = hasFramed
         buffer.withUnsafeMutableBufferPointer { storage in
             guard let frame = storage.baseAddress else { return }
             var taken = 0
@@ -52,14 +62,17 @@ public struct HopFramer: Sendable {
                         byteCount: overlap * MemoryLayout<Float>.stride
                     )
                     filled = overlap
+                    hasFramed = true
                 }
             }
         }
         self.filled = filled
+        self.hasFramed = hasFramed
     }
 
     /// Forgets every buffered sample, so a full window is needed again before the next frame.
     public mutating func reset() {
         filled = 0
+        hasFramed = false
     }
 }

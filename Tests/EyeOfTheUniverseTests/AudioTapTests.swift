@@ -349,6 +349,48 @@ private func dirtyRing() -> RingBuffer {
     #expect(drain(ring) == [0.375, 0.25, 0, -1])
 }
 
+@Test func mixDownStampsTheRingWithATime() {
+    let format = AudioTapFormat(sampleRate: 48000, channelCount: 2, isInterleaved: true)
+    var samples: [Float] = [0.5, 0.25, 1, -0.5, 0, 0, -1, -1]
+    let stamped = RingBuffer(capacity: 16)
+    let unstamped = RingBuffer(capacity: 16)
+    samples.withUnsafeMutableBytes { bytes in
+        var list = AudioBufferList(
+            mNumberBuffers: 1,
+            mBuffers: AudioBuffer(mNumberChannels: 2, mDataByteSize: UInt32(bytes.count), mData: bytes.baseAddress)
+        )
+        AudioTap.mixDown(&list, format: format, into: stamped, at: 7.5)
+        AudioTap.mixDown(&list, format: format, into: unstamped)
+    }
+    #expect(stamped.latestArrival?.written == 4)
+    #expect(stamped.latestArrival?.time == 7.5)
+    #expect(unstamped.latestArrival == nil)
+    #expect(unstamped.availableToRead == 4)
+}
+
+@Test func theIOBlockStampsWithTheHostTime() {
+    let format = AudioTapFormat(sampleRate: 48000, channelCount: 1, isInterleaved: true)
+    let ring = RingBuffer(capacity: 16)
+    let block = AudioTap.makeIOBlock(counters: LevelCounters(), ring: ring, format: format)
+
+    var samples: [Float] = [0.1, 0.2, 0.3]
+    var now = AudioTimeStamp()
+    now.mHostTime = 1_000_000_000
+    now.mFlags = .hostTimeValid
+    var inputTime = AudioTimeStamp()
+    var outputTime = AudioTimeStamp()
+    var output = AudioBufferList(mNumberBuffers: 0, mBuffers: AudioBuffer())
+    samples.withUnsafeMutableBytes { bytes in
+        var input = AudioBufferList(
+            mNumberBuffers: 1,
+            mBuffers: AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(bytes.count), mData: bytes.baseAddress)
+        )
+        block(&now, &input, &inputTime, &output, &outputTime)
+    }
+    #expect(ring.latestArrival?.written == 3)
+    #expect(ring.latestArrival?.time == 1_000_000_000 * AudioTap.hostTimeSeconds)
+}
+
 // MARK: - The output device
 
 @Test func transportKinds() {

@@ -346,3 +346,126 @@ private final class WriterReport: Sendable {
     }
     #expect(ring.droppedFrames == report.refused.load(ordering: .relaxed))
 }
+
+// MARK: Stamps
+
+/// The latest stamp as a plain pair, so it can be compared.
+private func stamp(of ring: RingBuffer) -> [Double]? {
+    ring.latestArrival.map { [Double($0.written), $0.time] }
+}
+
+@Test func stampedWritesKeepTheLatestStamp() {
+    let ring = RingBuffer(capacity: 256)
+    #expect(ring.latestArrival == nil)
+
+    let hundred = [Float](repeating: 1, count: 100)
+    hundred.withUnsafeBufferPointer { _ = ring.write($0, at: 5.0) }
+    #expect(stamp(of: ring) == [100, 5.0])
+
+    let fifty = [Float](repeating: 2, count: 50)
+    fifty.withUnsafeBufferPointer { _ = ring.write($0, at: 5.5) }
+    #expect(stamp(of: ring) == [150, 5.5])
+
+    // Without a time the stamp is left as it was.
+    push(run(from: 0, count: 10), to: ring)
+    #expect(stamp(of: ring) == [150, 5.5])
+}
+
+@Test func theClosureWriteStampsToo() {
+    let ring = RingBuffer(capacity: 8)
+    let accepted = ring.write(count: 6, at: 2.25) { destination, _ in
+        for i in destination.indices { destination[i] = 0 }
+    }
+    #expect(accepted == 6)
+    #expect(stamp(of: ring) == [6, 2.25])
+}
+
+@Test func aWriteThatAcceptsNothingLeavesTheStamp() {
+    let ring = RingBuffer(capacity: 8)
+    run(from: 0, count: 8).withUnsafeBufferPointer { _ = ring.write($0, at: 1.0) }
+    #expect(stamp(of: ring) == [8, 1.0])
+    run(from: 8, count: 3).withUnsafeBufferPointer { _ = ring.write($0, at: 2.0) }
+    #expect(ring.droppedFrames == 3)
+    #expect(stamp(of: ring) == [8, 1.0])
+    let none = ring.write(count: 4, at: 3.0) { _, _ in }
+    #expect(none == 0)
+    #expect(stamp(of: ring) == [8, 1.0])
+}
+
+@Test func totalReadCountsWhatIsReadAndDiscarded() {
+    let ring = RingBuffer(capacity: 16)
+    #expect(ring.totalRead == 0)
+    push(run(from: 0, count: 10), to: ring)
+    _ = pull(3, from: ring)
+    #expect(ring.totalRead == 3)
+    _ = pull(4, from: ring)
+    #expect(ring.totalRead == 7)
+    push(run(from: 10, count: 5), to: ring)
+    ring.discardAll()
+    #expect(ring.totalRead == 15)
+    run(from: 0, count: 1).withUnsafeBufferPointer { _ = ring.write($0, at: 9.0) }
+    #expect(ring.latestArrival?.written == 16)
+}
+
+@Test func theCountsRunPastTheCapacity() {
+    let ring = RingBuffer(capacity: 8)
+    var time = 0.0
+    for round in 0 ..< 10 {
+        time += 0.5
+        run(from: round * 5, count: 5).withUnsafeBufferPointer { _ = ring.write($0, at: time) }
+        _ = pull(5, from: ring)
+    }
+    #expect(stamp(of: ring) == [50, 5.0])
+    #expect(ring.totalRead == 50)
+    #expect(ring.droppedFrames == 0)
+}
+
+/// Tells the stamping writer to stop, and reports that it has.
+private final class StampWriterFlags: Sendable {
+    let stop = Atomic<Bool>(false)
+    let finished = Atomic<Bool>(false)
+}
+
+/// A writer thread stamps every write with its `written` count divided by 1000 while this thread
+/// reads the stamp 100 000 times: every reading must be one consistent pair.
+@Test func theStampIsReadAsOneConsistentPair() async {
+    let ring = RingBuffer(capacity: 1024)
+    let flags = StampWriterFlags()
+
+    let writer = Thread { [ring, flags] in
+        var chunkSizes = SplitMix64(state: 3)
+        var written: UInt64 = 0
+        while !flags.stop.load(ordering: .relaxed) {
+            let size = chunkSizes.chunk(upTo: 64)
+            // The writer thread also empties the ring, so that every write fits whole and its stamp
+            // is exactly the count it ends at. This thread touches only the stamp.
+            ring.discardAll()
+            written += UInt64(size)
+            ring.write(count: size, at: Double(written) / 1000) { destination, _ in
+                for i in destination.indices { destination[i] = 0 }
+            }
+        }
+        flags.finished.store(true, ordering: .releasing)
+    }
+    writer.start()
+    // Bounded by the writer, which stamps on its first pass.
+    while ring.latestArrival == nil {
+        await Task.yield()
+    }
+
+    var inconsistent = 0
+    var seen = 0
+    for _ in 0 ..< 100_000 {
+        guard let arrival = ring.latestArrival else { continue }
+        seen += 1
+        if arrival.time != Double(arrival.written) / 1000 {
+            inconsistent += 1
+        }
+    }
+    flags.stop.store(true, ordering: .relaxed)
+    while !flags.finished.load(ordering: .acquiring) {
+        await Task.yield()
+    }
+    #expect(inconsistent == 0)
+    #expect(seen > 0)
+}

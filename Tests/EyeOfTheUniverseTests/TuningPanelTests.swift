@@ -366,3 +366,31 @@ private func parameter(_ key: String) throws -> TuningParameter {
     #expect(row.valueField.stringValue == TuningRow.text(for: 0.5, in: row.parameter.range))
     #expect(row.isMarkedChanged)
 }
+
+// MARK: - Sound to screen
+
+@Test func delayTextReadsAsDescribed() {
+    #expect(
+        TuningPanelController.delayText(PerformanceReading(delay: 0.0481, beatDelay: 0.0587, worstBeatDelay: 0.0716))
+            == "Sound to screen 48 ms · beats 59 ms · worst 72 ms"
+    )
+    #expect(TuningPanelController.delayText(PerformanceReading()) == "Sound to screen n/a")
+    #expect(
+        TuningPanelController.delayText(PerformanceReading(delay: 0.0481, beatDelay: 0.0587))
+            == "Sound to screen 48 ms · beats 59 ms · worst n/a"
+    )
+}
+
+@MainActor
+@Test func theMetersShowTheDelays() throws {
+    let harness = try PanelHarness()
+    defer { harness.cleanUp() }
+    harness.performance = PerformanceReading(
+        framesPerSecond: 59.96, cpuTime: 0.00042, gpuTime: 0.0011,
+        delay: 0.0481, beatDelay: 0.0587, worstBeatDelay: 0.0716
+    )
+    harness.panel.refreshMeters()
+    #expect(harness.performanceReads == 1)
+    #expect(harness.panel.delayLabel.stringValue == "Sound to screen 48 ms · beats 59 ms · worst 72 ms")
+    #expect(harness.panel.performanceLabel.stringValue == "60.0 frames/s · CPU 0.42 ms · GPU 1.10 ms")
+}

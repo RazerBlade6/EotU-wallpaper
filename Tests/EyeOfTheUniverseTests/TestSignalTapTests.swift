@@ -243,3 +243,15 @@ private final class ListeningHarness {
     #expect(harness.controller.features.isSilent)
     harness.controller.stop()
 }
+
+@MainActor
+@Test func aPumpStampsTheRingWithItsTime() throws {
+    let harness = Harness()
+    // From 1, 0.1 s is exactly 4800 samples; from 100 it would fall a hair short.
+    harness.time = 1
+    try harness.tap.start()
+    harness.advance(0.1)
+    #expect(harness.tap.ring.latestArrival?.written == 4800)
+    #expect(harness.tap.ring.latestArrival?.time == harness.time)
+    harness.tap.stop()
+}

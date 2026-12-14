@@ -10,30 +10,38 @@ final class SceneDriver {
     typealias Output = ListeningController.Output
     /// Reads the latest audio features. Called once for each step the scene moves on by.
     typealias FeatureReader = @MainActor () -> AudioFeatures
+    /// Reads when the sound behind the features just read arrived.
+    typealias SoundTimingReader = @MainActor () -> SoundTiming?
 
     /// The scene and the Director that makes it.
     private(set) var live: LiveScene
     private let readFeatures: FeatureReader
+    private let readSoundTiming: SoundTimingReader
     private let printsStats: Bool
     private let output: Output
     /// The timestamp of the last stats line, or of the first frame before there is one.
     private var lastStatsTimestamp: Double?
     /// The features read when the scene last moved on; silent before it first has.
     private(set) var lastFeatures: AudioFeatures = .silent
+    /// When the sound behind `lastFeatures` arrived, read straight after them; `nil` before the scene
+    /// first moves on, or when it is not known.
+    private(set) var soundTiming: SoundTiming?
     /// The strongest beat read since the last meter reading, 0 if none.
     private var strongestBeatSinceReading: Float = 0
 
-    /// `readFeatures` is called once for each step the scene moves on by. `printsStats` turns on the
-    /// once-a-second line, written to `output`.
+    /// `readFeatures` is called once for each step the scene moves on by, and `readSoundTiming` straight
+    /// after it. `printsStats` turns on the once-a-second line, written to `output`.
     init(
         live: LiveScene = LiveScene(),
         printsStats: Bool = false,
         output: @escaping Output = ListeningController.writeToStandardOutput,
+        readSoundTiming: @escaping SoundTimingReader = { nil },
         readFeatures: @escaping FeatureReader
     ) {
         self.live = live
         self.printsStats = printsStats
         self.output = output
+        self.readSoundTiming = readSoundTiming
         self.readFeatures = readFeatures
     }
 
@@ -53,14 +61,18 @@ final class SceneDriver {
     /// only if it moves on. Prints the stats line if one is due.
     func scene(at timestamp: Double) -> SceneState {
         let readFeatures = readFeatures
+        let readSoundTiming = readSoundTiming
         var read: AudioFeatures?
+        var timing: SoundTiming?
         let scene = live.advance(to: timestamp) {
             let features = readFeatures()
+            timing = readSoundTiming()
             read = features
             return features
         }
         if let read {
             lastFeatures = read
+            soundTiming = timing
             strongestBeatSinceReading = max(strongestBeatSinceReading, read.beat)
         }
         printStatsIfDue(at: timestamp)

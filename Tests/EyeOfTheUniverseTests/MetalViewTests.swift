@@ -142,3 +142,65 @@ private func makeWindow() -> NSWindow {
     view.isSuspended = false
     #expect(view.isDisplayLinkPaused == false)
 }
+
+// MARK: - Sound to screen
+
+private let delayTiming = SoundTiming(soundTime: 10, windowCentre: 0.02, hop: 0.01)
+
+@MainActor
+@Test func aShownFrameRecordsItsDelays() throws {
+    let (view, _) = try makeView()
+    view.recordDelay(timing: delayTiming, presentedTime: 10.03, targetTimestamp: 10.02)
+    let performance = view.performance
+    #expect(abs(try #require(performance.delay) - 0.05) <= 1e-12)
+    #expect(abs(try #require(performance.beatDelay) - 0.06) <= 1e-12)
+    #expect(abs(try #require(performance.worstBeatDelay) - 0.06) <= 1e-12)
+}
+
+@MainActor
+@Test func withoutAPresentedTimeTheTargetTimestampIsUsed() throws {
+    let (view, _) = try makeView()
+    view.recordDelay(timing: delayTiming, presentedTime: 0, targetTimestamp: 10.02)
+    #expect(abs(try #require(view.performance.delay) - 0.04) <= 1e-12)
+}
+
+@MainActor
+@Test func noTimingOrNoDelaysRecordNothing() throws {
+    let (view, _) = try makeView()
+    view.recordDelay(timing: nil, presentedTime: 10.03, targetTimestamp: 10.02)
+    view.recordDelay(timing: delayTiming, presentedTime: 9.99, targetTimestamp: 9.98)
+    #expect(view.performance.delay == nil)
+    #expect(view.performance.beatDelay == nil)
+    #expect(view.performance.worstBeatDelay == nil)
+}
+
+@MainActor
+@Test func twoRecordingsGiveTheAverageAndTheWorst() throws {
+    let (view, _) = try makeView()
+    view.recordDelay(timing: delayTiming, presentedTime: 10.03, targetTimestamp: 10.02)
+    view.recordDelay(timing: delayTiming, presentedTime: 10.05, targetTimestamp: 10.04)
+    let performance = view.performance
+    #expect(abs(try #require(performance.delay) - 0.06) <= 1e-12)
+    #expect(abs(try #require(performance.beatDelay) - 0.07) <= 1e-12)
+    #expect(abs(try #require(performance.worstBeatDelay) - 0.08) <= 1e-12)
+}
+
+@MainActor
+@Test func aFrameWithoutATimingForgetsTheDelays() throws {
+    let (view, _) = try makeView()
+    view.recordDelay(timing: delayTiming, presentedTime: 10.03, targetTimestamp: 10.02)
+    // A presented time before the sound records nothing, and leaves what was recorded.
+    view.recordDelay(timing: delayTiming, presentedTime: 9.99, targetTimestamp: 10.03)
+    #expect(view.performance.delay != nil)
+    view.recordDelay(timing: nil, presentedTime: 10.05, targetTimestamp: 10.04)
+    #expect(view.performance.delay == nil)
+    #expect(view.performance.beatDelay == nil)
+    #expect(view.performance.worstBeatDelay == nil)
+}
+
+@Test func delayStatsLineHasTheAgreedShape() {
+    let reading = PerformanceReading(delay: 0.0481, beatDelay: 0.0587, worstBeatDelay: 0.0716)
+    #expect(MetalView.delayStatsLine(displayID: 1, performance: reading) == "display 1 delay: 48 ms, beats 59 ms, worst 72 ms")
+    #expect(MetalView.delayStatsLine(displayID: 1, performance: PerformanceReading(beatDelay: 0.0587)) == nil)
+    #expect(MetalView.delayStatsLine(displayID: 1, performance: PerformanceReading(delay: 0.0481)) == nil)
+}

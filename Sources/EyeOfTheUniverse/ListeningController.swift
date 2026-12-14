@@ -136,6 +136,11 @@ final class ListeningController {
     /// The latest read, by `readFeatures()`; silent while not listening.
     private(set) var features: AudioFeatures = .silent
 
+    /// When the sound behind the latest read arrived: the feed's while listening, `nil` otherwise.
+    var soundTiming: SoundTiming? {
+        wantsListening ? feed.soundTiming : nil
+    }
+
     /// From `start()` until `stop()`, whether or not the tap is running.
     private var wantsListening = false
     /// Drives `printReading()` and `checkWatchdog()`.

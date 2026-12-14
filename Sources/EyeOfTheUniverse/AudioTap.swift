@@ -382,16 +382,31 @@ final class AudioTap: AudioTapping {
 
     /// The IOProc. Built here, in a nonisolated function, on purpose: a closure formed inside a
     /// main-actor method inherits main-actor isolation, and Swift 6 then traps when Core Audio calls
-    /// it on its own IO thread. It captures only `Sendable` values: the counters, the ring and the format.
+    /// it on its own IO thread. It captures only `Sendable` values: the counters, the ring, the format
+    /// and the timebase.
+    ///
+    /// Each callback's samples are stamped with the callback's current time, in seconds on the
+    /// `mach_absolute_time` clock, or with that clock read in the callback if Core Audio gives no host
+    /// time.
     nonisolated static func makeIOBlock(
         counters: LevelCounters,
         ring: RingBuffer,
         format: AudioTapFormat
     ) -> AudioDeviceIOBlock {
-        { _, inputData, _, _, _ in
+        let secondsPerTick = hostTimeSeconds
+        return { inNow, inputData, _, _, _ in
             accumulate(inputData, format: format, into: counters)
-            mixDown(inputData, format: format, into: ring)
+            let hostTime = inNow.pointee.mHostTime
+            let time = Double(hostTime != 0 ? hostTime : mach_absolute_time()) * secondsPerTick
+            mixDown(inputData, format: format, into: ring, at: time)
         }
+    }
+
+    /// Seconds per tick of `mach_absolute_time`, which host times count in.
+    nonisolated static var hostTimeSeconds: Double {
+        var timebase = mach_timebase_info_data_t()
+        guard mach_timebase_info(&timebase) == KERN_SUCCESS, timebase.denom != 0 else { return 1e-9 }
+        return Double(timebase.numer) / Double(timebase.denom) / 1e9
     }
 
     /// Adds one callback's input to `counters`. Runs on the real-time thread: it allocates nothing,
@@ -425,16 +440,18 @@ final class AudioTap: AudioTapping {
     /// ring's storage. Runs on the real-time thread: it allocates nothing, takes no locks and logs
     /// nothing. A disabled stream, whose data pointer is null, adds nothing but still counts in the
     /// divisor, so the level does not jump when one turns off. No buffer is read past its own size.
+    /// With a `time`, in seconds, the write is stamped with it.
     nonisolated static func mixDown(
         _ inputData: UnsafePointer<AudioBufferList>,
         format: AudioTapFormat,
-        into ring: RingBuffer
+        into ring: RingBuffer,
+        at time: Double? = nil
     ) {
         let buffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inputData))
         guard buffers.count > 0 else { return }
         let frames = Int(buffers[0].mDataByteSize) / format.bytesPerFrame
         let channels = format.channelCount
-        ring.write(count: frames) { destination, offset in
+        ring.write(count: frames, at: time) { destination, offset in
             guard let target = destination.baseAddress else { return }
             let count = destination.count
             var scale = 1 / Float(channels)

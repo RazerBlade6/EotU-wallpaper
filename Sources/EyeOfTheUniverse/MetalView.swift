@@ -20,6 +20,7 @@ final class MetalView: NSView {
     let displayID: CGDirectDisplayID
     private let renderer: Renderer
     private let scene: @MainActor (Double) -> SceneState
+    private let soundTiming: @MainActor () -> SoundTiming?
     private let printsStats: Bool
 
     private var displayLink: CADisplayLink?
@@ -30,6 +31,10 @@ final class MetalView: NSView {
     private var cpuTimes = FrameTimeMeter()
     /// The time the GPU spent on each drawn frame, recorded when its command buffer completes.
     private var gpuTimes = FrameTimeMeter()
+    /// The time from the sound to each shown frame built from it, recorded when the frame is shown.
+    private var delays = FrameTimeMeter()
+    /// The same for a beat, which is confirmed one hop later.
+    private var beatDelays = FrameTimeMeter()
     private var lastStatsTimestamp: Double?
     private var lastDrawable: (format: MTLPixelFormat, width: Int, height: Int)?
     private var lastFailure: String?
@@ -49,30 +54,43 @@ final class MetalView: NSView {
                 frames = FrameRateMeter()
                 cpuTimes = FrameTimeMeter()
                 gpuTimes = FrameTimeMeter()
+                delays = FrameTimeMeter()
+                beatDelays = FrameTimeMeter()
                 lastStatsTimestamp = nil
             }
         }
     }
 
-    /// The frame rate and the mean CPU and GPU times of the frames drawn over the last second.
+    /// The frame rate, the mean CPU and GPU times of the frames drawn over the last second, and the
+    /// mean delays from the sound to the frames shown and the worst for a beat.
     var performance: PerformanceReading {
-        PerformanceReading(framesPerSecond: frames.rate, cpuTime: cpuTimes.average, gpuTime: gpuTimes.average)
+        PerformanceReading(
+            framesPerSecond: frames.rate,
+            cpuTime: cpuTimes.average,
+            gpuTime: gpuTimes.average,
+            delay: delays.average,
+            beatDelay: beatDelays.average,
+            worstBeatDelay: beatDelays.worst
+        )
     }
 
     /// Whether the display link is paused, or `nil` when there is none. For tests.
     var isDisplayLinkPaused: Bool? { displayLink?.isPaused }
 
     /// `scene` is read once per frame, with the display link's target timestamp of the frame being
-    /// drawn, in seconds. `printsStats` turns on the once-a-second line on standard output.
+    /// drawn, in seconds, and `soundTiming` straight after it, for when the sound behind that scene
+    /// arrived. `printsStats` turns on the once-a-second lines on standard output.
     init(
         displayID: CGDirectDisplayID,
         renderer: Renderer,
         scene: @escaping @MainActor (Double) -> SceneState,
+        soundTiming: @escaping @MainActor () -> SoundTiming? = { nil },
         printsStats: Bool = false
     ) {
         self.displayID = displayID
         self.renderer = renderer
         self.scene = scene
+        self.soundTiming = soundTiming
         self.printsStats = printsStats
         super.init(frame: .zero)
         wantsLayer = true
@@ -192,7 +210,19 @@ final class MetalView: NSView {
 
         guard let drawable = metalLayer.nextDrawable() else { return }
         do {
-            let commandBuffer = try renderer.encodeFrame(scene: scene(timestamp), into: drawable.texture)
+            let frameScene = scene(timestamp)
+            let timing = soundTiming()
+            let commandBuffer = try renderer.encodeFrame(scene: frameScene, into: drawable.texture)
+            // Runs on a Metal thread when the frame reaches the screen: only plain values cross to
+            // the main actor.
+            drawable.addPresentedHandler { [weak self] shown in
+                let presentedTime = shown.presentedTime
+                DispatchQueue.main.async { [weak self] in
+                    MainActor.assumeIsolated {
+                        self?.recordDelay(timing: timing, presentedTime: presentedTime, targetTimestamp: timestamp)
+                    }
+                }
+            }
             commandBuffer.present(drawable)
             // Runs on a Metal thread: only the GPU time crosses to the main actor.
             commandBuffer.addCompletedHandler { [weak self] buffer in
@@ -222,6 +252,23 @@ final class MetalView: NSView {
         }
     }
 
+    /// Records the delays from the sound described by `timing` to the frame drawn for `targetTimestamp`,
+    /// shown at `presentedTime`, or at `targetTimestamp` when that is not above 0, as it is not for a
+    /// frame that was never shown. Records nothing with delays out of range. A frame without a timing
+    /// was not built from sound that can be timed (not listening, a broken stream or silence), so it
+    /// forgets the delays recorded so far: they read as unmeasured instead of going stale.
+    func recordDelay(timing: SoundTiming?, presentedTime: Double, targetTimestamp: Double) {
+        guard let timing else {
+            delays = FrameTimeMeter()
+            beatDelays = FrameTimeMeter()
+            return
+        }
+        let shown = presentedTime > 0 ? presentedTime : targetTimestamp
+        guard let delay = timing.delays(shownAt: shown) else { return }
+        delays.record(delay.steady, at: targetTimestamp)
+        beatDelays.record(delay.beat, at: targetTimestamp)
+    }
+
     // MARK: - Stats
 
     private func printStatsIfDue(at timestamp: Double) {
@@ -242,6 +289,18 @@ final class MetalView: NSView {
         )
         // Written straight to the descriptor: unbuffered, so nothing is lost when the process is killed.
         FileHandle.standardOutput.write(Data((line + "\n").utf8))
+        if let delayLine = Self.delayStatsLine(displayID: displayID, performance: performance) {
+            FileHandle.standardOutput.write(Data((delayLine + "\n").utf8))
+        }
+    }
+
+    /// The delays from the sound to the screen, in whole milliseconds, as
+    /// `display 1 delay: 48 ms, beats 59 ms, worst 72 ms`; `nil` without a delay and a beat delay.
+    nonisolated static func delayStatsLine(displayID: CGDirectDisplayID, performance: PerformanceReading) -> String? {
+        guard let delay = performance.delay, let beatDelay = performance.beatDelay else { return nil }
+        let ms = PerformanceReading.milliseconds
+        let worst = performance.worstBeatDelay.map(ms) ?? "n/a"
+        return "display \(displayID) delay: \(ms(delay)), beats \(ms(beatDelay)), worst \(worst)"
     }
 
     static func statsLine(

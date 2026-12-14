@@ -23,6 +23,8 @@ final class TuningPanelController: NSObject, NSWindowDelegate {
     let silenceLabel: NSTextField
     /// The frame rate and the frame times, from `performanceText(_:)`.
     let performanceLabel: NSTextField
+    /// The delays from the sound to the screen, from `delayText(_:)`.
+    let delayLabel: NSTextField
     let testSignalCheckbox: NSButton
     let copyButton: NSButton
     let resetButton: NSButton
@@ -73,6 +75,7 @@ final class TuningPanelController: NSObject, NSWindowDelegate {
         meterBars = Self.meterTitles.map { _ in Self.makeMeterBar() }
         silenceLabel = NSTextField(labelWithString: "")
         performanceLabel = NSTextField(labelWithString: Self.performanceText(PerformanceReading()))
+        delayLabel = NSTextField(labelWithString: Self.delayText(PerformanceReading()))
         testSignalCheckbox = NSButton(checkboxWithTitle: "Test signal", target: nil, action: nil)
         copyButton = NSButton(title: "Copy as JSON", target: nil, action: nil)
         resetButton = NSButton(title: "Reset…", target: nil, action: nil)
@@ -118,7 +121,7 @@ final class TuningPanelController: NSObject, NSWindowDelegate {
         startMeterTimer()
     }
 
-    /// Reads the meters and the frame times once each and shows them.
+    /// Reads the meters and the frame times and delays once each and shows them.
     func refreshMeters() {
         let features = readMeters()
         let performance = readPerformance()
@@ -130,6 +133,7 @@ final class TuningPanelController: NSObject, NSWindowDelegate {
         meterBars[5].doubleValue = beatLamp
         silenceLabel.stringValue = features.isSilent ? "Silent" : ""
         performanceLabel.stringValue = Self.performanceText(performance)
+        delayLabel.stringValue = Self.delayText(performance)
     }
 
     /// Shows in every row the value the tuning holds.
@@ -200,6 +204,16 @@ final class TuningPanelController: NSObject, NSWindowDelegate {
         return "\(rate) frames/s · CPU \(cpu) · GPU \(gpu)"
     }
 
+    /// The delays from the sound to the screen in whole milliseconds, for example
+    /// `Sound to screen 48 ms · beats 59 ms · worst 72 ms`; only `Sound to screen n/a` until both the
+    /// delay and the beat delay are measured.
+    nonisolated static func delayText(_ reading: PerformanceReading) -> String {
+        guard let delay = reading.delay, let beatDelay = reading.beatDelay else { return "Sound to screen n/a" }
+        let ms = PerformanceReading.milliseconds
+        let worst = reading.worstBeatDelay.map(ms) ?? "n/a"
+        return "Sound to screen \(ms(delay)) · beats \(ms(beatDelay)) · worst \(worst)"
+    }
+
     /// Asks whether to reset every value, in an alert. True if Reset was chosen.
     static func askToReset() -> Bool {
         let alert = NSAlert()
@@ -256,6 +270,10 @@ final class TuningPanelController: NSObject, NSWindowDelegate {
         performanceLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let statusLine = NSStackView(views: [performanceLabel, NSView(), silenceLabel])
         statusLine.orientation = .horizontal
+        delayLabel.font = performanceLabel.font
+        delayLabel.textColor = .secondaryLabelColor
+        delayLabel.lineBreakMode = .byTruncatingTail
+        delayLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         // Controls.
         let controls = NSStackView(views: [testSignalCheckbox, NSView(), copyButton, resetButton])
@@ -302,13 +320,13 @@ final class TuningPanelController: NSObject, NSWindowDelegate {
             document.widthAnchor.constraint(equalTo: clip.widthAnchor),
         ])
 
-        let top = NSStackView(views: [meterGrid, statusLine, controls])
+        let top = NSStackView(views: [meterGrid, statusLine, delayLabel, controls])
         top.orientation = .vertical
         top.alignment = .leading
         top.spacing = 8
         top.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 8, right: 12)
         top.translatesAutoresizingMaskIntoConstraints = false
-        for view in [meterGrid, statusLine, controls] as [NSView] {
+        for view in [meterGrid, statusLine, delayLabel, controls] as [NSView] {
             view.widthAnchor.constraint(equalTo: top.widthAnchor, constant: -24).isActive = true
         }
 

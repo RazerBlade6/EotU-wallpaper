@@ -78,3 +78,42 @@ private final class Harness {
     #expect(harness.driver.live.director.sparkReach == 2.6)
     #expect(harness.driver.sparkReach == 2.6)
 }
+
+/// The timing a driver reads, and how often it was read.
+@MainActor
+private final class TimingSource {
+    var next = SoundTiming(soundTime: 1, windowCentre: 0.02, hop: 0.01)
+    var reads = 0
+}
+
+@MainActor
+@Test func theDriverKeepsTheSoundTimingReadWithTheFeatures() {
+    let source = TimingSource()
+    let driver = SceneDriver(
+        readSoundTiming: {
+            source.reads += 1
+            return source.next
+        },
+        readFeatures: { lively }
+    )
+    #expect(driver.soundTiming == nil)
+
+    // The first frame only starts the clock: nothing is read.
+    _ = driver.scene(at: 100)
+    #expect(driver.soundTiming == nil)
+    #expect(source.reads == 0)
+
+    _ = driver.scene(at: 100 + frame)
+    #expect(source.reads == 1)
+    #expect(driver.soundTiming == SoundTiming(soundTime: 1, windowCentre: 0.02, hop: 0.01))
+
+    // The same timestamp again does not move the scene on, so nothing is read.
+    source.next = SoundTiming(soundTime: 2, windowCentre: 0.02, hop: 0.01)
+    _ = driver.scene(at: 100 + frame)
+    #expect(source.reads == 1)
+    #expect(driver.soundTiming?.soundTime == 1)
+
+    _ = driver.scene(at: 100 + 2 * frame)
+    #expect(source.reads == 2)
+    #expect(driver.soundTiming?.soundTime == 2)
+}

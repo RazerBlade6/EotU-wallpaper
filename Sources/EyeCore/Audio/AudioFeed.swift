@@ -20,6 +20,10 @@ public final class AudioFeed {
     public private(set) var sampleRate: Double?
     /// Hops analysed by the current extractor; 0 before the first start.
     public var hopCount: Int { extractor?.hopCount ?? 0 }
+    /// When the sound behind the last read's analysis arrived, by the ring's stamps, set by each
+    /// `read(at:)`. `nil` before a stream has started, after a start, when the last read found the
+    /// stream broken or fed silence, and when the stamps do not cover the analysed samples.
+    public private(set) var soundTiming: SoundTiming?
 
     private var extractor: FeatureExtractor?
     /// `ring.droppedFrames` as last seen; a change means the stream broke.
@@ -63,6 +67,7 @@ public final class AudioFeed {
         self.sampleRate = sampleRate
         lastSampleTime = time
         accountedTime = time
+        soundTiming = nil
     }
 
     /// Changes the analysis's configuration. Nothing happens if it is the same as the current one.
@@ -82,7 +87,10 @@ public final class AudioFeed {
     ///
     /// `time` is any monotonic clock in seconds.
     public func read(at time: Double) -> AudioFeatures {
-        guard let extractor, let sampleRate else { return .silent }
+        guard let extractor, let sampleRate else {
+            soundTiming = nil
+            return .silent
+        }
 
         let dropped = ring.droppedFrames
         if dropped != lastDropped {
@@ -92,6 +100,7 @@ public final class AudioFeed {
             extractor.reset()
             lastSampleTime = time
             accountedTime = time
+            soundTiming = nil
             return extractor.take()
         }
 
@@ -102,6 +111,7 @@ public final class AudioFeed {
             extractor.process(UnsafeBufferPointer(rebasing: scratch[0 ..< count]))
             readAny = true
         }
+        var fedSilence = false
         if readAny {
             lastSampleTime = time
             accountedTime = time
@@ -116,7 +126,37 @@ public final class AudioFeed {
                 remaining -= count
             }
             accountedTime = time
+            fedSilence = true
         }
+        soundTiming = fedSilence ? nil : Self.soundTiming(
+            ring: ring,
+            pending: extractor.samplesSinceLastHop,
+            sampleRate: sampleRate,
+            configuration: configuration
+        )
         return extractor.take()
+    }
+
+    /// When the newest analysed sample arrived: the latest stamp moved back by the samples written
+    /// after that sample, at the stream's rate. So a sample counts as arriving when it would have
+    /// arrived had it been delivered the moment it was captured. `nil` without a hop analysed since
+    /// the analysis began or was reset, without a stamp, or when the stamp is older than that sample.
+    private static func soundTiming(
+        ring: RingBuffer,
+        pending: Int?,
+        sampleRate: Double,
+        configuration: FeatureExtractor.Configuration
+    ) -> SoundTiming? {
+        guard let pending, let stamp = ring.latestArrival else { return nil }
+        let totalRead = ring.totalRead
+        // More pending than ever read can only come of silence the feed made up; it would underflow.
+        guard UInt64(pending) <= totalRead else { return nil }
+        let analysed = totalRead - UInt64(pending)
+        guard stamp.written >= analysed else { return nil }
+        return SoundTiming(
+            soundTime: stamp.time - Double(stamp.written - analysed) / sampleRate,
+            windowCentre: Double(configuration.spectrum.windowSize) / 2 / sampleRate,
+            hop: Double(configuration.hopSize) / sampleRate
+        )
     }
 }

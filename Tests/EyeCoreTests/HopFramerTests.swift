@@ -117,3 +117,51 @@ private func expectedFrames(_ samples: [Float], window: Int, hop: Int) -> [[Floa
     #expect(append([], to: &framer).isEmpty)
     #expect(append([samples[2047]], to: &framer) == [samples])
 }
+
+// MARK: Samples since the last frame
+
+/// Appends `count` zeros in chunks of `chunkSize`.
+private func appendZeros(_ count: Int, inChunksOf chunkSize: Int, to framer: inout HopFramer) {
+    _ = append([Float](repeating: 0, count: count), inChunksOf: chunkSize, to: &framer)
+}
+
+@Test func samplesSinceLastFrameIsNilBeforeTheFirstFrame() {
+    var framer = HopFramer()
+    #expect(framer.samplesSinceLastFrame == nil)
+    appendZeros(2047, inChunksOf: 2047, to: &framer)
+    #expect(framer.samplesSinceLastFrame == nil)
+    appendZeros(1, inChunksOf: 1, to: &framer)
+    #expect(framer.samplesSinceLastFrame == 0)
+    framer.reset()
+    #expect(framer.samplesSinceLastFrame == nil)
+}
+
+@Test func samplesSinceLastFrameCountsFromTheLastFrame() {
+    for chunkSize in [10_000, 1, 100, 333] {
+        var framer = HopFramer()
+        appendZeros(2047, inChunksOf: chunkSize, to: &framer)
+        #expect(framer.samplesSinceLastFrame == nil)
+        appendZeros(1, inChunksOf: chunkSize, to: &framer)
+        #expect(framer.samplesSinceLastFrame == 0)
+        appendZeros(100, inChunksOf: chunkSize, to: &framer)
+        #expect(framer.samplesSinceLastFrame == 100)
+        appendZeros(412, inChunksOf: chunkSize, to: &framer)
+        #expect(framer.samplesSinceLastFrame == 0)
+    }
+}
+
+@Test func samplesSinceLastFrameIsTheSameInOneCallOrMany() {
+    for total in [2047, 2048, 2148, 2560] {
+        var whole = HopFramer()
+        appendZeros(total, inChunksOf: total, to: &whole)
+        var pieces = HopFramer()
+        appendZeros(total, inChunksOf: 37, to: &pieces)
+        #expect(whole.samplesSinceLastFrame == pieces.samplesSinceLastFrame)
+    }
+    var framer = HopFramer()
+    appendZeros(2148, inChunksOf: 2148, to: &framer)
+    #expect(framer.samplesSinceLastFrame == 100)
+    framer = HopFramer()
+    appendZeros(2560, inChunksOf: 2560, to: &framer)
+    #expect(framer.samplesSinceLastFrame == 0)
+}

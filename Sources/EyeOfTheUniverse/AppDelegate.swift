@@ -96,7 +96,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // as it does so.
         let driver = SceneDriver(
             live: LiveScene(director: Director(tuning: store.tuning, atRest: true)),
-            printsStats: printsStats
+            printsStats: printsStats,
+            readSoundTiming: { [weak listening] in listening?.soundTiming }
         ) { [weak listening] in
             listening?.readFeatures() ?? .silent
         }
@@ -110,6 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     displayID: display,
                     renderer: renderer,
                     scene: { timestamp in driver.scene(at: timestamp) },
+                    soundTiming: { driver.soundTiming },
                     printsStats: printsStats
                 )
             }

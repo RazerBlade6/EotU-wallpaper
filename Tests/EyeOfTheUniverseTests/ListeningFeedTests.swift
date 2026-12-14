@@ -183,3 +183,25 @@ private func tone(from start: Int = 0, count: Int) -> [Float] {
     #expect(harness.controller.readFeatures() == .silent)
     #expect(harness.controller.features == .silent)
 }
+
+// MARK: - Sound timing
+
+@MainActor
+@Test func theSoundTimingIsTheFeedsWhileListening() throws {
+    let harness = Harness(printsStats: false)
+    let controller = harness.controller!
+    #expect(controller.soundTiming == nil)
+
+    controller.start()
+    let samples = [Float](repeating: 0, count: 2048)
+    _ = samples.withUnsafeBufferPointer { harness.tap.ring.write($0, at: 50.0) }
+    harness.time += 2048.0 / 48000
+    controller.readFeatures()
+    let timing = try #require(controller.soundTiming)
+    #expect(timing == controller.feed.soundTiming)
+    #expect(abs(timing.soundTime - 50.0) <= 1e-9)
+
+    controller.stop()
+    #expect(controller.feed.soundTiming != nil)
+    #expect(controller.soundTiming == nil)
+}
