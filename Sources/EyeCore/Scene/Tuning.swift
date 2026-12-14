@@ -1,0 +1,277 @@
+/// Every value of the look and the analysis that the user tunes, in one place.
+///
+/// Each value is a `Double`, whatever the type of the setting it becomes, and its initial value is
+/// the baked default: `Tuning.defaults` is the look the app ships with. `Tuning.parameters` lists
+/// every value with its label, unit, group and slider range, in the order the tuning panel shows
+/// them; adding a value means adding a property here and its entry there.
+///
+/// The stored values are not checked: they may be out of range or not finite. Writes through the
+/// subscript are clamped, and the derived values (`restScene`, `particleSettings` and `analysis`)
+/// start from `clamped()`, so they are always valid, whatever is stored.
+///
+/// Lengths are in scene units unless a unit is given.
+public struct Tuning: Sendable, Equatable {
+    // MARK: Eye
+
+    /// The eye's size at rest: the distance from its centre to its furthest tip, in scene units.
+    public var eyeScale: Double = 0.9
+    /// The red of the eye's colour, from 0 to 1, in Display P3 and gamma-encoded with the sRGB
+    /// transfer function, the value a colour picker shows.
+    public var eyeRed: Double = 0.4
+    /// The green of the eye's colour, from 0 to 1, encoded as `eyeRed` is.
+    public var eyeGreen: Double = 4.0 / 15.0
+    /// The blue of the eye's colour, from 0 to 1, encoded as `eyeRed` is.
+    public var eyeBlue: Double = 2.0 / 3.0
+
+    // MARK: Glow
+
+    /// The red of the glow's colour, from 0 to 1, encoded as `eyeRed` is.
+    public var glowRed: Double = 0.605
+    /// The green of the glow's colour, from 0 to 1, encoded as `eyeRed` is.
+    public var glowGreen: Double = 0.574
+    /// The blue of the glow's colour, from 0 to 1, encoded as `eyeRed` is.
+    public var glowBlue: Double = 0.972
+    /// The halo's brightness right at the eye's edge, as a multiple of the glow colour in linear
+    /// light. 0 is no halo.
+    public var haloStrength: Double = 0.035
+    /// The distance, in scene units, over which the halo falls to 1/e moving away from the eye's edge.
+    public var haloRadius: Double = 0.018
+    /// The haze's strength, as a multiple of the glow colour in linear light. 0 is no haze.
+    public var hazeStrength: Double = 0.17
+    /// The distance, in scene units, over which the haze falls to 1/e moving away from the eye's edge.
+    public var hazeRadius: Double = 0.10
+    /// The distance, in scene units, over which the haze builds up moving away from the eye's edge,
+    /// reaching 1 - 1/e of its strength. 0 is no onset.
+    public var hazeOnset: Double = 0.03
+    /// The distance, in scene units, over which the haze also falls to 1/e moving outward beyond the
+    /// rim of the eye's core.
+    public var hazeReach: Double = 0.15
+
+    // MARK: Rays
+
+    /// The rays' brightness at rest, as a multiple of the glow colour in linear light. 0 is no rays.
+    public var rayStrength: Double = 0.15
+    /// How far the rays carry light outward at rest, in scene units.
+    public var rayLength: Double = 0.3
+    /// The distance, in scene units, over which the rays build up moving away from the eye's edge,
+    /// reaching 1 - 1/e of their brightness. 0 is no onset.
+    public var rayOnset: Double = 0.03
+
+    // MARK: Sparks
+
+    /// The sparks' brightness, as a multiple of the glow colour in linear light, for a spark of
+    /// brightness 1. 0 is no sparks.
+    public var sparkStrength: Double = 1.5
+    /// The radius of the ring the sparks are born on, in scene units.
+    public var sparkBirthRadius: Double = 0.085
+    /// How far a spark's direction may be from straight outward at its birth, in radians.
+    public var sparkAngularJitter: Double = 0.2
+    /// The lowest share of the flow speed a spark may be given at its birth.
+    public var sparkSpeedLow: Double = 0.6
+    /// The highest share of the flow speed a spark may be given at its birth.
+    public var sparkSpeedHigh: Double = 1.4
+    /// The smallest size a spark may be given at its birth, in scene units.
+    public var sparkSizeSmall: Double = 0.0015
+    /// The largest size a spark may be given at its birth, in scene units.
+    public var sparkSizeLarge: Double = 0.0035
+    /// The lowest base brightness a spark may be given at its birth, from 0 to 1.
+    public var sparkBrightnessLow: Double = 0.35
+    /// The highest base brightness a spark may be given at its birth, from 0 to 1.
+    public var sparkBrightnessHigh: Double = 1
+    /// The distance a spark travels, in scene units, over which it fades in.
+    public var sparkFadeInDistance: Double = 0.05
+    /// The share of the sparks' reach at which a spark starts to fade out.
+    public var sparkFadeOutStart: Double = 0.75
+    /// A spark's streak is as long as the spark travels in this time, in seconds.
+    public var sparkStreakTime: Double = 0.03
+
+    // MARK: Warp
+
+    /// The shockwave rings' width, in scene units: a ring's push falls to 1/e this far either side of
+    /// its radius.
+    public var ringWidth: Double = 0.07
+    /// The distance from the eye's centre, in scene units, at which the bulge's extra magnification
+    /// has fallen to 1/e.
+    public var bulgeRadius: Double = 0.3
+
+    // MARK: Bands
+
+    /// The bottom of the bass band, in hertz.
+    public var bassFrom: Double = 30
+    /// The edge between the bass band and the mid band, in hertz.
+    public var bassToMid: Double = 150
+    /// The edge between the mid band and the high band, in hertz.
+    public var midToHigh: Double = 2000
+    /// The top of the high band, in hertz.
+    public var highTo: Double = 12000
+
+    // MARK: Normalisation
+
+    /// The time, in seconds, over which a reference falls by half its power (6.0206 dB).
+    public var referenceHalfLife: Double = 10
+    /// The range, in dB, below a reference over which a feature reads from 0 to 1.
+    public var normalizerWindow: Double = 30
+    /// The furthest, in dB, a band's reference may sit under the loudness reference.
+    public var weakBandLimit: Double = 15
+    /// The loudness, in dBFS, below which a hop is quiet.
+    public var silenceThreshold: Double = -65
+    /// The time, in seconds, of quiet hops in a row before the output is flagged silent.
+    public var silenceHold: Double = 0.5
+    /// The time constant, in seconds, with which the features rise. 0 is instant.
+    public var featureAttack: Double = 0.015
+    /// The time constant, in seconds, with which the features fall. 0 is instant.
+    public var featureRelease: Double = 0.25
+
+    // MARK: Beats
+
+    /// How many times the median flux a peak must exceed to be a beat.
+    public var beatThresholdRatio: Double = 1.5
+    /// The time, in seconds, of flux the median is taken over.
+    public var beatMedianWindow: Double = 0.5
+    /// The time, in seconds, after a beat in which no other beat can be confirmed.
+    public var beatRefractory: Double = 0.11
+    /// The flux at or below which nothing can be a beat.
+    public var beatMinimumFlux: Double = 0.04
+    /// The flux that reads as a beat of strength 1.
+    public var beatFullFlux: Double = 0.6
+    /// The time constant, in seconds, with which the last beat's trace fades from the threshold. 0
+    /// is no trace.
+    public var beatThresholdDecay: Double = 0.15
+
+    // MARK: Drama
+
+    /// The normalised loudness, from 0 to 1, at or below which there is no drama.
+    public var dramaLevelStart: Double = 0.6
+    /// The normalised loudness, from 0 to 1, at or above which the beats count in full.
+    public var dramaLevelFull: Double = 0.9
+    /// The time constant, in seconds, with which a beat's energy fades.
+    public var dramaBeatMemory: Double = 2
+    /// The time constant, in seconds, with which the drama rises. 0 is instant.
+    public var dramaAttack: Double = 2
+    /// The time constant, in seconds, with which the drama falls. 0 is instant.
+    public var dramaRelease: Double = 4
+
+    public init() {}
+
+    /// The baked values: the look and the analysis the app ships with.
+    public static let defaults = Tuning()
+
+    // MARK: Reads, writes and clamping
+
+    /// The value of `parameter`. A value written is held inside the parameter's range; a value that
+    /// is not finite is ignored, and the stored value stays as it was.
+    public subscript(parameter: TuningParameter) -> Double {
+        get { self[keyPath: parameter.keyPath] }
+        set {
+            guard newValue.isFinite else { return }
+            self[keyPath: parameter.keyPath] = Self.clamp(newValue, to: parameter.range)
+        }
+    }
+
+    /// A copy in which every value is held inside its parameter's range, and a value that is not
+    /// finite is replaced by the parameter's default. A value already in range is kept as it is,
+    /// bit for bit.
+    public func clamped() -> Tuning {
+        var copy = self
+        for parameter in Self.parameters {
+            let value = self[keyPath: parameter.keyPath]
+            copy[keyPath: parameter.keyPath] = value.isFinite
+                ? Self.clamp(value, to: parameter.range)
+                : parameter.defaultValue
+        }
+        return copy
+    }
+
+    /// `value` held inside `range`. A value already inside is returned unchanged, so that a negative
+    /// zero at a bound of 0 keeps its sign.
+    private static func clamp(_ value: Double, to range: ClosedRange<Double>) -> Double {
+        if value < range.lowerBound { return range.lowerBound }
+        if value > range.upperBound { return range.upperBound }
+        return value
+    }
+
+    // MARK: Derived values
+
+    /// The rest pose for this tuning: the eye at its rest size and colour, with the static soft glow
+    /// and the rays at their minimum, and no wobble, rings, bulge or sparks.
+    public var restScene: SceneState {
+        let tuning = clamped()
+        return SceneState(
+            eyeScale: Float(tuning.eyeScale),
+            colour: SIMD3(Float(tuning.eyeRed), Float(tuning.eyeGreen), Float(tuning.eyeBlue)),
+            glowColour: SIMD3(Float(tuning.glowRed), Float(tuning.glowGreen), Float(tuning.glowBlue)),
+            haloStrength: Float(tuning.haloStrength),
+            haloRadius: Float(tuning.haloRadius),
+            hazeStrength: Float(tuning.hazeStrength),
+            hazeRadius: Float(tuning.hazeRadius),
+            hazeOnset: Float(tuning.hazeOnset),
+            hazeReach: Float(tuning.hazeReach),
+            ringWidth: Float(tuning.ringWidth),
+            bulgeRadius: Float(tuning.bulgeRadius),
+            rayStrength: Float(tuning.rayStrength),
+            rayLength: Float(tuning.rayLength),
+            rayOnset: Float(tuning.rayOnset),
+            sparkStrength: Float(tuning.sparkStrength)
+        )
+    }
+
+    /// The sparks' settings for this tuning. Each range runs from the lower of its pair to the
+    /// higher, so a crossed pair still gives a range. The reach keeps `ParticleSettings`' own
+    /// default: it is taken from the displays, not tuned.
+    public var particleSettings: ParticleSettings {
+        let tuning = clamped()
+        func range(_ a: Double, _ b: Double) -> ClosedRange<Float> {
+            Float(min(a, b)) ... Float(max(a, b))
+        }
+        return ParticleSettings(
+            birthRadius: Float(tuning.sparkBirthRadius),
+            angularJitter: Float(tuning.sparkAngularJitter),
+            speedRange: range(tuning.sparkSpeedLow, tuning.sparkSpeedHigh),
+            sizeRange: range(tuning.sparkSizeSmall, tuning.sparkSizeLarge),
+            brightnessRange: range(tuning.sparkBrightnessLow, tuning.sparkBrightnessHigh),
+            fadeInDistance: Float(tuning.sparkFadeInDistance),
+            fadeOutStart: Float(tuning.sparkFadeOutStart),
+            streakTime: Float(tuning.sparkStreakTime)
+        )
+    }
+
+    /// The analysis's configuration for this tuning. The hop and window sizes keep their defaults:
+    /// they are not tuned. The parameters' ranges keep the band edges in order and every value
+    /// within what the analysis accepts; the drama's full level is kept at least 0.01 above its start.
+    public var analysis: FeatureExtractor.Configuration {
+        let tuning = clamped()
+        let levelStart = Float(tuning.dramaLevelStart)
+        let levelFull = max(Float(tuning.dramaLevelFull), levelStart + 0.01)
+        return FeatureExtractor.Configuration(
+            spectrum: SpectrumAnalyzer.Configuration(
+                bass: tuning.bassFrom ..< tuning.bassToMid,
+                mid: tuning.bassToMid ..< tuning.midToHigh,
+                high: tuning.midToHigh ..< tuning.highTo
+            ),
+            normalizer: Normalizer.Configuration(
+                referenceHalfLife: tuning.referenceHalfLife,
+                window: Float(tuning.normalizerWindow),
+                weakBandLimit: Float(tuning.weakBandLimit),
+                silenceThreshold: Float(tuning.silenceThreshold),
+                silenceHold: tuning.silenceHold,
+                attack: tuning.featureAttack,
+                release: tuning.featureRelease
+            ),
+            onset: OnsetDetector.Configuration(
+                thresholdRatio: Float(tuning.beatThresholdRatio),
+                medianWindow: tuning.beatMedianWindow,
+                refractory: tuning.beatRefractory,
+                minimumFlux: Float(tuning.beatMinimumFlux),
+                fullFlux: Float(tuning.beatFullFlux),
+                thresholdDecay: tuning.beatThresholdDecay
+            ),
+            drama: DramaMeter.Configuration(
+                levelStart: levelStart,
+                levelFull: levelFull,
+                beatMemory: tuning.dramaBeatMemory,
+                attack: tuning.dramaAttack,
+                release: tuning.dramaRelease
+            )
+        )
+    }
+}

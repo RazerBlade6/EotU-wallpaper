@@ -137,22 +137,8 @@ public struct SceneState: Sendable, Equatable {
     /// pose has no particles; its spark strength is the one sparks are drawn at when there are some.
     /// The colour is the artwork's #6644AA taken as Display P3 components, which is more vivid than
     /// the sRGB original; it is deliberately darker than the glow, so that the eye stands out as a
-    /// wallpaper. The scale, the glow's colour, strengths and lengths, the rays' strength, length and
-    /// onset, and the sparks' strength are defaults; they become tuning values at M5.1 and are tuned
-    /// by the user at M7.3.
-    public static let rest = SceneState(
-        eyeScale: 0.9,
-        colour: SIMD3(0.4, 4.0 / 15.0, 2.0 / 3.0),
-        glowColour: restGlowColour,
-        haloStrength: 0.035,
-        haloRadius: 0.018,
-        hazeStrength: 0.17,
-        hazeRadius: 0.10,
-        hazeOnset: 0.03,
-        hazeReach: 0.15,
-        rayStrength: 0.15,
-        rayLength: 0.3,
-        rayOnset: 0.03,
-        sparkStrength: 1.5
-    )
+    /// wallpaper. The scale, the colours, the glow's strengths and lengths, the rays' strength, length
+    /// and onset, and the sparks' strength are tuning values: this is the rest pose of
+    /// `Tuning.defaults`, whose values are baked in there and tuned by the user at M7.3.
+    public static let rest = Tuning.defaults.restScene
 }

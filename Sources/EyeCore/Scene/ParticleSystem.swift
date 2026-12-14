@@ -1,7 +1,8 @@
 import Foundation
 
-/// How the sparks are born, move, look and die. The defaults are the sparks' look; they become tuning
-/// values at M5.1.
+/// How the sparks are born, move, look and die. The defaults are the sparks' look. All but `reach` are
+/// tuning values: `Tuning.particleSettings` makes the settings from a tuning, and `Tuning.defaults`
+/// gives these defaults.
 public struct ParticleSettings: Sendable, Equatable {
     /// The radius of the ring the sparks are born on, in scene units: just outside the eye's hole at
     /// its rest size.

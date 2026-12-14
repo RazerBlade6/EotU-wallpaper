@@ -1,0 +1,203 @@
+import EyeCore
+import Testing
+
+/// The stored values of `tuning`, by property name, as `Mirror` sees them.
+private func storedValues(_ tuning: Tuning) -> [String: Double] {
+    var values: [String: Double] = [:]
+    for child in Mirror(reflecting: tuning).children {
+        if let label = child.label, let value = child.value as? Double {
+            values[label] = value
+        }
+    }
+    return values
+}
+
+private func parameter(_ key: String) throws -> TuningParameter {
+    try #require(Tuning.parameters.first { $0.key == key })
+}
+
+/// A tuning with every parameter set by `value`.
+private func tuning(_ value: (TuningParameter) -> Double) -> Tuning {
+    var tuning = Tuning()
+    for parameter in Tuning.parameters {
+        tuning[keyPath: parameter.keyPath] = value(parameter)
+    }
+    return tuning
+}
+
+@Test func parametersListEveryStoredValueOnce() {
+    let children = Mirror(reflecting: Tuning.defaults).children
+    let labels = children.compactMap(\.label)
+    #expect(children.count == 52)
+    #expect(labels.count == 52)
+    #expect(Tuning.parameters.count == 52)
+
+    let keys = Tuning.parameters.map(\.key)
+    #expect(Set(keys).count == keys.count)
+    #expect(Set(keys) == Set(labels))
+    #expect(Set(Tuning.parameters.map { $0.keyPath as AnyKeyPath }).count == Tuning.parameters.count)
+    // Every stored value is a Double.
+    #expect(children.allSatisfy { $0.value is Double })
+}
+
+@Test func parametersAreGroupedTogetherInTheGroupsOrder() {
+    var seen: [TuningGroup] = []
+    for parameter in Tuning.parameters where seen.last != parameter.group {
+        seen.append(parameter.group)
+    }
+    #expect(seen == TuningGroup.allCases)
+    #expect(TuningGroup.allCases.allSatisfy { !$0.title.isEmpty })
+}
+
+@Test func eachKeyPathWritesThePropertyItsKeyNames() {
+    let defaults = storedValues(Tuning.defaults)
+    for parameter in Tuning.parameters {
+        let range = parameter.range
+        let middle = (range.lowerBound + range.upperBound) / 2
+        let value = middle != parameter.defaultValue ? middle : range.lowerBound
+        var tuning = Tuning.defaults
+        tuning[keyPath: parameter.keyPath] = value
+
+        let changed = storedValues(tuning).filter { defaults[$0.key] != $0.value }
+        #expect(changed.count == 1, "\(parameter.key)")
+        #expect(changed[parameter.key] == value, "\(parameter.key)")
+    }
+}
+
+@Test func defaultsLieInsideRangesAndLabelsAreGiven() {
+    for parameter in Tuning.parameters {
+        #expect(parameter.range.lowerBound < parameter.range.upperBound, "\(parameter.key)")
+        #expect(parameter.range.contains(parameter.defaultValue), "\(parameter.key)")
+        #expect(!parameter.label.isEmpty, "\(parameter.key)")
+    }
+}
+
+@Test func defaultsReproduceTheRestPose() {
+    let expected = SceneState(
+        eyeScale: 0.9,
+        colour: SIMD3(0.4, 4.0 / 15.0, 2.0 / 3.0),
+        glowColour: SIMD3(0.605, 0.574, 0.972),
+        haloStrength: 0.035,
+        haloRadius: 0.018,
+        hazeStrength: 0.17,
+        hazeRadius: 0.10,
+        hazeOnset: 0.03,
+        hazeReach: 0.15,
+        ringWidth: 0.07,
+        bulgeRadius: 0.3,
+        rayStrength: 0.15,
+        rayLength: 0.3,
+        rayOnset: 0.03,
+        sparkStrength: 1.5
+    )
+    #expect(Tuning.defaults.restScene == expected)
+    #expect(SceneState.rest == expected)
+}
+
+@Test func defaultsReproduceTheComponentsDefaults() {
+    // These pin `Tuning` to the components' own defaults until the tuned values are baked at M7.3.
+    #expect(Tuning.defaults.particleSettings == ParticleSettings())
+    #expect(Tuning.defaults.analysis == FeatureExtractor.Configuration())
+}
+
+/// Builds the analysis and the particle system from `tuning`, which traps if a configuration is
+/// refused, and checks the values the components rely on.
+private func expectValid(_ tuning: Tuning) {
+    let analysis = tuning.analysis
+    _ = FeatureExtractor(sampleRate: 48_000, configuration: analysis)
+    let settings = tuning.particleSettings
+    _ = ParticleSystem(seed: 1, settings: settings)
+
+    #expect(settings.speedRange.lowerBound <= settings.speedRange.upperBound)
+    #expect(settings.sizeRange.lowerBound <= settings.sizeRange.upperBound)
+    #expect(settings.brightnessRange.lowerBound <= settings.brightnessRange.upperBound)
+    #expect(analysis.drama.levelFull > analysis.drama.levelStart)
+
+    let spectrum = analysis.spectrum
+    #expect(spectrum.bass.lowerBound < spectrum.bass.upperBound)
+    #expect(spectrum.bass.upperBound == spectrum.mid.lowerBound)
+    #expect(spectrum.mid.lowerBound < spectrum.mid.upperBound)
+    #expect(spectrum.mid.upperBound == spectrum.high.lowerBound)
+    #expect(spectrum.high.lowerBound < spectrum.high.upperBound)
+
+    _ = tuning.restScene
+}
+
+@Test func everyTuningInRangeConvertsWithoutATrap() {
+    expectValid(tuning { $0.range.lowerBound })
+    expectValid(tuning { $0.range.upperBound })
+
+    var random = SplitMix64(state: 51)
+    for _ in 0 ..< 300 {
+        expectValid(tuning { parameter in
+            let unit = Double(random.next() >> 11) / Double(1 << 53)
+            let range = parameter.range
+            return range.lowerBound + unit * (range.upperBound - range.lowerBound)
+        })
+    }
+}
+
+@Test func storedValuesOutOfRangeOrNotFiniteConvertWithoutATrap() {
+    var tuning = Tuning()
+    tuning.dramaLevelFull = 0
+    tuning.dramaLevelStart = 2
+    tuning.sparkSpeedLow = .nan
+    tuning.sparkSizeSmall = 1
+    tuning.highTo = -.infinity
+    tuning.bassToMid = 1_000_000
+    tuning.normalizerWindow = -5
+    tuning.beatFullFlux = 0
+    tuning.referenceHalfLife = .infinity
+    tuning.eyeScale = .nan
+    expectValid(tuning)
+
+    let analysis = tuning.analysis
+    #expect(analysis.spectrum.high.upperBound == 12000)
+    #expect(tuning.particleSettings.speedRange.lowerBound == 0.6)
+    #expect(tuning.restScene.eyeScale == 0.9)
+}
+
+@Test func subscriptClampsWritesAndIgnoresValuesThatAreNotFinite() throws {
+    let eyeScale = try parameter("eyeScale")
+    var tuning = Tuning()
+
+    tuning[eyeScale] = 5
+    #expect(tuning.eyeScale == 1.2)
+    tuning[eyeScale] = -1
+    #expect(tuning.eyeScale == 0.3)
+    tuning[eyeScale] = 0.5
+    #expect(tuning.eyeScale == 0.5)
+    #expect(tuning[eyeScale] == 0.5)
+
+    tuning[eyeScale] = .nan
+    #expect(tuning.eyeScale == 0.5)
+    tuning[eyeScale] = .infinity
+    #expect(tuning.eyeScale == 0.5)
+    tuning[eyeScale] = -.infinity
+    #expect(tuning.eyeScale == 0.5)
+}
+
+@Test func clampedIsTheIdentityInRangeAndReplacesValuesThatAreNotFinite() {
+    let defaults = Tuning.defaults
+    let clamped = defaults.clamped()
+    #expect(clamped == defaults)
+    for parameter in Tuning.parameters {
+        #expect(
+            clamped[parameter].bitPattern == defaults[parameter].bitPattern,
+            "\(parameter.key)"
+        )
+    }
+
+    var tuning = Tuning()
+    tuning.hazeRadius = .nan
+    tuning.silenceThreshold = -.infinity
+    tuning.highTo = .infinity
+    tuning.rayStrength = 7
+    tuning.beatThresholdRatio = 0
+    let fixed = tuning.clamped()
+    #expect(fixed.hazeRadius == 0.10)
+    #expect(fixed.silenceThreshold == -65)
+    #expect(fixed.highTo == 12000)
+    #expect(fixed.rayStrength == 1)
+    #expect(fixed.beatThresholdRatio == 1)
+}
