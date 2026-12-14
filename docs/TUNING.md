@@ -1,46 +1,64 @@
 # Tuning
 
-This file tracks the changes to the look that the user asks for: what was asked, when, whether it was done at once or left for the tuning steps, what was done, and what is still open. An entry is added whenever the user asks for a change to the look. "Now" means it was built at once, because it changes what is drawn and is cheaper to change before the steps that build on it. "Later" means it is a matter of values and waits for the tuning steps: M5.1 (`Tuning`: every tunable parameter with its range and baked default), M5.5 (the tuning panel with sliders) and M7.3 (look tuning by the user in the panel, sign-off, and the tuned values baked in as defaults). The design itself stays in `docs/PLAN.md` and the measurements in `docs/CHECKS.md`.
+This file tracks the changes to the look that the user asks for: what was asked, when, whether it was done at once or left for the tuning steps, what was done, and what is still open. An entry is added whenever the user asks for a change to the look. "Now" means it was built at once, because it changes what is drawn and is cheaper to change before the steps that build on it. "Later" means it is a matter of values and waits for the tuning steps: M5.5 (the tuning panel with sliders) and M7.3 (look tuning by the user in the panel, sign-off, and the tuned values baked in as defaults). The design itself stays in `docs/PLAN.md` and the measurements in `docs/CHECKS.md`.
 
 ## Current rest values
 
-| Value | Rest value | Meaning | Set in |
+| Value | Rest value | Range | Meaning | Set in |
+|---|---|---|---|---|
+| Eye scale | 0.9 | 0.3 to 1.2 | Distance from the eye's centre to its furthest tip, in scene units | `Tuning.defaults` |
+| Eye colour | (0.4, 4/15, 2/3), Display P3 | 0 to 1 each | The eye's own violet, deliberately a little darker so that it stands out as a wallpaper | `Tuning.defaults` |
+| Glow colour | (0.605, 0.574, 0.972), Display P3 | 0 to 1 each | The glow's shade; sRGB #9C92FF, read from the left half of `images/eotu.png` | `Tuning.defaults` |
+| Halo strength | 0.035 | 0 to 0.2 | Brightness of the thin halo at the eye's edge, as a multiple of the glow colour in linear light | `Tuning.defaults` |
+| Halo radius | 0.018 scene units | 0.002 to 0.1 | Distance over which the halo falls to 1/e | `Tuning.defaults` |
+| Haze strength | 0.17 | 0 to 0.6 | Strength of the wide haze, as a multiple of the glow colour in linear light: the brightness it would have at the eye's edge without the onset. With the onset its peak is about half of this, a little way out from the edge | `Tuning.defaults` |
+| Haze radius | 0.10 scene units | 0.01 to 0.5 | Distance from the eye's edge over which the haze falls to 1/e | `Tuning.defaults` |
+| Haze onset | 0.03 scene units | 0 to 0.15 | Distance from the eye's edge over which the haze builds up, so the narrow gaps in the pattern stay dark | `Tuning.defaults` |
+| Haze reach | 0.15 scene units | 0.01 to 0.6 | Distance beyond the rim radius over which the haze falls to 1/e | `Tuning.defaults` |
+| Rim radius | 270 source pixels | not tunable | Approximate radius of the eye's core, where the dense pattern ends and the spokes run on alone; a look constant, not a measured edge | `EyeArt` |
+| Hole radius | 69 source pixels | not tunable | Radius of the eye's hole | `EyeArt` |
+| Ray strength | 0.15 | 0 to 1 | Brightness of the rays, as a multiple of the glow colour in linear light, where the light they carry is 1; the rays' minimum | `Tuning.defaults` |
+| Ray length | 0.3 scene units | 0.05 to 1 | How far the rays carry light outward, fading linearly on the way | `Tuning.defaults` |
+| Ray onset | 0.03 scene units | 0 to 0.15 | Distance from the eye's edge over which the rays build up, so the gaps of the pattern and the outline stay dark | `Tuning.defaults` |
+| Spark strength | 1.5 | 0 to 5 | Brightness of a spark of brightness 1, as a multiple of the glow colour in linear light | `Tuning.defaults` |
+| Mask inner and outer | 1.0 and 1.25 hole radii | not tunable | Nothing within the inner radius, the hole's own, is lit; the glow returns smoothly by the outer one | `glowMaskInner` and `glowMaskOuter`, shader constants in `Eye.metal` |
+| Core light radius | 0.75 rim radii | not tunable | Radius of the light pass's soft core light, which the rays are made from | `lightCoreShare`, shader constant in `Light.metal` |
+| Emission | 0.5 | not tunable | The eye's own light where it covers a point, as a share of a ray's full brightness | `lightEmission`, shader constant in `Light.metal` |
+
+The particles' values, in `ParticleSettings` (M4.7) and baked in `Tuning.defaults` (M5.1) except the reach, are not in `SceneState.rest`, because the rest pose has no particles:
+
+| Value | Default | Range | Meaning | Set in |
+|---|---|---|---|---|
+| Birth radius | 0.085 scene units | 0.02 to 0.3 | Radius of the ring the sparks are born on, just outside the hole at its rest size | `Tuning.defaults` |
+| Angular jitter | 0.2 rad | 0 to 1 | How far a spark's direction may differ from straight outward | `Tuning.defaults` |
+| Speed range | 0.6 to 1.4 | 0.1 to 2 (low), 0.1 to 3 (high) | Each spark's share of the flow speed | `Tuning.defaults` |
+| Size range | 0.0015 to 0.0035 scene units | 0.0005 to 0.01 each | A spark's size: the distance from its centre line at which its light falls to 1/e | `Tuning.defaults` |
+| Brightness range | 0.35 to 1 | 0 to 1 each | A spark's brightness | `Tuning.defaults` |
+| Fade-in distance | 0.05 scene units | 0 to 0.3 | Distance of travel over which a spark fades in | `Tuning.defaults` |
+| Reach | 2.1 scene units | not tunable, from the displays at M5.4 | Distance from the centre at which a spark dies, beyond the furthest corner of a 16:9 display | `ParticleSettings` |
+| Fade-out start | 0.75 of the reach | 0.2 to 1 | Distance from which a spark fades out, reaching 0 at the reach | `Tuning.defaults` |
+| Streak time | 0.03 s | 0 to 0.15 s | A spark is drawn as a streak as long as it travels in this time | `Tuning.defaults` |
+| Smallest drawn size | 0.8 pixels | not tunable | A spark's size, the distance from its centre line at which its light falls to 1/e, is drawn no smaller than this, and the spark is dimmer by the same factor when widened | `sparkSmallestSigma`, shader constant in `Sparks.metal` |
+
+Since M5.1 the `SceneState` values and the particles' values (except the reach) are tuning values in `Tuning`, baked in `Tuning.defaults`; the ranges above are the sliders' ranges, from `Tuning.parameters`, and the eye's colour is tunable as three values, like the glow's. On 2026-12-14 the user decided that the shader constants (the rim radius, the hole mask factors, the light pass's `lightCoreShare` and `lightEmission`, and the wobble's shape constants) stay constants, and that any one can be promoted to a tuning value at M7.3 if the user wants to move it. The ring width (0.07, 0.02 to 0.25) and the bulge radius (0.3, 0.05 to 0.8) are tuning values too.
+
+The analysis values are tuning values as well, with their baked defaults, which are the defaults of the analysis configurations, and the slider ranges in `Tuning.parameters`. The window and hop sizes are not tuned.
+
+| Group | Value | Default | Range |
 |---|---|---|---|
-| Eye scale | 0.9 | Distance from the eye's centre to its furthest tip, in scene units | `SceneState.rest` |
-| Eye colour | (0.4, 4/15, 2/3), Display P3 | The eye's own violet, deliberately a little darker so that it stands out as a wallpaper | `SceneState.rest` |
-| Glow colour | (0.605, 0.574, 0.972), Display P3 | The glow's shade; sRGB #9C92FF, read from the left half of `images/eotu.png` | `SceneState.rest` |
-| Halo strength | 0.035 | Brightness of the thin halo at the eye's edge, as a multiple of the glow colour in linear light | `SceneState.rest` |
-| Halo radius | 0.018 scene units | Distance over which the halo falls to 1/e | `SceneState.rest` |
-| Haze strength | 0.17 | Strength of the wide haze, as a multiple of the glow colour in linear light: the brightness it would have at the eye's edge without the onset. With the onset its peak is about half of this, a little way out from the edge | `SceneState.rest` |
-| Haze radius | 0.10 scene units | Distance from the eye's edge over which the haze falls to 1/e | `SceneState.rest` |
-| Haze onset | 0.03 scene units | Distance from the eye's edge over which the haze builds up, so the narrow gaps in the pattern stay dark | `SceneState.rest` |
-| Haze reach | 0.15 scene units | Distance beyond the rim radius over which the haze falls to 1/e | `SceneState.rest` |
-| Rim radius | 270 source pixels | Approximate radius of the eye's core, where the dense pattern ends and the spokes run on alone; a look constant, not a measured edge | `EyeArt` |
-| Hole radius | 69 source pixels | Radius of the eye's hole | `EyeArt` |
-| Ray strength | 0.15 | Brightness of the rays, as a multiple of the glow colour in linear light, where the light they carry is 1; the rays' minimum | `SceneState.rest` |
-| Ray length | 0.3 scene units | How far the rays carry light outward, fading linearly on the way | `SceneState.rest` |
-| Ray onset | 0.03 scene units | Distance from the eye's edge over which the rays build up, so the gaps of the pattern and the outline stay dark | `SceneState.rest` |
-| Spark strength | 1.5 | Brightness of a spark of brightness 1, as a multiple of the glow colour in linear light | `SceneState.rest` |
-| Mask inner and outer | 1.0 and 1.25 hole radii | Nothing within the inner radius, the hole's own, is lit; the glow returns smoothly by the outer one | `glowMaskInner` and `glowMaskOuter`, shader constants in `Eye.metal` |
-| Core light radius | 0.75 rim radii | Radius of the light pass's soft core light, which the rays are made from | `lightCoreShare`, shader constant in `Light.metal` |
-| Emission | 0.5 | The eye's own light where it covers a point, as a share of a ray's full brightness | `lightEmission`, shader constant in `Light.metal` |
-
-The particles' values, in `ParticleSettings` (M4.7), are not in `SceneState.rest`, because the rest pose has no particles:
-
-| Value | Default | Meaning | Set in |
-|---|---|---|---|
-| Birth radius | 0.085 scene units | Radius of the ring the sparks are born on, just outside the hole at its rest size | `ParticleSettings` |
-| Angular jitter | 0.2 rad | How far a spark's direction may differ from straight outward | `ParticleSettings` |
-| Speed range | 0.6 to 1.4 | Each spark's share of the flow speed | `ParticleSettings` |
-| Size range | 0.0015 to 0.0035 scene units | A spark's size: the distance from its centre line at which its light falls to 1/e | `ParticleSettings` |
-| Brightness range | 0.35 to 1 | A spark's brightness | `ParticleSettings` |
-| Fade-in distance | 0.05 scene units | Distance of travel over which a spark fades in | `ParticleSettings` |
-| Reach | 2.1 scene units | Distance from the centre at which a spark dies, beyond the furthest corner of a 16:9 display | `ParticleSettings` |
-| Fade-out start | 0.75 of the reach | Distance from which a spark fades out, reaching 0 at the reach | `ParticleSettings` |
-| Streak time | 0.03 s | A spark is drawn as a streak as long as it travels in this time | `ParticleSettings` |
-| Smallest drawn size | 0.8 pixels | A spark's size, the distance from its centre line at which its light falls to 1/e, is drawn no smaller than this, and the spark is dimmer by the same factor when widened | `sparkSmallestSigma`, shader constant in `Sparks.metal` |
-
-The `SceneState` values become tuning values at M5.1. Whether the rim radius, the mask factors and the light pass's two constants become tunable is not decided.
+| Bands | Bass from, bass to mid | 30 and 150 Hz | 20 to 60 and 80 to 300 Hz |
+| Bands | Mid to high, high to | 2000 and 12000 Hz | 1000 to 4000 and 6000 to 20000 Hz |
+| Normalisation | Reference half-life | 10 s | 2 to 60 s |
+| Normalisation | Window | 30 dB | 10 to 60 dB |
+| Normalisation | Weak band limit | 15 dB | 0 to 40 dB |
+| Normalisation | Silence threshold, silence hold | -65 dBFS, 0.5 s | -90 to -40 dBFS, 0 to 3 s |
+| Normalisation | Attack, release | 0.015 s, 0.25 s | 0 to 0.2 s, 0.02 to 2 s |
+| Beats | Threshold ratio | 1.5 | 1 to 4 |
+| Beats | Median window, refractory time | 0.5 s, 0.11 s | 0.1 to 2 s, 0.03 to 0.5 s |
+| Beats | Minimum flux, full flux | 0.04, 0.6 | 0 to 0.5, 0.1 to 3 |
+| Beats | Threshold decay | 0.15 s | 0 to 1 s |
+| Drama | Level start, level full | 0.6, 0.9 | 0 to 0.95, 0.05 to 1 |
+| Drama | Beat memory, attack, release | 2 s, 2 s, 4 s | 0.2 to 10 s, 0.1 to 10 s, 0.1 to 20 s |
 
 ## Changes
 

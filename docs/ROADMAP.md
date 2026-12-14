@@ -56,7 +56,7 @@ Description: A music-reactive animated wallpaper for macOS that draws the Eye of
 
 ## M5 — Sound into motion
 
-- [ ] 1. `Tuning`: every tunable parameter with its range and baked default
+- [x] 1. `Tuning`: every tunable parameter with its range and baked default
 - [ ] 2. Scene clock: `advance(to:)`, a clamped time step and integrated phases
 - [ ] 3. Director
   - [ ] 3.1. Loudness to flow speed, wobble, glow and ray length
