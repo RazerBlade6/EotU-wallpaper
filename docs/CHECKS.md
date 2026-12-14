@@ -413,7 +413,19 @@ M4.1 measurements, on the development Mac (M5 Pro, macOS 26.7.3):
 - With a hand-written `tuning.json` holding `"flowIdle": 0.5`, `--window --tuning --stats` was run for 7 seconds in silence. The `scene:` lines read `flow 0.50` (the default is 0.10), so the file is read at launch.
 - The display lines read 60.0 callbacks/s and 60.0 frames/s, interval 16.7 to 16.7 ms, at 1920x1200, with `--tuning` given (the panel itself was not seen from the terminal). The file was unchanged afterwards.
 - The panel's layout was looked at in an image rendered off screen: the meters, the performance line, the controls, the group headings and the rows are laid out as designed, and a changed value's label is bold.
-- Not checked, and the user's to check: the panel on screen in use (moving sliders, typing, Reset, Copy as JSON, the test-signal switch, and how the meters read with music).
+- The user's check, on 2026-12-14: the panel opens from "Tuning…" and with `--tuning`, the sliders and typing both work and change the look live, Reset and Copy as JSON work, and the meters read well with music. Not checked: the test-signal switch.
+
+## M5.6 live check: sound-to-screen delay
+
+**Outcome: passed**, on 2026-12-14, at M5.6, for what was measured. Run on the development Mac (M5 Pro, macOS 26.7.3), with the bundled binary run directly, in a window (`--window --stats`), 1920x1200 drawable, 60 frames a second.
+
+- `swift test`: all 658 tests pass (75, 271 and 312 in the three targets). Not tested: Metal's presented handler itself, because no test presents a frame.
+- With the Mac's real audio (`--listen`, nothing playing, so the tap delivered zeros at about 94 callbacks a second), 9 seconds: every delay line read 43 ms, beats 53 to 54 ms, worst 59 ms.
+- With the test signal (`--test-signal`), two runs of 14 and 22 seconds: 47 to 49 ms, beats 57 to 60 ms, worst 66 to 69 ms. The test signal is pumped by a timer in larger chunks than the tap's buffers, which is the likely reason it reads a little higher (not verified).
+- The number leaves out the tap's own delay before the samples reach the app (the plan's estimate is 10 to 20 ms) and the display's response time. Adding the estimate to the real-audio numbers gives about 65 to 75 ms for a beat on average and about 70 to 80 ms at worst, under the 100 ms criterion and in line with the plan's estimate of about 80 ms at worst. The tap's delay itself was not measured; Core Audio's capture time stamp was not verified to mean anything for a tap, and can be looked at at M7.1 if the number matters.
+- Seen, to follow up at M7.1, not solved: in these windowed runs about a third of the once-a-second display lines showed one or two skipped callbacks (57.0 to 59.2 frames/s, largest interval 29.1 to 29.2 ms, once 62.4 ms), and the rest read 60.0 with 16.7 to 16.7 ms. The commit before M5.6 (`48a3408`), built separately and run twice the same way for 22 seconds, showed the same (8 and 7 of 21 lines), so M5.6 did not cause it. The earlier checks at M5.4 and M5.5 recorded only the last lines of their runs, which read 60.0. The cause was not investigated; the Mac had just finished builds each time.
+- Known small inaccuracy, not fixed: for less than one hop (about 11 ms) after real samples resume following made-up silence, the computed arrival time can be too early, until the first hop completes on real samples.
+- Not checked, and the user's to check: the line in the panel on screen, the delay with music playing, and whether sound and motion feel simultaneous.
 
 ## Carried forward from M2
 

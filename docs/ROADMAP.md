@@ -66,7 +66,7 @@ Description: A music-reactive animated wallpaper for macOS that draws the Eye of
   - [x] 3.5. Colour within the violet family
 - [x] 4. Live wallpaper: tap, analyser, Director and renderer joined on every display, in sync
 - [x] 5. Tuning panel: generated sliders, live meters, test signal switch, save, reset and copy as JSON
-- [ ] 6. Sound-to-screen delay: timed in the app from samples arriving to the frame shown, and
+- [x] 6. Sound-to-screen delay: timed in the app from samples arriving to the frame shown, and
       displayed in the tuning panel
 
 ## M6 — Wallpaper behaviour
