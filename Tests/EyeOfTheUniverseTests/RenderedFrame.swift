@@ -45,6 +45,12 @@ struct RenderedFrame {
         )
     }
 
+    /// The eye's coverage of pixel (x, y) when it is drawn in `colour`, measured from the blue
+    /// channel: the channel decoded to linear light, over the colour's own blue in linear light.
+    func coverage(x: Int, y: Int, of colour: SIMD3<Float>) -> Double {
+        Double(SceneUniforms.decode(Float(self[x, y].blue) / 1023)) / Double(SceneUniforms.decode(colour.z))
+    }
+
     /// Renders `scene` into a new `width` x `height` texture and reads it back.
     @MainActor
     static func render(_ renderer: Renderer, scene: SceneState, width: Int, height: Int) throws -> RenderedFrame {

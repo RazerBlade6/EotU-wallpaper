@@ -9,8 +9,9 @@
 public struct SceneState: Sendable, Equatable {
     /// The eye's size: the distance from its centre to its furthest tip, in scene units.
     public var eyeScale: Float
-    /// The eye's colour, red, green and blue from 0 to 1, as the drawable stores them: the layer is
-    /// tagged Display P3. M4.3 settles the colour handling.
+    /// The eye's colour in Display P3, gamma-encoded with the sRGB transfer function: red, green and
+    /// blue from 0 to 1, the values a colour picker shows. The renderer decodes them to linear light,
+    /// blends there and encodes once at the end, into a drawable tagged Display P3.
     public var colour: SIMD3<Float>
 
     public init(eyeScale: Float, colour: SIMD3<Float>) {
@@ -18,6 +19,8 @@ public struct SceneState: Sendable, Equatable {
         self.colour = colour
     }
 
-    /// The eye at rest, in the artwork's own colour, #6644AA. The size is provisional until M4.3.
+    /// The eye at rest. The colour is the artwork's #6644AA taken as Display P3 components, which is
+    /// more vivid than the sRGB original. The scale is the default rest size; it becomes a tuning
+    /// value at M5.1 and is tuned by the user at M7.3.
     public static let rest = SceneState(eyeScale: 0.9, colour: SIMD3(0.4, 4.0 / 15.0, 2.0 / 3.0))
 }

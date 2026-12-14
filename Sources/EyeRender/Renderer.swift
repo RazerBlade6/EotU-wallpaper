@@ -4,8 +4,8 @@ import Metal
 
 /// The scene's uniforms, as every pass reads them. The layout must match `SceneUniforms` in
 /// `Scene.metal`: `resolution` at offset 0, `artCentre` at 8, `artSize` at 16 (`SIMD2<Float>`, like
-/// `float2`, is 8-byte aligned), `pixelsPerUnit` at 24, `unitsPerSourcePixel` at 28 and `colour` at 32
-/// (`SIMD4<Float>`, like `float4`, is 16-byte aligned), 48 bytes in all.
+/// `float2`, is 8-byte aligned), `pixelsPerUnit` at 24, `unitsPerSourcePixel` at 28, `edgeSamples`
+/// at 32 and `colour` at 48 (`SIMD4<Float>`, like `float4`, is 16-byte aligned), 64 bytes in all.
 public struct SceneUniforms: Equatable, Sendable {
     /// The drawable's size in pixels.
     public var resolution: SIMD2<Float>
@@ -17,7 +17,10 @@ public struct SceneUniforms: Equatable, Sendable {
     public var pixelsPerUnit: Float
     /// Scene units per source pixel.
     public var unitsPerSourcePixel: Float
-    /// The eye's colour in red, green and blue; the fourth value is unused.
+    /// How many taps across and down the edge's coverage is supersampled with, from
+    /// `edgeSamples(pixelsPerSourcePixel:)`.
+    public var edgeSamples: UInt32
+    /// The eye's colour in linear light, red, green and blue; the fourth value is unused.
     public var colour: SIMD4<Float>
 
     public init(
@@ -26,6 +29,7 @@ public struct SceneUniforms: Equatable, Sendable {
         artSize: SIMD2<Float>,
         pixelsPerUnit: Float,
         unitsPerSourcePixel: Float,
+        edgeSamples: UInt32,
         colour: SIMD4<Float>
     ) {
         self.resolution = resolution
@@ -33,6 +37,7 @@ public struct SceneUniforms: Equatable, Sendable {
         self.artSize = artSize
         self.pixelsPerUnit = pixelsPerUnit
         self.unitsPerSourcePixel = unitsPerSourcePixel
+        self.edgeSamples = edgeSamples
         self.colour = colour
     }
 
@@ -40,16 +45,45 @@ public struct SceneUniforms: Equatable, Sendable {
     /// `height` pixels.
     ///
     /// One scene unit is half the target's shorter side, and the eye's radius in source pixels is
-    /// `scene.eyeScale` scene units, so every display shows the eye at the same relative size.
+    /// `scene.eyeScale` scene units, so every display shows the eye at the same relative size. The
+    /// scene's colour is gamma-encoded; the uniforms carry it in linear light, where the composite
+    /// pass blends.
     public init(scene: SceneState, geometry: ArtGeometry, width: Int, height: Int) {
+        let pixelsPerUnit = 0.5 * Float(min(width, height))
+        let unitsPerSourcePixel = scene.eyeScale / geometry.radius
         self.init(
             resolution: SIMD2(Float(width), Float(height)),
             artCentre: geometry.centre,
             artSize: SIMD2(Float(geometry.width), Float(geometry.height)),
-            pixelsPerUnit: 0.5 * Float(min(width, height)),
-            unitsPerSourcePixel: scene.eyeScale / geometry.radius,
-            colour: SIMD4(scene.colour, 1)
+            pixelsPerUnit: pixelsPerUnit,
+            unitsPerSourcePixel: unitsPerSourcePixel,
+            edgeSamples: Self.edgeSamples(pixelsPerSourcePixel: pixelsPerUnit * unitsPerSourcePixel),
+            colour: SIMD4(
+                Self.decode(scene.colour.x),
+                Self.decode(scene.colour.y),
+                Self.decode(scene.colour.z),
+                1
+            )
         )
+    }
+
+    /// How many taps across and down the edge's coverage takes in each pixel, when a source pixel
+    /// is drawn `pixelsPerSourcePixel` drawable pixels wide.
+    ///
+    /// Drawn at the artwork's size or larger, one tap per pixel sees every part of the eye. Drawn
+    /// smaller, one tap misses spikes thinner than a pixel, so the pixel is sampled on an N x N grid
+    /// with N = ceil(1 / s), which puts the taps no further apart than a source pixel; four is the
+    /// most, which the eye only needs when it is drawn under a third of its size.
+    public static func edgeSamples(pixelsPerSourcePixel s: Float) -> UInt32 {
+        // Not a positive number: there is no sensible size, so take the most careful grid.
+        guard s > 0 else { return 4 }
+        return UInt32(min(max((1 / s).rounded(.up), 1), 4))
+    }
+
+    /// A channel decoded from the sRGB transfer function to linear light, both from 0 to 1. Display
+    /// P3 uses the same transfer function as sRGB.
+    public static func decode(_ encoded: Float) -> Float {
+        encoded <= 0.04045 ? encoded / 12.92 : pow((encoded + 0.055) / 1.055, 2.4)
     }
 }
 

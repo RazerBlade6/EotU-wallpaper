@@ -1,6 +1,7 @@
 @testable import EyeOfTheUniverse
 import EyeCore
 import EyeRender
+import Foundation
 import Metal
 import Testing
 
@@ -15,79 +16,184 @@ private let stencil = Result<Stencil, any Error> {
     return Stencil(mask: mask, field: DistanceField(mask: mask))
 }
 
-/// Renders the eye at rest from the real stencil through the real pipeline, and checks its area,
-/// its hole and where its deepest point lands.
+/// The real stencil drawn through the real pipeline, with what the checks need beside it.
+private struct StencilFrame {
+    let frame: RenderedFrame
+    let scene: SceneState
+    let uniforms: SceneUniforms
+    /// The field as the renderer's texture holds it, for the reference.
+    let field: StoredField
+
+    var width: Int { frame.width }
+    var height: Int { frame.height }
+    /// Drawable pixels per source pixel.
+    var scale: Double { Double(uniforms.pixelsPerUnit) * Double(uniforms.unitsPerSourcePixel) }
+
+    func coverage(x: Int, y: Int) -> Double {
+        frame.coverage(x: x, y: y, of: scene.colour)
+    }
+
+    /// The largest difference between any pixel's coverage and the reference's.
+    func worstDifferenceFromTheReference() -> Double {
+        let reference = ReferenceCoverage(field: field, uniforms: uniforms)
+        var worst = 0.0
+        for y in 0 ..< height {
+            for x in 0 ..< width {
+                worst = max(worst, abs(coverage(x: x, y: y) - reference[x, y]))
+            }
+        }
+        return worst
+    }
+}
+
+/// Renders `scene` from the real stencil at `width` x `height`.
 @MainActor
-private func checkRestingEye(width: Int, height: Int) throws {
+private func renderStencil(_ scene: SceneState = .rest, width: Int, height: Int) throws -> StencilFrame {
     let stencil = try stencil.get()
     let device = try #require(MTLCreateSystemDefaultDevice())
     let renderer = try Renderer(device: device)
-    try renderer.setDistanceField(DistanceFieldTexture.make(from: stencil.field, device: device))
-    let scene = SceneState.rest
-    let frame = try RenderedFrame.render(renderer, scene: scene, width: width, height: height)
-    try frame.dumpIfRequested(as: "m4.2-\(width)x\(height).png")
+    let texture = try DistanceFieldTexture.make(from: stencil.field, device: device)
+    try renderer.setDistanceField(texture)
+    return try StencilFrame(
+        frame: RenderedFrame.render(renderer, scene: scene, width: width, height: height),
+        scene: scene,
+        uniforms: SceneUniforms(scene: scene, geometry: EyeArt.geometry, width: width, height: height),
+        field: StoredField(texture)
+    )
+}
 
-    let uniforms = SceneUniforms(scene: scene, geometry: EyeArt.geometry, width: width, height: height)
-    // Drawable pixels per source pixel.
-    let scale = uniforms.pixelsPerUnit * uniforms.unitsPerSourcePixel
-    let centre = SIMD2(Float(width), Float(height)) / 2
+/// Renders the eye at rest and checks every pixel against the reference, its area and its hole.
+@MainActor
+@discardableResult
+private func checkRestingEye(width: Int, height: Int, edgeSamples: UInt32) throws -> StencilFrame {
+    let stencil = try stencil.get()
+    let rendered = try renderStencil(width: width, height: height)
+    try rendered.frame.dumpIfRequested(as: "m4.3-\(width)x\(height).png")
+    #expect(rendered.uniforms.edgeSamples == edgeSamples)
 
-    // A flat silhouette: every pixel is the eye's colour or black.
-    var coloured = 0
-    var other = 0
-    for y in 0 ..< height {
-        for x in 0 ..< width {
-            let pixel = frame[x, y]
-            if pixel.has(scene.colour) {
-                coloured += 1
-            } else if !pixel.isBlack {
-                other += 1
-            }
-        }
-    }
-    #expect(other == 0)
+    // Every pixel as the reference has it.
+    let worst = rendered.worstDifferenceFromTheReference()
+    #expect(worst <= 0.03, "coverage off the reference by up to \(worst)")
 
     // The area matches the mask's coverage, scaled to the drawable.
-    let coverage = stencil.mask.coverage.reduce(0.0) { $0 + Double($1) } / 255
-    let expectedArea = coverage * Double(scale * scale)
-    #expect(abs(Double(coloured) - expectedArea) <= 0.03 * expectedArea,
-            "\(coloured) coloured pixels against an expected area of \(expectedArea)")
+    var area = 0.0
+    for y in 0 ..< height {
+        for x in 0 ..< width {
+            area += rendered.coverage(x: x, y: y)
+        }
+    }
+    let maskArea = stencil.mask.coverage.reduce(0.0) { $0 + Double($1) } / 255
+    let expectedArea = maskArea * rendered.scale * rendered.scale
+    #expect(abs(area / expectedArea - 1) <= 0.015, "area \(area) against an expected \(expectedArea)")
 
-    // The hole is at the centre of the target.
-    #expect(frame[width / 2, height / 2].isBlack)
-    let holeReach = 0.8 * EyeArt.holeRadius * scale
+    // The hole is at the centre of the target: everything well inside it is black.
+    let centre = SIMD2(Double(width), Double(height)) / 2
+    let holeReach = 0.8 * Double(EyeArt.holeRadius) * rendered.scale
     var inHole = 0
     var notBlackInHole = 0
     for y in 0 ..< height {
         for x in 0 ..< width {
-            let offset = SIMD2(Float(x) + 0.5, Float(y) + 0.5) - centre
+            let offset = SIMD2(Double(x) + 0.5, Double(y) + 0.5) - centre
             guard (offset * offset).sum().squareRoot() <= holeReach else { continue }
             inHole += 1
-            if !frame[x, y].isBlack { notBlackInHole += 1 }
+            if !rendered.frame[x, y].isBlack { notBlackInHole += 1 }
         }
     }
     #expect(inHole > 0)
     #expect(notBlackInHole == 0, "\(notBlackInHole) of \(inHole) pixels in the hole are not black")
-
-    // The source pixel deepest inside the eye lands on a coloured pixel, through the uniforms' mapping.
-    let field = stencil.field
-    let deepest = try #require(field.distances.indices.min { field.distances[$0] < field.distances[$1] })
-    let source = SIMD2(Float(deepest % field.width) + 0.5, Float(deepest / field.width) + 0.5)
-    let offset = (source - uniforms.artCentre) * uniforms.unitsPerSourcePixel
-    let scenePosition = SIMD2(offset.x, -offset.y)
-    let drawable = centre + SIMD2(scenePosition.x, -scenePosition.y) * uniforms.pixelsPerUnit
-    let x = Int(drawable.x.rounded(.down))
-    let y = Int(drawable.y.rounded(.down))
-    try #require((0 ..< width).contains(x) && (0 ..< height).contains(y))
-    #expect(frame[x, y].has(scene.colour), "deepest source pixel \(source) maps to (\(x), \(y))")
+    return rendered
 }
 
 @MainActor
 @Test func restingEyeOnALandscapeTarget() throws {
-    try checkRestingEye(width: 720, height: 450)
+    try checkRestingEye(width: 720, height: 450, edgeSamples: 4)
 }
 
 @MainActor
 @Test func restingEyeOnAPortraitTarget() throws {
-    try checkRestingEye(width: 450, height: 720)
+    try checkRestingEye(width: 450, height: 720, edgeSamples: 4)
+}
+
+@MainActor
+@Test func restingEyeOnALargeTarget() throws {
+    let rendered = try checkRestingEye(width: 1600, height: 1000, edgeSamples: 3)
+
+    // The source pixel deepest inside the eye lands on a covered pixel, through the uniforms' mapping.
+    let uniforms = rendered.uniforms
+    let field = try stencil.get().field
+    let deepest = try #require(field.distances.indices.min { field.distances[$0] < field.distances[$1] })
+    let source = SIMD2(Float(deepest % field.width) + 0.5, Float(deepest / field.width) + 0.5)
+    let offset = (source - uniforms.artCentre) * uniforms.unitsPerSourcePixel
+    let scenePosition = SIMD2(offset.x, -offset.y)
+    let drawable = uniforms.resolution / 2 + SIMD2(scenePosition.x, -scenePosition.y) * uniforms.pixelsPerUnit
+    let x = Int(drawable.x.rounded(.down))
+    let y = Int(drawable.y.rounded(.down))
+    try #require((0 ..< rendered.width).contains(x) && (0 ..< rendered.height).contains(y))
+    let coverage = rendered.coverage(x: x, y: y)
+    #expect(coverage >= 0.99, "deepest source pixel \(source) maps to (\(x), \(y)), coverage \(coverage)")
+}
+
+@MainActor
+@Test func eyeLargerThanTheFrameMatchesTheReference() throws {
+    let scene = SceneState(eyeScale: 2.2, colour: SceneState.rest.colour)
+    let rendered = try renderStencil(scene, width: 1000, height: 1000)
+    #expect(rendered.uniforms.edgeSamples == 1)
+    let worst = rendered.worstDifferenceFromTheReference()
+    #expect(worst <= 0.03, "coverage off the reference by up to \(worst)")
+}
+
+@MainActor
+@Test func eyeIsScaledToEachDisplay() throws {
+    /// The extents of the pixels more than half covered, left, right, up and down of the target's
+    /// centre, in scene units.
+    struct Extents {
+        var sides: SIMD4<Double>
+        var pixelsPerUnit: Double
+    }
+    func extents(width: Int, height: Int) throws -> Extents {
+        let rendered = try renderStencil(width: width, height: height)
+        var low = SIMD2(Int.max, Int.max)
+        var high = SIMD2(Int.min, Int.min)
+        for y in 0 ..< height {
+            for x in 0 ..< width where rendered.coverage(x: x, y: y) > 0.5 {
+                low = pointwiseMin(low, SIMD2(x, y))
+                high = pointwiseMax(high, SIMD2(x, y))
+            }
+        }
+        let pixelsPerUnit = Double(rendered.uniforms.pixelsPerUnit)
+        let centre = SIMD2(Double(width), Double(height)) / 2
+        return Extents(
+            sides: SIMD4(
+                centre.x - Double(low.x),
+                Double(high.x + 1) - centre.x,
+                centre.y - Double(low.y),
+                Double(high.y + 1) - centre.y
+            ) / pixelsPerUnit,
+            pixelsPerUnit: pixelsPerUnit
+        )
+    }
+
+    let sizes = [(1600, 1000), (1000, 1600), (1200, 1200)]
+    let measured = try sizes.map { try extents(width: $0.0, height: $0.1) }
+    for a in 0 ..< measured.count {
+        for b in a + 1 ..< measured.count {
+            // A pixel and a half of the coarser target.
+            let tolerance = 1.5 / min(measured[a].pixelsPerUnit, measured[b].pixelsPerUnit)
+            let difference = measured[a].sides - measured[b].sides
+            let largest = (0 ..< 4).map { abs(difference[$0]) }.max() ?? 0
+            #expect(
+                largest <= tolerance,
+                "\(sizes[a]) against \(sizes[b]): extents \(measured[a].sides) and \(measured[b].sides)"
+            )
+        }
+    }
+}
+
+/// The built-in display's drawable size, for looking at by eye. Rendered only when frames are being
+/// dumped, and not compared with the reference.
+@MainActor
+@Test func dumpAtTheBuiltInDisplaysSize() throws {
+    guard let path = ProcessInfo.processInfo.environment[RenderedFrame.dumpVariable], !path.isEmpty else { return }
+    let rendered = try renderStencil(width: 3600, height: 2338)
+    try rendered.frame.dumpIfRequested(as: "m4.3-3600x2338.png")
 }
