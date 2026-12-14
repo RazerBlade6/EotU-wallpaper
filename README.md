@@ -143,7 +143,7 @@ Drawing pauses on a display whose wallpaper is hidden, and resumes when it is vi
 
 With `--stats`, `playback:` lines also show listening stopping and starting while the app is running: `playback: event 14:02:13: listening suspended, nothing visible` and `playback: event 14:05:00: listening resumed, a display is visible`.
 
-Start at Login needs the app in the Applications folder. From the build folder the menu item is greyed out, with the line "Move the app to the Applications folder to use this" under it. With `--stats`, `login item:` lines show the status and location at launch and each register or unregister.
+Start at Login is on by default: the first time the app is launched from the Applications folder it registers itself, once, and turning the menu item off afterwards is respected. It needs the app in the Applications folder. From the build folder the menu item is greyed out, with the line "Move the app to the Applications folder to use this" under it. With `--stats`, `login item:` lines show the status and location at launch and each register or unregister.
 
 The app reads the Mac's power source and Low Power Mode at launch, and again whenever either may have changed and when the Mac wakes. The wallpaper pauses when a restriction arrives (the Mac goes on battery, or Low Power Mode turns on), as above. With `--stats`, `power:` lines show it: `power: on mains power, Low Power Mode off` at launch, and on each change `power: event 14:02:11: on battery power, Low Power Mode off`. A failed read of the power source counts as mains power.
 

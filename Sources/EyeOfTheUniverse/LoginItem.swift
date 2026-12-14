@@ -99,11 +99,28 @@ enum AppLocation {
     }
 }
 
+/// The record that the app has registered itself as a login item by default: stored preferences
+/// in the app, memory in tests. Once set it is never cleared, so a user who turns Start at Login
+/// off is not registered again.
+struct FirstLaunchRecord {
+    var wasAttempted: @MainActor () -> Bool
+    var markAttempted: @MainActor () -> Void
+
+    static let key = "StartAtLoginRegisteredByDefault"
+
+    /// The record kept in `defaults` under `key`.
+    @MainActor
+    static func stored(in defaults: UserDefaults) -> FirstLaunchRecord {
+        FirstLaunchRecord(
+            wasAttempted: { defaults.bool(forKey: key) },
+            markAttempted: { defaults.set(true, forKey: key) }
+        )
+    }
+}
+
 /// Drives the Start at Login item (PLAN 4.18). The state is read from the service each time it
 /// is asked for, since the status can change in System Settings while the app runs. With
 /// `--stats` it prints what it did and the status that followed, for check 8.
-///
-/// Registering by itself at first launch is not here; it comes at M6.5.3.
 @MainActor
 final class LoginItemController {
     typealias Output = ListeningController.Output
@@ -121,6 +138,8 @@ final class LoginItemController {
     enum StatsEvent: Equatable {
         case launch(status: LoginItemStatus, isEligible: Bool)
         case registered(status: LoginItemStatus)
+        case registeredAtFirstLaunch(status: LoginItemStatus)
+        case registerAtFirstLaunchFailed(error: String, status: LoginItemStatus)
         case unregistered(status: LoginItemStatus)
         case openedSystemSettings(status: LoginItemStatus)
         case registerFailed(error: String, status: LoginItemStatus)
@@ -186,6 +205,35 @@ final class LoginItemController {
         }
     }
 
+    /// Starting at login is the default (I12): the first time the app is launched from an
+    /// Applications folder it registers itself, once. `record` remembers that, so turning the item
+    /// off afterwards is respected, and so is a failure: it is not retried at every launch.
+    /// Outside the Applications folder nothing is done and nothing is remembered, so the first
+    /// launch from there still registers. An item that is already on, or waiting for approval, is
+    /// left as it is and remembered. A failure is logged and printed, never thrown.
+    func registerAtFirstLaunch(record: FirstLaunchRecord) {
+        guard !record.wasAttempted() else { return }
+        switch state {
+        case .unavailable:
+            return
+        case .on, .needsApproval:
+            record.markAttempted()
+        case .off:
+            // Remembered before the attempt, so a launch that dies here does not try again.
+            record.markAttempted()
+            do {
+                try service.register()
+                let status = service.status
+                Self.logger.notice("First launch: registered, status \(status.name, privacy: .public)")
+                emit(.registeredAtFirstLaunch(status: status))
+            } catch {
+                let description = Self.describe(error)
+                Self.logger.error("First launch: register failed: \(description, privacy: .public)")
+                emit(.registerAtFirstLaunchFailed(error: description, status: service.status))
+            }
+        }
+    }
+
     /// Records the status and the location once at launch, as a notice so it is kept on disk and
     /// a trial run from the Applications folder, with no terminal, can read it with `log show`.
     func reportLaunch() {
@@ -210,6 +258,10 @@ final class LoginItemController {
             return "login item: status \(status.name), location \(locationName(isEligible))"
         case let .registered(status):
             return "login item: registered, status \(status.name)"
+        case let .registeredAtFirstLaunch(status):
+            return "login item: first launch, registered, status \(status.name)"
+        case let .registerAtFirstLaunchFailed(error, status):
+            return "login item: first launch, register failed: \(error), status \(status.name)"
         case let .unregistered(status):
             return "login item: unregistered, status \(status.name)"
         case let .openedSystemSettings(status):

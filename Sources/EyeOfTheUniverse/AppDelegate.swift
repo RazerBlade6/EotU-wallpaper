@@ -77,13 +77,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             makeRealTap: { AudioTap() },
             makeTestTap: { TestSignalTap() }
         )
-        // Only reads the status at launch: registering by itself on first launch comes at M6.5.3.
+        // Starting at login is the default: the first launch from an Applications folder registers.
         let loginItem = LoginItemController(
             service: MainAppLoginItem(),
             isEligibleLocation: AppLocation.currentAppIsEligible(),
             printsStats: printsStats
         )
         loginItem.reportLaunch()
+        loginItem.registerAtFirstLaunch(record: .stored(in: .standard))
 
         // The power is read first: the playback controller starts from it, paused if it is restricted.
         let power = PowerMonitor(printsStats: printsStats)

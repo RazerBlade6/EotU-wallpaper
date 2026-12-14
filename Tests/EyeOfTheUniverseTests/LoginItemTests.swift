@@ -229,6 +229,128 @@ private func isEligible(_ path: String) -> Bool {
     #expect(harness.controller.state == .on)
 }
 
+// MARK: - Registering by default at first launch
+
+/// A first-launch record kept in memory.
+@MainActor
+private final class MemoryRecord {
+    var attempted: Bool
+    var marks = 0
+
+    init(attempted: Bool = false) {
+        self.attempted = attempted
+    }
+
+    var record: FirstLaunchRecord {
+        FirstLaunchRecord(
+            wasAttempted: { [unowned self] in self.attempted },
+            markAttempted: { [unowned self] in
+                self.attempted = true
+                self.marks += 1
+            }
+        )
+    }
+}
+
+@MainActor
+@Test func theFirstLaunchFromApplicationsRegistersOnce() {
+    for status in [LoginItemStatus.notRegistered, .notFound] {
+        let harness = Harness(status: status)
+        let memory = MemoryRecord()
+        harness.controller.registerAtFirstLaunch(record: memory.record)
+        #expect(harness.service.calls == ["register"])
+        #expect(harness.controller.state == .on)
+        #expect(memory.attempted)
+        #expect(harness.lines == ["login item: first launch, registered, status enabled"])
+
+        // The next launch does nothing, and nor does one after the user has turned it off.
+        harness.controller.registerAtFirstLaunch(record: memory.record)
+        harness.controller.toggle()
+        #expect(harness.controller.state == .off)
+        harness.controller.registerAtFirstLaunch(record: memory.record)
+        #expect(harness.service.calls == ["register", "unregister"])
+        #expect(harness.controller.state == .off)
+        #expect(memory.marks == 1)
+    }
+}
+
+@MainActor
+@Test func aLaunchOutsideApplicationsRegistersNothingAndRemembersNothing() {
+    let memory = MemoryRecord()
+    let outside = Harness(isEligibleLocation: false)
+    outside.controller.registerAtFirstLaunch(record: memory.record)
+    #expect(outside.service.calls.isEmpty)
+    #expect(!memory.attempted)
+    #expect(outside.lines.isEmpty)
+
+    // Moved to Applications: its first launch from there registers.
+    let inside = Harness()
+    inside.controller.registerAtFirstLaunch(record: memory.record)
+    #expect(inside.service.calls == ["register"])
+    #expect(memory.attempted)
+}
+
+@MainActor
+@Test func anItemAlreadyOnOrWaitingIsLeftAloneAndRemembered() {
+    for status in [LoginItemStatus.enabled, .requiresApproval] {
+        let harness = Harness(status: status)
+        let memory = MemoryRecord()
+        harness.controller.registerAtFirstLaunch(record: memory.record)
+        #expect(harness.service.calls.isEmpty)
+        #expect(harness.service.status == status)
+        #expect(memory.attempted)
+        #expect(harness.lines.isEmpty)
+    }
+}
+
+@MainActor
+@Test func aFirstLaunchRegisterThatNeedsApprovalIsReported() {
+    let harness = Harness()
+    harness.service.statusAfterRegister = .requiresApproval
+    let memory = MemoryRecord()
+    harness.controller.registerAtFirstLaunch(record: memory.record)
+    #expect(harness.controller.state == .needsApproval)
+    #expect(harness.lines == ["login item: first launch, registered, status requires approval"])
+}
+
+@MainActor
+@Test func aFailedFirstLaunchRegisterIsSurvivedReportedAndNotRetried() {
+    let harness = Harness()
+    harness.service.registerError = operationNotPermitted
+    let memory = MemoryRecord()
+    harness.controller.registerAtFirstLaunch(record: memory.record)
+    #expect(harness.service.calls == ["register"])
+    #expect(harness.controller.state == .off)
+    #expect(memory.attempted)
+    #expect(harness.lines == [
+        "login item: first launch, register failed: Operation not permitted (SMAppServiceErrorDomain 1), "
+            + "status not registered",
+    ])
+
+    // Not tried again at the next launch; the menu item still works.
+    harness.service.registerError = nil
+    harness.controller.registerAtFirstLaunch(record: memory.record)
+    #expect(harness.service.calls == ["register"])
+    harness.controller.toggle()
+    #expect(harness.controller.state == .on)
+}
+
+@MainActor
+@Test func theStoredRecordIsOneKeyInTheGivenDefaults() throws {
+    #expect(FirstLaunchRecord.key == "StartAtLoginRegisteredByDefault")
+    // A suite of its own, removed afterwards: the app's preferences are not touched.
+    let suite = "local.eotu.wallpaper.tests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    let record = FirstLaunchRecord.stored(in: defaults)
+    #expect(!record.wasAttempted())
+    record.markAttempted()
+    #expect(record.wasAttempted())
+    #expect(defaults.bool(forKey: "StartAtLoginRegisteredByDefault"))
+    #expect(FirstLaunchRecord.stored(in: defaults).wasAttempted())
+}
+
 @MainActor
 @Test func aFailedUnregisterIsSurvivedAndReported() {
     let harness = Harness(status: .enabled)
@@ -284,6 +406,11 @@ private func isEligible(_ path: String) -> Bool {
         == "login item: status not found, location eligible")
     #expect(LoginItemController.statsLine(.registered(status: .enabled))
         == "login item: registered, status enabled")
+    #expect(LoginItemController.statsLine(.registeredAtFirstLaunch(status: .enabled))
+        == "login item: first launch, registered, status enabled")
+    #expect(LoginItemController.statsLine(
+        Event.registerAtFirstLaunchFailed(error: "Operation not permitted", status: .notFound)
+    ) == "login item: first launch, register failed: Operation not permitted, status not found")
     #expect(LoginItemController.statsLine(.unregistered(status: .notRegistered))
         == "login item: unregistered, status not registered")
     #expect(LoginItemController.statsLine(.openedSystemSettings(status: .requiresApproval))
