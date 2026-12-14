@@ -11,26 +11,29 @@ This file tracks the changes to the look that the user asks for: what was asked,
 | Glow colour | (0.605, 0.574, 0.972), Display P3 | The glow's shade; sRGB #9C92FF, read from the left half of `images/eotu.png` | `SceneState.rest` |
 | Halo strength | 0.035 | Brightness of the thin halo at the eye's edge, as a multiple of the glow colour in linear light | `SceneState.rest` |
 | Halo radius | 0.018 scene units | Distance over which the halo falls to 1/e | `SceneState.rest` |
-| Haze strength | 0.14 | Brightness of the wide haze at the eye's edge within the rim radius, as a multiple of the glow colour in linear light | `SceneState.rest` |
+| Haze strength | 0.17 | Strength of the wide haze, as a multiple of the glow colour in linear light: the brightness it would have at the eye's edge without the onset. With the onset its peak is about half of this, a little way out from the edge | `SceneState.rest` |
 | Haze radius | 0.10 scene units | Distance from the eye's edge over which the haze falls to 1/e | `SceneState.rest` |
+| Haze onset | 0.03 scene units | Distance from the eye's edge over which the haze builds up, so the narrow gaps in the pattern stay dark | `SceneState.rest` |
 | Haze reach | 0.15 scene units | Distance beyond the rim radius over which the haze falls to 1/e | `SceneState.rest` |
 | Rim radius | 270 source pixels | Approximate radius of the eye's core, where the dense pattern ends and the spokes run on alone; a look constant, not a measured edge | `EyeArt` |
 | Hole radius | 69 source pixels | Radius of the eye's hole | `EyeArt` |
-| Mask inner and outer | 1.2 and 1.6 hole radii | Nothing within the inner radius is lit; the glow returns smoothly by the outer one | `glowMaskInner` and `glowMaskOuter`, shader constants in `Scene.metal` |
+| Mask inner and outer | 1.0 and 1.25 hole radii | Nothing within the inner radius, the hole's own, is lit; the glow returns smoothly by the outer one | `glowMaskInner` and `glowMaskOuter`, shader constants in `Scene.metal` |
 
 The `SceneState` values become tuning values at M5.1. Whether the rim radius and the mask factors become tunable is not decided.
 
 ## Changes
 
-All three were asked on 2026-12-14, after M4.4, and all three were done at once, in commit 8347909. Status of each: built and tested; waiting for the user to look at it on screen.
+All were asked on 2026-12-14, after M4.4, and all were done at once: T1 to T3 in commit 8347909, T4 and T5 in commit 0b50416 after the user had looked at T1 to T3 on screen. Status: T2 and T3 accepted by the user ("The Glow around the spokes, and the colour of the glow, now look fine"); T1 superseded by T4; T4 and T5 built and tested, waiting for the user to look at them on screen.
 
 | | Asked | Request | When | What was done |
 |---|---|---|---|---|
 | T1 | 2026-12-14 | "The glow should be removed from the centre. It should be fully black" | Now | A mask on the glow: nothing within 1.2 hole radii of the centre is lit, and the glow returns smoothly by 1.6. Every pixel within 0.8 hole radii measured exactly black. |
 | T2 | 2026-12-14 | "The halo is fine, the haze is currently far too large near the ends of the spokes. Make the falloff a little stronger. The haze also needs to be stronger near the outer rim." | Now | The haze has a second falloff with distance beyond the rim radius, so it gathers around the core and the spoke ends keep only the halo. Its falloff from the edge went from 0.12 to 0.10 scene units and its strength near the core went up. The halo's radius is unchanged. |
 | T3 | 2026-12-14 | "Change the glow colour to a different shade. I added a new image to the `images` directory, the pixel colour for the left side of that is the shade I want for the glow. NOTE: don't change the colour of the Eye itself, I deliberately made it slightly darker to ensure it popped more as a wallpaper." | Now | The glow has its own colour, `glowColour`, separate from the eye's `colour`, which is unchanged. The shade is sRGB #9C92FF, converted to Display P3. The halo's strength was restated against the new, brighter colour so that its brightness along the spokes is about the same. |
+| T4 | 2026-12-14 | "when I said "the centre" has to have no glow, I meant only the black hole at the centre, not any portion of the pattern." | Now | The mask is now the hole's own size: black up to the hole's radius (1.0, was 1.2) and the glow back by 1.25 hole radii (was 1.6). The outer factor takes in the corners where the hole's outline bulges beyond its circle; measured from the centre constant, the hole's edge lies at 68 to 86 source pixels apart from the channels that open into it. |
+| T5 | 2026-12-14 | "the glow colour causes the Eye itself to appear washed out now" and "Would it be possible to draw the glow first, and then draw the Eye on top of it to stop the colour from getting washed out" | Now | The eye was already drawn over the glow, and its own pixels were exactly its colour. What washed it out was the haze filling the gaps in the pattern: with the lighter glow colour the gaps were about 41% as bright as the eye in blue and 88% in green. The haze now builds up over an onset moving away from the edge (`hazeOnset`, 0.03 scene units), so it stays low in the narrow gaps and fills only the open space around the eye. Its strength went from 0.14 to 0.17 to keep the haze around the core about as bright as it was. The halo is unchanged. |
 
-Why all three were Now: each changes what the shader computes (a mask, a second falloff term, a second colour), which is cheaper to change before the warp (M4.5) and the rays (M4.6) are built on it.
+Why all were Now: each changes what the shader computes (a mask, a second falloff term, a second colour, an onset), which is cheaper to change before the warp (M4.5) and the rays (M4.6) are built on it.
 
 ## Later
 

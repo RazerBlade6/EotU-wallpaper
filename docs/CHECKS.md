@@ -314,6 +314,22 @@ M4.1 measurements, on the development Mac (M5 Pro, macOS 26.7.3):
 - The offscreen renders were inspected as PNGs (written with `EYE_RENDER_DUMP`): the hole is fully black; a lavender haze gathers around the core and has faded by the middle of the spokes; the spoke ends carry only the thin halo; the glow is lighter and bluer than the eye, whose own violet is unchanged; the corners are black, with no streaks.
 - Not checked: the revised glow was not looked at on the screen itself, by the user or otherwise, only in PNGs, which are 8-bit and so are not a test of banding on the 10-bit display. An external display.
 
+## M4.4 second glow revision live check
+
+**Outcome: passed**, on 2026-12-14, after M4.4, for what was measured. The user looked at the first revision on screen, accepted the glow around the spokes and its colour, and asked for two more changes: the glow masked only within the hole itself, and the eye no longer washed out by the glow (see `docs/TUNING.md`, T4 and T5). Run on the development Mac (M5 Pro, macOS 26.7.3, built-in display). The result was looked at in PNGs only, not on the screen; see below.
+
+- What changed: the mask is the hole's own size (black to 1.0 hole radii, the glow back by 1.25; it was 1.2 and 1.6), and the haze builds up over an onset moving away from the eye's edge (`hazeOnset`, 0.03 scene units; `hazeStrength` went from 0.14 to 0.17), so it stays low in the narrow gaps of the pattern. The eye was already drawn over the glow; its own pixels were not changed by either revision.
+- Chosen from prototype renders on the real stencil. Two alternatives were tried and dropped: fading the haze inward from the rim of the core left a visible ring or clouds, because the pattern's outline is not a circle; and masking the hole by what is visible from the centre left jagged streaks at the hole's edge.
+- The hole, measured in the stencil along 120 rays from the centre constant: the first covered pixel is 68 to 86 source pixels out, apart from the channels that open into the hole.
+- `swift test`: all 392 tests pass (35, 195 and 162 in the three targets). New or changed: the haze's profile with an onset is within 0.004 of the formula on a straight edge; on the real stencil every pixel within 0.9 hole radii of the centre is exactly black at 720 x 450, 450 x 720 and 1600 x 1000 (it was 0.8); in a test shape the glow is back in a gap 1.3 hole radii from the centre; the reference bounds of 0.005 and 0.03 hold as before.
+- Method: the app was assembled and signed with the certificate by `scripts/bundle.sh`.
+- Bundled `--selftest`: the first run after the rebuild, with the changed shaders compiled cold, took 92.6 ms for the shaders and 28.8 ms for the distance field. Three further runs: shaders 0.3 to 0.4 ms, distance field 27.8 to 28.1 ms.
+- The launch path, timed with `--stats` on the bundled binary run directly for about seven seconds each time, with no other instance running:
+  - Desktop mode: `distance field: made in 30.4 ms (decode 10.8, transform 18.6, texture 1.0), ready 64.4 ms into launch`. The six display lines all read 60.0 callbacks/s, 60.0 frames/s, interval 16.7–16.7 ms, drawable bgr10a2Unorm 3600x2338.
+  - `--window`: `distance field: made in 29.5 ms (decode 9.9, transform 18.6, texture 0.9), ready 96.9 ms into launch`. The six display lines all read 60.0 frames/s, interval 16.7–16.7 ms, at 1920x1200.
+- The offscreen renders were inspected as PNGs (written with `EYE_RENDER_DUMP`): the hole is black to its own edge and the gaps of the pattern right around it are lit again; the gaps between the strokes are dark, so the pattern stands out clearly in the eye's own violet; the haze sits in the open space around the core; the halo along the spokes is as before.
+- Not checked: the result was not looked at on the screen itself, only in PNGs, which are 8-bit and so are not a test of banding on the 10-bit display. An external display.
+
 ## Carried forward from M2
 
 Things found or left open during M2, grouped by the step that closes them.
