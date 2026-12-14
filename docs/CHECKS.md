@@ -429,11 +429,13 @@ M4.1 measurements, on the development Mac (M5 Pro, macOS 26.7.3):
 
 ## M6.2 live check: the power monitor
 
-**Outcome: passed**, on 2026-12-14, at M6.2, for what was measured. Run on the development Mac (M5 Pro, macOS 26.7.3), with the app bundled by `scripts/bundle.sh` (signed with the certificate; the bundle's self-test passed) and the bundled binary run directly, `--window --stats`, for 6 seconds.
+**Outcome: passed**, on 2026-12-14, at M6.2. Run on the development Mac (M5 Pro, macOS 26.7.3), with the app bundled by `scripts/bundle.sh` (signed with the certificate; the bundle's self-test passed) and the bundled binary run directly, `--window --stats`, for 6 seconds.
 
 - `swift test`: all 692 tests pass (75, 292 and 325 in the three targets). The changes themselves are tested with fake facts only.
 - The second line printed was `power: on mains power, Low Power Mode off`, while `pmset -g batt` reported "Now drawing from 'AC Power'" and `pmset -g` reported `powermode 2` (not Low Power Mode). The system log had `Power at launch: on mains power, Low Power Mode off` from the app.
-- Not checked, and the user's to check: any real change. That is, unplugging and plugging in the charger, turning Low Power Mode on and off, and a change made while the Mac sleeps.
+- The user's check, on 2026-12-14, with the same binary and flags: every real change printed its line, and nothing else was printed for power. Unplugging and plugging in: `power: event 15:11:14: on battery power, Low Power Mode off`, then `power: event 15:11:22: on mains power, Low Power Mode off`. Low Power Mode on and off: `power: event 15:11:29: on mains power, Low Power Mode on`, then `power: event 15:11:35: on mains power, Low Power Mode off`. With the Mac put to sleep and the charger unplugged and plugged in: `power: event 15:12:15: on battery power, Low Power Mode off`, then `power: event 15:12:22: on mains power, Low Power Mode off`.
+- In the sleep trial one display line read `display 1: n/a callbacks/s, n/a frames/s, interval n/a, screen max 120 Hz, drawable bgr10a2Unorm 1920x1200`; every other one read 60.0 callbacks/s and 60.0 frames/s, interval 16.7 to 16.7 ms. This is expected: the system stops the display link while the display is asleep (check 6), so the second that line covers had no callbacks to measure.
+- Not checked: which signal carried the change in the sleep trial, the power source's own notification or the read at wake. The lines do not say.
 
 ## Carried forward from M2
 
