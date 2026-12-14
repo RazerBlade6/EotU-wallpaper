@@ -145,6 +145,8 @@ Drawing pauses on a display whose wallpaper is hidden, and resumes when it is vi
 
 Start at Login needs the app in the Applications folder. From the build folder the menu item is greyed out, with the line "Move the app to the Applications folder to use this" under it. With `--stats`, `login item:` lines show the status and location at launch and each register or unregister.
 
+The app reads the Mac's power source and Low Power Mode at launch, and again whenever either may have changed and when the Mac wakes. Nothing acts on this yet: the wallpaper does not pause on battery until a later step. With `--stats`, `power:` lines show it: `power: on mains power, Low Power Mode off` at launch, and on each change `power: event 14:02:11: on battery power, Low Power Mode off`. A failed read of the power source counts as mains power.
+
 While it is listening, the app currently keeps the Mac from idle-sleeping. Stop listening or quit to let it sleep.
 
 Only one instance runs at a time. A second launch exits immediately with status 0 and the message "Eye of the Universe is already running." This also holds between the bare binary and the bundled app, because the guard is a lock file, `~/Library/Application Support/Eye of the Universe/instance.lock`.

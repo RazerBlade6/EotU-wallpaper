@@ -427,6 +427,14 @@ M4.1 measurements, on the development Mac (M5 Pro, macOS 26.7.3):
 - Known small inaccuracy, not fixed: for less than one hop (about 11 ms) after real samples resume following made-up silence, the computed arrival time can be too early, until the first hop completes on real samples.
 - Not checked, and the user's to check: the line in the panel on screen, the delay with music playing, and whether sound and motion feel simultaneous.
 
+## M6.2 live check: the power monitor
+
+**Outcome: passed**, on 2026-12-14, at M6.2, for what was measured. Run on the development Mac (M5 Pro, macOS 26.7.3), with the app bundled by `scripts/bundle.sh` (signed with the certificate; the bundle's self-test passed) and the bundled binary run directly, `--window --stats`, for 6 seconds.
+
+- `swift test`: all 692 tests pass (75, 292 and 325 in the three targets). The changes themselves are tested with fake facts only.
+- The second line printed was `power: on mains power, Low Power Mode off`, while `pmset -g batt` reported "Now drawing from 'AC Power'" and `pmset -g` reported `powermode 2` (not Low Power Mode). The system log had `Power at launch: on mains power, Low Power Mode off` from the app.
+- Not checked, and the user's to check: any real change. That is, unplugging and plugging in the charger, turning Low Power Mode on and off, and a change made while the Mac sleeps.
+
 ## Carried forward from M2
 
 Things found or left open during M2, grouped by the step that closes them.
