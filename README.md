@@ -147,7 +147,7 @@ Start at Login needs the app in the Applications folder. From the build folder t
 
 The app reads the Mac's power source and Low Power Mode at launch, and again whenever either may have changed and when the Mac wakes. The wallpaper pauses when a restriction arrives (the Mac goes on battery, or Low Power Mode turns on), as above. With `--stats`, `power:` lines show it: `power: on mains power, Low Power Mode off` at launch, and on each change `power: event 14:02:11: on battery power, Low Power Mode off`. A failed read of the power source counts as mains power.
 
-While it is listening, the app currently keeps the Mac from idle-sleeping. Pause or quit to let it sleep. Listening also stops when no display is visible, which should let the Mac sleep too, but that has not been confirmed yet.
+While it is listening, the app currently keeps the Mac from idle-sleeping. Pause or quit to let it sleep. Listening also stops when no display is visible, and the system then drops the audio assertion that was keeping the Mac awake. The Mac going on to idle-sleep has not been observed directly yet.
 
 Only one instance runs at a time. A second launch exits immediately with status 0 and the message "Eye of the Universe is already running." This also holds between the bare binary and the bundled app, because the guard is a lock file, `~/Library/Application Support/Eye of the Universe/instance.lock`.
 
