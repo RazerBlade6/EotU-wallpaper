@@ -82,7 +82,7 @@ Sources/
     FrameTimeMeter            Measures how long something takes, over the last second (M5.5)
     Visibility                The rule for when a display's wallpaper is visible (M2.4)
     Scene/                    SceneState (M4.2, with the warp's fields from M4.5, the rays' from M4.6, the sparks' from M4.7 and the rays' shimmer from M5.3.3), ParticleSystem, Spark and SeededGenerator (M4.7), Tuning and TuningParameter (M5.1), TuningJSON (M5.5, the tuning as JSON), SceneClock and Phase (M5.2), Director (M5.3.1, the loudness; M5.3.2, the bass and beats; M5.3.3, the highs and the drama ceilings; M5.3.4, the settle and the rest pose; M5.3.5, the colour), ColourShift (M5.3.5), LiveScene (M5.4, the clock and the Director together)
-    Playback/                 PlaybackStateMachine
+    Playback/                 PlaybackStateMachine, PowerConditions (M6.1)
     Art/                      AlphaMask, DistanceField, EyeArt (the stencil's size, the eye's centre, hole radius and rim radius), ArtGeometry
   EyeRender/                  Metal renderer.
     Renderer, ShaderLibrary, DistanceFieldTexture
@@ -171,7 +171,7 @@ Built at M5.4: the live wallpaper. `LiveScene`, a value type in `EyeCore/Scene/`
 
 ### 4.5 Playback state machine
 
-Pure logic in `EyeCore`, driven by events. "Restricted power" means on battery, or Low Power Mode on, or both. A "power change" is any change to either of those two facts.
+Pure logic in `EyeCore`, driven by events. "Restricted power" means on battery, or Low Power Mode on, or both. A "power change" is any change to either of those two facts. A restriction "arrives" when the Mac goes on battery or Low Power Mode turns on.
 
 | State | Meaning |
 | --- | --- |
@@ -183,7 +183,8 @@ Pure logic in `EyeCore`, driven by events. "Restricted power" means on battery, 
 | --- | --- | --- | --- |
 | Launch, power not restricted | none | `running` | P13 |
 | Launch, power restricted | none | `pausedByPower` | P13 |
-| Power change, now restricted | `running` | `pausedByPower` | I10, P14 |
+| Power change, a restriction arrives | `running` | `pausedByPower` | I10, P14 |
+| Power change, still restricted, only a restriction goes away | `running` | `running` | |
 | Power change, now restricted | `pausedByUser` | `pausedByUser` | I12 |
 | Power change, now restricted | `pausedByPower` | `pausedByPower` | |
 | Power change, now unrestricted | `pausedByPower` | `running` | I12 |
@@ -194,12 +195,14 @@ Pure logic in `EyeCore`, driven by events. "Restricted power" means on battery, 
 
 Notes:
 
-- The first row for "now restricted" applies even when the user had resumed by hand on battery: a manual resume lasts only until the next power change (P14). Turning Low Power Mode on while already on battery is a power change.
+- The row for "a restriction arrives" applies even when the user had resumed by hand on battery: a manual resume lasts only until the next restriction arrives (P14). Turning Low Power Mode on while already on battery is an arrival. Plugging in, or turning Low Power Mode off, while the other restriction remains does not pause it again.
 - A resume on restricted power runs at full speed and frame rate. There is no reduced mode (I10).
 - A manual pause is not persisted. Every launch starts from the launch rows (P13).
 - Entering a paused state: the Director eases all values to the rest pose over about 1 s, one final frame is presented, then display links and audio capture stop (P12).
 - Leaving a paused state: capture and display links start, and the scene eases from the rest pose into live values over about half a second.
 - The Director's side of both was built at M5.3.4 (4.9): the controller sets `isResting`, steps the Director until `isAtRest`, and presents that frame; `restEaseOut` (1 s) and `restEaseIn` (0.5 s) are the times. The controller itself is M6.
+
+Built at M6.1: `PlaybackStateMachine` and `PowerConditions`, in `EyeCore/Playback/`, pure value types with no system calls. `PowerConditions` holds `onBattery` and `lowPowerMode`, and `isRestricted` is true when either is. `PlaybackState` is `running`, `pausedByUser` or `pausedByPower`, with `isPaused`. `PlaybackEvent` is `powerChanged(PowerConditions)`, `userPause` or `userResume`. `PlaybackStateMachine` holds `state` and the `power` last reported, starts from `init(power:)`, and `handle(_:)` applies an event and returns true exactly when the state changed. A departure from the plan as it was written, chosen by the user: a running wallpaper is paused by power only when a restriction arrives (the Mac goes on battery, or Low Power Mode turns on), not on any change to either fact. The difference shows only after a manual resume with both restrictions on: turning Low Power Mode off while still on battery, or plugging in while Low Power Mode is still on, keeps it running, where the plan as written paused it again. Unplugging, or turning Low Power Mode on, pauses again as before. The reason is that this matches P14 ("every switch to battery power or Low Power Mode pauses"), and plugging in the charger should not pause the wallpaper. Every other row of the table is unchanged. Six decisions, approved by the user on 2026-12-14: (1) launch is the initialiser, not an event, so there is no "none" state; (2) the machine holds the power facts and ignores a report that changes neither of them, because the system's power notification also fires when neither fact changed (the charge level, for instance), and a manual resume on battery has to survive that; (3) `handle` returns only whether the state changed, because every state change crosses between running and paused; (4) events the table does not list are ignored: Pause while already paused (so Pause while `pausedByPower` does not become `pausedByUser`; the menu only offers Resume then) and Resume while running; (5) visibility is not part of this machine, because it is a suspension (4.4) and belongs to M6.4; (6) the departure above. Tests, in `PlaybackStateMachineTests`: the launch state for all four power combinations; a table of 66 rows, every reachable situation (11: a state with its stored power facts) against every event (6), with a check on the count; seven named tests of the notes above; and a seeded random walk of 5000 events that checks the invariants. `swift test` passes, with 75, 271 and 325 tests in the three targets. There was no live check, because the app target is untouched. The power monitor is M6.2 and the controller is M6.3.
 
 ### 4.6 Power monitor
 
