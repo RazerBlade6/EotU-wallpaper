@@ -1,13 +1,12 @@
 import AppKit
 import EyeCore
-import os
 
 // Runs before the single-instance check, so it works while the wallpaper is running.
 if CommandLine.arguments.dropFirst().contains("--selftest") {
     exit(SelfTest.run())
 }
 
-let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "app")
+let logger = AppLog(category: "app")
 
 // Taken before any NSApplication exists, and kept for the whole process.
 let instanceLock: InstanceLock?
@@ -21,7 +20,7 @@ do {
     instanceLock = lock
 } catch {
     // Running without the guard is preferred to not running.
-    logger.error("Could not take the instance lock: \(error.localizedDescription, privacy: .public)")
+    logger.error("Could not take the instance lock: \(error.localizedDescription)")
     instanceLock = nil
 }
 

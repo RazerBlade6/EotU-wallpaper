@@ -3,7 +3,6 @@ import CoreFoundation
 import EyeCore
 import Foundation
 import IOKit.ps
-import os
 
 /// Reads the two power facts, the power source and Low Power Mode, at launch and again each time
 /// the system says they may have changed (PLAN 4.6), and with `--stats` prints every change.
@@ -26,7 +25,7 @@ final class PowerMonitor {
         case change(PowerConditions, time: String)
     }
 
-    private static let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "power")
+    private static let logger = AppLog(category: "power")
 
     /// The facts last read. Unrestricted until `start()`.
     private(set) var conditions = PowerConditions()
@@ -90,7 +89,7 @@ final class PowerMonitor {
 
         conditions = readConditions()
         let description = Self.describe(conditions)
-        Self.logger.notice("Power at launch: \(description, privacy: .public)")
+        Self.logger.notice("Power at launch: \(description)")
         emit(.launch(conditions))
 
         // Posted off the main thread, so delivered on the main queue.
@@ -125,7 +124,7 @@ final class PowerMonitor {
         guard current != conditions else { return }
         conditions = current
         let description = Self.describe(current)
-        Self.logger.notice("Power changed: \(description, privacy: .public)")
+        Self.logger.notice("Power changed: \(description)")
         emit(.change(current, time: ListeningController.clockTime(wallClock())))
         onChange?(current)
     }

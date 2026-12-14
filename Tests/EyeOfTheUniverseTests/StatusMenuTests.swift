@@ -45,7 +45,7 @@ private func makeStatusMenu(playback: PlaybackController = makePlayback()) -> St
 @Test func statusMenuHasPauseStartAtLoginAudioAccessAndQuit() throws {
     let statusMenu = makeStatusMenu()
     let menu = statusMenu.menu
-    #expect(menu.items.count == 12)
+    #expect(menu.items.count == 13)
     #expect(menu.items[0] === statusMenu.statusLineItem)
 
     let playback = menu.items[1]
@@ -61,9 +61,10 @@ private func makeStatusMenu(playback: PlaybackController = makePlayback()) -> St
     #expect(menu.items[6].isSeparatorItem)
     #expect(menu.items[7] === statusMenu.tuningItem)
     #expect(menu.items[8] === statusMenu.saveStillItem)
-    #expect(menu.items[9] === statusMenu.versionItem)
-    #expect(menu.items[10] === statusMenu.optionSeparatorItem)
-    #expect(menu.items[10].isSeparatorItem)
+    #expect(menu.items[9] === statusMenu.copyDiagnosticsItem)
+    #expect(menu.items[10] === statusMenu.versionItem)
+    #expect(menu.items[11] === statusMenu.optionSeparatorItem)
+    #expect(menu.items[11].isSeparatorItem)
 
     let quit = try #require(menu.items.last)
     #expect(quit.title == "Quit Eye of the Universe")
@@ -98,7 +99,8 @@ private func shownTitles(_ statusMenu: StatusMenu) -> [String] {
     let plain = ["Pause", "-", "Start at Login", "Audio Access…", "-", "Quit Eye of the Universe"]
     let withOption = [
         "Pause", "-", "Start at Login", "Audio Access…", "-",
-        "Tuning…", "Save Still Image…", "Version 1.2.3 (45)", "-", "Quit Eye of the Universe",
+        "Tuning…", "Save Still Image…", "Copy Diagnostics", "Version 1.2.3 (45)", "-",
+        "Quit Eye of the Universe",
     ]
 
     // Before the menu has ever opened they are hidden, whatever the key.
@@ -146,10 +148,10 @@ private func shownTitles(_ statusMenu: StatusMenu) -> [String] {
     #expect(item.target === statusMenu)
     #expect(item.action == #selector(StatusMenu.saveStill(_:)))
     #expect(item.keyEquivalent == "")
-    // Directly after Tuning and before the version.
+    // Directly after Tuning and before Copy Diagnostics.
     let index = try #require(statusMenu.menu.items.firstIndex { $0 === item })
     #expect(statusMenu.menu.items[index - 1] === statusMenu.tuningItem)
-    #expect(statusMenu.menu.items[index + 1] === statusMenu.versionItem)
+    #expect(statusMenu.menu.items[index + 1] === statusMenu.copyDiagnosticsItem)
 
     // Option-only, like Tuning.
     var option = false
@@ -197,6 +199,48 @@ private func shownTitles(_ statusMenu: StatusMenu) -> [String] {
     canSave = true
     statusMenu.menuNeedsUpdate(statusMenu.menu)
     #expect(item.isEnabled)
+}
+
+@MainActor
+@Test func theCopyDiagnosticsItemFollowsSaveStillAndCopiesThroughOnCopyDiagnostics() throws {
+    let statusMenu = makeStatusMenu()
+    let item = statusMenu.copyDiagnosticsItem
+    #expect(StatusMenu.copyDiagnosticsTitle == "Copy Diagnostics")
+    #expect(item.title == "Copy Diagnostics")
+    #expect(item.target === statusMenu)
+    #expect(item.action == #selector(StatusMenu.copyDiagnostics(_:)))
+    #expect(item.keyEquivalent == "")
+    // Directly after Save Still Image and before the version.
+    let index = try #require(statusMenu.menu.items.firstIndex { $0 === item })
+    #expect(statusMenu.menu.items[index - 1] === statusMenu.saveStillItem)
+    #expect(statusMenu.menu.items[index + 1] === statusMenu.versionItem)
+
+    // Option-only, like its neighbours, and enabled whether or not a still can be saved.
+    var option = false
+    var canSave = false
+    statusMenu.isOptionDown = { option }
+    statusMenu.canSaveStill = { canSave }
+    #expect(item.isHidden)
+    #expect(item.isEnabled)
+    for (optionHeld, saveable) in [(false, false), (true, false), (true, true), (false, true), (true, false)] {
+        option = optionHeld
+        canSave = saveable
+        statusMenu.menu.update()
+        statusMenu.menuNeedsUpdate(statusMenu.menu)
+        #expect(item.isHidden == !optionHeld)
+        #expect(item.isEnabled)
+    }
+    statusMenu.togglePlayback(statusMenu.playbackItem)
+    statusMenu.menuNeedsUpdate(statusMenu.menu)
+    #expect(item.isEnabled)
+
+    // Through the item's target and action, as a click does.
+    var calls = 0
+    statusMenu.onCopyDiagnostics = { calls += 1 }
+    let target = try #require(item.target as? NSObject)
+    let action = try #require(item.action)
+    _ = target.perform(action, with: item)
+    #expect(calls == 1)
 }
 
 @MainActor

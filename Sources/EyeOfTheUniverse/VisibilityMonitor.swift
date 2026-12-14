@@ -2,7 +2,6 @@ import AppKit
 import CoreGraphics
 import EyeCore
 import Foundation
-import os
 
 /// Decides, display by display, whether the wallpaper can be seen (PLAN 4.4), pauses the drawing
 /// of the ones that cannot, and with `--stats` prints every signal it receives and every change
@@ -87,7 +86,7 @@ final class VisibilityMonitor {
         var hiddenSince: Double?
     }
 
-    private static let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "visibility")
+    private static let logger = AppLog(category: "visibility")
 
     private(set) var conditions = VisibilityConditions()
 
@@ -144,6 +143,12 @@ final class VisibilityMonitor {
     /// Whether the monitor currently takes `display` to be visible; `nil` for one it has not seen.
     func isVisible(_ display: CGDirectDisplayID) -> Bool? {
         states[display]?.isVisible
+    }
+
+    /// Why the monitor takes `display` to be hidden, in the order of `HiddenReason`'s cases: empty
+    /// while it is visible, `nil` for one it has not seen. For the diagnostics.
+    func hiddenReasons(_ display: CGDirectDisplayID) -> [HiddenReason]? {
+        states[display].map { conditions.hiddenReasons(windowVisible: $0.windowVisible) }
     }
 
     // MARK: - Signals
@@ -242,12 +247,12 @@ final class VisibilityMonitor {
                     let moment = now()
                     let after = moment - (previous.hiddenSince ?? moment)
                     state.hiddenSince = nil
-                    Self.logger.notice("Display \(display, privacy: .public) visible after \(after, privacy: .public) s")
+                    Self.logger.notice("Display \(display) visible after \(String(format: "%f", after)) s")
                     emit(.visible(display: display, time: time, after: after, framesDrawn: frames))
                 } else {
                     state.hiddenSince = now()
                     let names = reasons.map(\.name).joined(separator: " + ")
-                    Self.logger.notice("Display \(display, privacy: .public) hidden (\(names, privacy: .public))")
+                    Self.logger.notice("Display \(display) hidden (\(names))")
                     emit(.hidden(
                         display: display, time: time, reasons: reasons, framesDrawn: frames, suspended: suspends
                     ))

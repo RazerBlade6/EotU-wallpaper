@@ -1,7 +1,6 @@
 import AppKit
 import CoreGraphics
 import EyeCore
-import os
 
 /// What has to change to bring the wallpaper windows in line with the displays.
 ///
@@ -47,7 +46,7 @@ final class WallpaperWindowManager {
     /// Makes the content view for a new window on the given display; `nil` keeps the default one.
     typealias ContentViewFactory = @MainActor (CGDirectDisplayID) -> NSView?
 
-    private static let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "windows")
+    private static let logger = AppLog(category: "windows")
 
     private(set) var windows: [CGDirectDisplayID: NSWindow] = [:]
 
@@ -99,7 +98,7 @@ final class WallpaperWindowManager {
         for display in diff.close {
             guard let window = windows.removeValue(forKey: display) else { continue }
             window.close()
-            Self.logger.info("Closed window for display \(display, privacy: .public)")
+            Self.logger.info("Closed window for display \(display)")
         }
 
         for display in diff.create {
@@ -111,7 +110,7 @@ final class WallpaperWindowManager {
             windows[display] = window
             present(window)
             Self.logger.info(
-                "Created window for display \(display, privacy: .public), \(Self.size(frame), privacy: .public)"
+                "Created window for display \(display), \(Self.size(frame))"
             )
         }
 
@@ -119,7 +118,7 @@ final class WallpaperWindowManager {
             guard let window = windows[change.display] else { continue }
             window.setFrame(change.frame, display: true)
             Self.logger.info(
-                "Re-framed window for display \(change.display, privacy: .public) to \(Self.size(change.frame), privacy: .public)"
+                "Re-framed window for display \(change.display) to \(Self.size(change.frame))"
             )
         }
 
@@ -155,7 +154,7 @@ final class WallpaperWindowManager {
         for screen in NSScreen.screens {
             let key = NSDeviceDescriptionKey("NSScreenNumber")
             guard let number = screen.deviceDescription[key] as? NSNumber else {
-                logger.error("Skipped a screen with no display number, \(size(screen.frame), privacy: .public)")
+                logger.error("Skipped a screen with no display number, \(size(screen.frame))")
                 continue
             }
             result[number.uint32Value] = screen.frame

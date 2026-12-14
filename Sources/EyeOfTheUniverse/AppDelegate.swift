@@ -2,11 +2,10 @@ import AppKit
 import EyeCore
 import EyeRender
 import Metal
-import os
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private static let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "render")
+    private static let logger = AppLog(category: "render")
 
     private var statusMenu: StatusMenu?
     private var listening: ListeningController?
@@ -26,14 +25,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var distanceField: DistanceFieldLoader?
     /// Saves the stills of the rest pose that the menu's Save Still Image item asks for.
     private var stillExporter: StillExporter?
+    /// Gathers the report the menu's Copy Diagnostics item copies.
+    private var diagnostics: Diagnostics?
     private var previewWindow: NSWindow?
     private var previewCloseObserver: (any NSObjectProtocol)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // The distance field's stats line says how far into launch it was ready.
         let launchStart = ContinuousClock.now
+        // The diagnostics say how long the app has run.
+        let launchUptime = ProcessInfo.processInfo.systemUptime
         let arguments = CommandLine.arguments.dropFirst()
         let printsStats = arguments.contains("--stats")
+        // `--print-diagnostics` prints the diagnostics report once, five seconds after launch,
+        // without touching the clipboard.
+        let printsDiagnostics = arguments.contains("--print-diagnostics")
         // `--test-signal` feeds the analysis a synthetic track instead of the system audio, without
         // making a sound or touching Core Audio.
         let usesTestSignal = arguments.contains("--test-signal")
@@ -80,9 +86,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             makeTestTap: { TestSignalTap() }
         )
         // Starting at login is the default: the first launch from an Applications folder registers.
+        // The service and the location are kept for the diagnostics, which report both.
+        let loginService = MainAppLoginItem()
+        let isEligibleLocation = AppLocation.currentAppIsEligible()
         let loginItem = LoginItemController(
-            service: MainAppLoginItem(),
-            isEligibleLocation: AppLocation.currentAppIsEligible(),
+            service: loginService,
+            isEligibleLocation: isEligibleLocation,
             printsStats: printsStats
         )
         loginItem.reportLaunch()
@@ -210,6 +219,103 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if arguments.contains("--tuning") {
             showTuningPanel()
         }
+
+        // Made last, once everything it reads exists. The facts that cannot change while the app
+        // runs are read once, here.
+        let system = DiagnosticsReport.readSystem()
+        let signature = DiagnosticsReport.readSignature()
+        let version = DiagnosticsReport.Version(
+            shortVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+            build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        )
+        let launchFlags = DiagnosticsReport.launchFlags(in: Array(arguments))
+        let diagnostics = Diagnostics(
+            collaborators: Diagnostics.Collaborators(
+                now: { Date() },
+                uptime: { ProcessInfo.processInfo.systemUptime - launchUptime },
+                version: { version },
+                system: { system },
+                launchFlags: { launchFlags },
+                displays: { [weak self] in self?.diagnosticsDisplays() ?? [] },
+                playback: { [weak playback] in playback?.state ?? .running },
+                power: { [weak power] in power?.conditions ?? PowerConditions() },
+                audio: { [weak listening] in
+                    listening?.diagnostics(at: ProcessInfo.processInfo.systemUptime)
+                        ?? ListeningController.Diagnostics(
+                            isListening: false, isTapRunning: false, rebuilds: 0, cannotHearAudio: false
+                        )
+                },
+                startAtLogin: { [weak loginItem] in
+                    DiagnosticsReport.StartAtLogin(
+                        state: loginItem?.state ?? .unavailable,
+                        status: loginService.status,
+                        isInApplicationsFolder: isEligibleLocation
+                    )
+                },
+                signature: { signature },
+                logEntries: { RecentLog.shared.entries },
+                setClipboard: Diagnostics.setGeneralPasteboard
+            ),
+            printsStats: printsStats
+        )
+        menu.onCopyDiagnostics = { [weak diagnostics] in diagnostics?.copy() }
+        self.diagnostics = diagnostics
+        if printsDiagnostics {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak diagnostics] in
+                MainActor.assumeIsolated {
+                    guard let diagnostics else { return }
+                    ListeningController.writeToStandardOutput(diagnostics.report().text)
+                }
+            }
+        }
+    }
+
+    /// What the diagnostics report about each wallpaper display, in ascending order of display ID,
+    /// or about the `--window` preview.
+    private func diagnosticsDisplays() -> [DiagnosticsReport.Display] {
+        if let previewWindow {
+            let screen = previewWindow.screen
+            return [DiagnosticsReport.Display(
+                kind: .preview,
+                isBuiltIn: false,
+                scale: Double(screen?.backingScaleFactor ?? previewWindow.backingScaleFactor),
+                maximumRefreshRate: screen?.maximumFramesPerSecond,
+                // Nothing watches the preview's visibility: its window's occlusion state is all there is.
+                visibility: previewWindow.occlusionState.contains(.visible) ? .visible : .hidden([.occluded]),
+                view: (previewWindow.contentView as? MetalView)?.diagnostics
+            )]
+        }
+        guard let windowManager else { return [] }
+        let screens = Self.screensByDisplay()
+        return windowManager.windows.keys.sorted().compactMap { display in
+            guard let window = windowManager.windows[display] else { return nil }
+            let screen = screens[display]
+            let visibility: DiagnosticsReport.Display.Visibility =
+                switch self.visibility?.hiddenReasons(display) {
+                case nil: .unknown
+                case let reasons? where reasons.isEmpty: .visible
+                case let reasons?: .hidden(reasons)
+                }
+            return DiagnosticsReport.Display(
+                kind: .display(display),
+                isBuiltIn: CGDisplayIsBuiltin(display) != 0,
+                scale: Double(screen?.backingScaleFactor ?? window.backingScaleFactor),
+                maximumRefreshRate: screen?.maximumFramesPerSecond,
+                visibility: visibility,
+                view: (window.contentView as? MetalView)?.diagnostics
+            )
+        }
+    }
+
+    /// The screens by display ID, as `WallpaperWindowManager.currentDisplays()` numbers them.
+    private static func screensByDisplay() -> [CGDirectDisplayID: NSScreen] {
+        var result: [CGDirectDisplayID: NSScreen] = [:]
+        for screen in NSScreen.screens {
+            if let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
+                result[number.uint32Value] = screen
+            }
+        }
+        return result
     }
 
     /// Shows the tuning panel, making it the first time.
@@ -340,7 +446,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let reason = (error as? ShaderLibraryError)?.description
                 ?? (error as? RendererError)?.description
                 ?? error.localizedDescription
-            logger.error("Could not build the renderer; showing plain black windows: \(reason, privacy: .public)")
+            logger.error("Could not build the renderer; showing plain black windows: \(reason)")
             return nil
         }
     }

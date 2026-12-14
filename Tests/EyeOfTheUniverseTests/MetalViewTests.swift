@@ -33,6 +33,31 @@ private func makeView() throws -> (MetalView, Renderer) {
 }
 
 @MainActor
+@Test func theDiagnosticsOfAViewThatHasDrawnNothingAreAllUnmeasured() throws {
+    let (view, _) = try makeView()
+    #expect(view.diagnostics == ViewDiagnostics(
+        drawable: nil,
+        framesPerSecond: nil,
+        cpuTime: nil,
+        worstCPUTime: nil,
+        gpuTime: nil,
+        worstGPUTime: nil,
+        isSuspended: false,
+        isPlaybackPaused: false,
+        isDrawing: true
+    ))
+
+    // Paused, a view goes on drawing until it has shown its still.
+    view.isPlaybackPaused = true
+    #expect(view.diagnostics.isPlaybackPaused)
+    #expect(view.diagnostics.isDrawing)
+    view.isSuspended = true
+    #expect(view.diagnostics.isSuspended)
+    #expect(!view.diagnostics.isDrawing)
+    #expect(view.diagnostics.drawable == nil)
+}
+
+@MainActor
 @Test func metalViewAsksForSixtyFramesPerSecond() {
     let range = MetalView.frameRateRange
     #expect(range.minimum == 60)

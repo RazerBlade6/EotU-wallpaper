@@ -5,7 +5,6 @@ import EyeRender
 import Foundation
 import ImageIO
 import Metal
-import os
 import UniformTypeIdentifiers
 
 /// Saves one PNG of the rest pose per connected display into a folder the user chooses, for the
@@ -147,7 +146,7 @@ final class StillExporter {
         case failed(reason: String)
     }
 
-    private static let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "still")
+    private static let logger = AppLog(category: "still")
 
     private let renderer: Renderer?
     private let collaborators: Collaborators
@@ -466,8 +465,8 @@ final class StillExporter {
     private func emit(_ event: StatsEvent) {
         let line = Self.statsLine(event)
         switch event {
-        case .failed: Self.logger.error("\(line, privacy: .public)")
-        case .saved, .cancelled: Self.logger.notice("\(line, privacy: .public)")
+        case .failed: Self.logger.error("\(line)")
+        case .saved, .cancelled: Self.logger.notice("\(line)")
         }
         if printsStats {
             output(line)

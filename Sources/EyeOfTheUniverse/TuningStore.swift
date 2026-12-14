@@ -1,6 +1,5 @@
 import EyeCore
 import Foundation
-import os
 
 /// Holds the tuning the user has set, applies each change of it, and keeps it in a JSON file.
 ///
@@ -23,7 +22,7 @@ final class TuningStore {
             .appending(path: "tuning.json", directoryHint: .notDirectory)
     }
 
-    private static let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "tuning")
+    private static let logger = AppLog(category: "tuning")
 
     let fileURL: URL
     private let schedule: ListeningController.Scheduler
@@ -69,7 +68,7 @@ final class TuningStore {
             data = try Data(contentsOf: fileURL)
         } catch {
             logger.error(
-                "Could not read the tuning; using the defaults: \(error.localizedDescription, privacy: .public)"
+                "Could not read the tuning; using the defaults: \(error.localizedDescription)"
             )
             return .defaults
         }
@@ -132,7 +131,7 @@ final class TuningStore {
             )
             try Data(tuning.jsonText(changesOnly: true).utf8).write(to: fileURL, options: .atomic)
         } catch {
-            Self.logger.error("Could not save the tuning: \(error.localizedDescription, privacy: .public)")
+            Self.logger.error("Could not save the tuning: \(error.localizedDescription)")
         }
     }
 
@@ -149,7 +148,7 @@ final class TuningStore {
         do {
             try FileManager.default.removeItem(at: fileURL)
         } catch {
-            Self.logger.error("Could not remove the tuning file: \(error.localizedDescription, privacy: .public)")
+            Self.logger.error("Could not remove the tuning file: \(error.localizedDescription)")
         }
     }
 }

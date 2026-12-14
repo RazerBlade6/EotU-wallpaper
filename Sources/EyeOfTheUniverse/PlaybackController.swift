@@ -1,6 +1,5 @@
 import EyeCore
 import Foundation
-import os
 
 /// Runs and pauses the wallpaper as the playback state machine decides (PLAN 4.5): running is
 /// animating and listening, and the user's Pause and Resume and the power monitor's reports move it.
@@ -65,7 +64,7 @@ final class PlaybackController {
     /// How long no display must be visible before listening stops, in seconds.
     static let hiddenListeningDelay = 2.0
 
-    private static let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "playback")
+    private static let logger = AppLog(category: "playback")
 
     private(set) var machine: PlaybackStateMachine
 
@@ -129,7 +128,7 @@ final class PlaybackController {
         guard !started else { return }
         started = true
         let description = Self.describe(state)
-        Self.logger.notice("Playback at launch: \(description, privacy: .public)")
+        Self.logger.notice("Playback at launch: \(description)")
         emit(.launch(state))
         if isPaused {
             collaborators.setResting(true)
@@ -207,7 +206,7 @@ final class PlaybackController {
         guard machine.handle(event), started else { return }
         generation += 1
         let description = Self.describe(state)
-        Self.logger.notice("Playback changed: \(description, privacy: .public)")
+        Self.logger.notice("Playback changed: \(description)")
         emit(.change(state, time: ListeningController.clockTime(wallClock())))
         if isPaused {
             enterPause()
@@ -242,7 +241,7 @@ final class PlaybackController {
         collaborators.stopListening()
         let after = now() - since
         let deadline = atDeadline ? " at the deadline" : ""
-        Self.logger.notice("Playback settled after \(after, privacy: .public) s\(deadline, privacy: .public)")
+        Self.logger.notice("Playback settled after \(String(format: "%f", after)) s\(deadline)")
         emit(.settled(time: ListeningController.clockTime(wallClock()), after: after, atDeadline: atDeadline))
     }
 

@@ -19,6 +19,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     static let startAtLoginNeedsApprovalTitle = "Start at Login (Needs Approval…)"
     static let startAtLoginHintTitle = "Move the app to the Applications folder to use this"
     static let saveStillTitle = "Save Still Image…"
+    /// No ellipsis: it acts at once, with nothing more to ask.
+    static let copyDiagnosticsTitle = "Copy Diagnostics"
 
     let menu: NSMenu
     /// Says why the app paused itself, or that it cannot hear audio; hidden when neither holds.
@@ -30,6 +32,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     /// Saves a still of the rest pose per display, through `onSaveStill`. Shown only while Option is
     /// held, and enabled only while `canSaveStill` says so.
     let saveStillItem: NSMenuItem
+    /// Copies the diagnostics report to the clipboard, through `onCopyDiagnostics`. Shown only while
+    /// Option is held, and always enabled.
+    let copyDiagnosticsItem: NSMenuItem
     /// The app's version, never enabled. Shown only while Option is held.
     let versionItem: NSMenuItem
     /// Divides the Option-only items from Quit, and is hidden with them.
@@ -46,6 +51,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     var onSaveStill: (@MainActor () -> Void)?
     /// Whether a still can be saved now; asked each time the menu opens.
     var canSaveStill: @MainActor () -> Bool = { false }
+    /// Called when the Copy Diagnostics item is chosen.
+    var onCopyDiagnostics: (@MainActor () -> Void)?
     /// Called when the Audio Access item is chosen.
     var onOpenAudioAccess: (@MainActor () -> Void)?
     /// Whether listening has raised its "can't hear audio" condition; asked each time the menu opens.
@@ -69,6 +76,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         statusLineItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         tuningItem = NSMenuItem(title: "Tuning…", action: #selector(showTuning(_:)), keyEquivalent: "")
         saveStillItem = NSMenuItem(title: Self.saveStillTitle, action: #selector(saveStill(_:)), keyEquivalent: "")
+        copyDiagnosticsItem = NSMenuItem(
+            title: Self.copyDiagnosticsTitle, action: #selector(copyDiagnostics(_:)), keyEquivalent: ""
+        )
         versionItem = NSMenuItem(title: versionTitle, action: nil, keyEquivalent: "")
         optionSeparatorItem = .separator()
         playbackItem = NSMenuItem(title: "", action: #selector(togglePlayback(_:)), keyEquivalent: "")
@@ -88,6 +98,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         menu.autoenablesItems = false
         tuningItem.target = self
         saveStillItem.target = self
+        copyDiagnosticsItem.target = self
         playbackItem.target = self
         startAtLoginItem.target = self
         audioAccessItem.target = self
@@ -105,9 +116,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         menu.addItem(startAtLoginHintItem)
         menu.addItem(audioAccessItem)
         menu.addItem(.separator())
-        // The Option-only items: Copy Diagnostics (M6.7) joins them.
+        // The Option-only items.
         menu.addItem(tuningItem)
         menu.addItem(saveStillItem)
+        menu.addItem(copyDiagnosticsItem)
         menu.addItem(versionItem)
         menu.addItem(optionSeparatorItem)
         // No target: the action goes up the responder chain to the application.
@@ -176,6 +188,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         onSaveStill?()
     }
 
+    @objc func copyDiagnostics(_ sender: Any?) {
+        onCopyDiagnostics?()
+    }
+
     @objc func togglePlayback(_ sender: Any?) {
         if playback.isPaused {
             playback.resume()
@@ -207,7 +223,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
 
     private func setOptionItemsShown(_ shown: Bool) {
-        for item in [tuningItem, saveStillItem, versionItem, optionSeparatorItem] {
+        for item in [tuningItem, saveStillItem, copyDiagnosticsItem, versionItem, optionSeparatorItem] {
             item.isHidden = !shown
         }
     }

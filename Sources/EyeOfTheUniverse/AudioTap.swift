@@ -2,7 +2,6 @@ import Accelerate
 import CoreAudio
 import EyeCore
 import Foundation
-import os
 
 /// What the listening control needs from a tap, so that it can be tested with a fake.
 @MainActor
@@ -151,7 +150,7 @@ struct AudioTapFormat: Sendable, Equatable {
 /// aggregate device. Its IOProc adds to `counters` and writes the mono mix to `ring`.
 @MainActor
 final class AudioTap: AudioTapping {
-    private static let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "audio")
+    private static let logger = AppLog(category: "audio")
 
     let counters = LevelCounters()
     /// Made once and kept across rebuilds, so the reader never has to be handed a new one.
@@ -193,7 +192,7 @@ final class AudioTap: AudioTapping {
         do throws(AudioTapError) {
             try build()
         } catch {
-            Self.logger.error("Could not start listening: \(error.description, privacy: .public)")
+            Self.logger.error("Could not start listening: \(error.description)")
             tearDown()
             throw error
         }
@@ -201,7 +200,7 @@ final class AudioTap: AudioTapping {
         let layout = format.map { $0.isInterleaved ? "interleaved" : "non-interleaved" } ?? "unknown layout"
         let arrangement = includesOutputDevice ? "with the output device" : "tap only"
         Self.logger.notice(
-            "Listening started: \(self.format?.summary ?? "unknown format", privacy: .public), \(layout, privacy: .public), \(arrangement, privacy: .public)"
+            "Listening started: \(self.format?.summary ?? "unknown format"), \(layout), \(arrangement)"
         )
     }
 
@@ -285,7 +284,7 @@ final class AudioTap: AudioTapping {
 
     private func logIfFailed(_ status: OSStatus, _ what: String) {
         guard status != noErr else { return }
-        Self.logger.error("\(what, privacy: .public) failed: \(AudioTapError.describe(status), privacy: .public)")
+        Self.logger.error("\(what) failed: \(AudioTapError.describe(status))")
     }
 
     private static func check(_ status: OSStatus, _ step: AudioTapError.Step) throws(AudioTapError) {
@@ -374,7 +373,7 @@ final class AudioTap: AudioTapping {
     /// A trigger already queued when its listener was removed may still arrive; it is dropped.
     private func report(_ trigger: AudioTapTrigger) {
         guard deviceStarted else { return }
-        Self.logger.notice("Rebuild trigger: \(String(describing: trigger), privacy: .public)")
+        Self.logger.notice("Rebuild trigger: \(String(describing: trigger))")
         onTrigger?(trigger)
     }
 

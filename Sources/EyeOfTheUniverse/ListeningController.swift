@@ -99,6 +99,25 @@ final class ListeningController {
         case cannotHearAudioCleared(time: String)
     }
 
+    /// What the diagnostics report says about listening.
+    struct Diagnostics: Sendable, Equatable {
+        /// From `start()` until `stop()`, whether or not the tap is running.
+        var isListening: Bool
+        var isTapRunning: Bool
+        /// The running tap's stream format; `nil` while it is not running.
+        var format: AudioTapFormat?
+        /// Over the latest interval; `nil` while the tap is not running or before an interval.
+        var callbacksPerSecond: Double?
+        /// `nil` if nothing non-zero has arrived since listening started.
+        var secondsSinceLastSound: Double?
+        /// The largest peak over the last `ListeningHealth.peakWindow` seconds, as a linear
+        /// amplitude; `nil` with no interval in that time.
+        var peak: Float?
+        /// Rebuilds carried out since launch.
+        var rebuilds: Int
+        var cannotHearAudio: Bool
+    }
+
     /// Why the "can't hear audio" condition was raised.
     enum CannotHearReason: Equatable, Sendable {
         /// The watchdog's: the output device is in use but nothing is heard.
@@ -157,6 +176,11 @@ final class ListeningController {
     private var strongestBeat: Float = 0
     /// The snapshot the next reading is measured from, and when it was taken.
     private var baseline: (snapshot: LevelCounters.Snapshot, time: Double)?
+    /// How the tap has been doing lately, for the diagnostics; fed the readings' snapshots.
+    private var health = ListeningHealth()
+    /// Each time a rebuild is carried out: the tap stopped and a start tried. Since launch, and not
+    /// reset by stopping.
+    private(set) var rebuildCount = 0
     private var pending: PendingRebuild?
     /// Bumped when pending work is cancelled. Scheduled work cannot be taken back from the
     /// scheduler, so when it fires it compares this with the value it was scheduled under.
@@ -194,6 +218,21 @@ final class ListeningController {
 
     /// True for as long as listening is wanted, also while the tap is down and being retried.
     var isListening: Bool { wantsListening }
+
+    /// What the diagnostics report says about listening, at `time` on the monotonic clock. The
+    /// callback rate is left out while the tap is down: the last one measured would be stale.
+    func diagnostics(at time: Double) -> Diagnostics {
+        Diagnostics(
+            isListening: wantsListening,
+            isTapRunning: tap.isRunning,
+            format: tap.format,
+            callbacksPerSecond: tap.isRunning ? health.callbacksPerSecond : nil,
+            secondsSinceLastSound: health.secondsSinceLastSound(at: time),
+            peak: health.peak(at: time),
+            rebuilds: rebuildCount,
+            cannotHearAudio: cannotHearAudio
+        )
+    }
 
     /// Shown as the menu's warning line from M6.5.2. A denied audio permission looks like this:
     /// macOS reports it as silence, or as a tap that cannot be started.
@@ -291,11 +330,18 @@ final class ListeningController {
         emit(.stopped)
     }
 
-    /// Prints the reading since the previous one. Called by the once-a-second timer.
+    /// Takes the reading since the previous one: records it for the diagnostics and, with `--stats`,
+    /// prints it. Called by the once-a-second timer. A snapshot resets the counters' peak, so this is
+    /// the one place a reading's snapshot is taken, shared by the record and the stats line.
     func printReading() {
-        guard printsStats, tap.isRunning, let format = tap.format, let baseline else { return }
+        guard tap.isRunning, let format = tap.format, let baseline else { return }
         let snapshot = tap.counters.snapshot()
         let time = now()
+        health.record(snapshot, at: time)
+        guard printsStats else {
+            self.baseline = (snapshot, time)
+            return
+        }
         let reading = AudioLevel.reading(
             from: baseline.snapshot,
             to: snapshot,
@@ -347,10 +393,12 @@ final class ListeningController {
     /// The tap has just started or been rebuilt.
     private func tapStarted() {
         startFeed()
-        // The next reading covers only the time since the start.
-        if printsStats {
-            baseline = (tap.counters.snapshot(), now())
-        }
+        // The next reading covers only the time since the start, with or without stats, since the
+        // diagnostics' record is fed from the readings too.
+        let snapshot = tap.counters.snapshot()
+        let time = now()
+        baseline = (snapshot, time)
+        health.setBaseline(snapshot, at: time)
         lastHeardTotal = tap.counters.totalSumOfSquares
         watchdog.tapRestarted()
     }
@@ -427,6 +475,7 @@ final class ListeningController {
     /// `retryDelay`, then every `longRetryDelay` until it works or listening is stopped.
     private func rebuild() {
         guard let current = pending else { return }
+        rebuildCount += 1
         tap.stop()
         do {
             try tap.start()
@@ -470,6 +519,7 @@ final class ListeningController {
         timer?.invalidate()
         timer = nil
         baseline = nil
+        health.reset()
         features = .silent
         beatCount = 0
         strongestBeat = 0

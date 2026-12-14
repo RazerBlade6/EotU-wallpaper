@@ -2,7 +2,6 @@ import EyeCore
 import EyeRender
 import Foundation
 import Metal
-import os
 
 /// Makes the eye's distance field at launch and hands it to the renderer (PLAN 3.3).
 ///
@@ -18,7 +17,7 @@ final class DistanceFieldLoader {
         case failed(String)
     }
 
-    private static let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "render")
+    private static let logger = AppLog(category: "render")
 
     private(set) var state: State = .idle
 
@@ -88,7 +87,7 @@ final class DistanceFieldLoader {
             let reason = Self.describe(error)
             state = .failed(reason)
             Self.logger.error(
-                "Could not make the distance field; the windows stay black: \(reason, privacy: .public)"
+                "Could not make the distance field; the windows stay black: \(reason)"
             )
         }
     }

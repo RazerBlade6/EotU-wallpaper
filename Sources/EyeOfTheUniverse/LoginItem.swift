@@ -1,6 +1,5 @@
 import EyeCore
 import Foundation
-import os
 import ServiceManagement
 
 /// The login item's status, as `SMAppService` reports it.
@@ -146,7 +145,7 @@ final class LoginItemController {
         case unregisterFailed(error: String, status: LoginItemStatus)
     }
 
-    private static let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "login")
+    private static let logger = AppLog(category: "login")
 
     private let service: any LoginItemService
     private let isEligibleLocation: Bool
@@ -187,7 +186,7 @@ final class LoginItemController {
                 emit(.unregistered(status: service.status))
             } catch {
                 let description = Self.describe(error)
-                Self.logger.error("Unregister failed: \(description, privacy: .public)")
+                Self.logger.error("Unregister failed: \(description)")
                 emit(.unregisterFailed(error: description, status: service.status))
             }
         case .off:
@@ -196,7 +195,7 @@ final class LoginItemController {
                 emit(.registered(status: service.status))
             } catch {
                 let description = Self.describe(error)
-                Self.logger.error("Register failed: \(description, privacy: .public)")
+                Self.logger.error("Register failed: \(description)")
                 emit(.registerFailed(error: description, status: service.status))
             }
         case .needsApproval:
@@ -224,11 +223,11 @@ final class LoginItemController {
             do {
                 try service.register()
                 let status = service.status
-                Self.logger.notice("First launch: registered, status \(status.name, privacy: .public)")
+                Self.logger.notice("First launch: registered, status \(status.name)")
                 emit(.registeredAtFirstLaunch(status: status))
             } catch {
                 let description = Self.describe(error)
-                Self.logger.error("First launch: register failed: \(description, privacy: .public)")
+                Self.logger.error("First launch: register failed: \(description)")
                 emit(.registerAtFirstLaunchFailed(error: description, status: service.status))
             }
         }
@@ -240,7 +239,7 @@ final class LoginItemController {
         let status = service.status
         let location = Self.locationName(isEligibleLocation)
         Self.logger.notice(
-            "Launch: start at login status \(status.name, privacy: .public), location \(location, privacy: .public)"
+            "Launch: start at login status \(status.name), location \(location)"
         )
         emit(.launch(status: status, isEligible: isEligibleLocation))
     }

@@ -3,7 +3,6 @@ import EyeCore
 import EyeRender
 import Metal
 import QuartzCore
-import os
 
 /// A window's content: a `CAMetalLayer` drawn once per display-link callback, at 60 fps, from the scene
 /// as it is at that moment.
@@ -15,7 +14,7 @@ final class MetalView: NSView {
     /// Every frame on every display is paced to this rate (P05).
     static let frameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
 
-    private static let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "render")
+    private static let logger = AppLog(category: "render")
 
     let displayID: CGDirectDisplayID
     private let renderer: Renderer
@@ -125,6 +124,23 @@ final class MetalView: NSView {
             delay: delays.average,
             beatDelay: beatDelays.average,
             worstBeatDelay: beatDelays.worst
+        )
+    }
+
+    /// What the diagnostics report says about this view.
+    var diagnostics: ViewDiagnostics {
+        ViewDiagnostics(
+            drawable: lastDrawable.map {
+                ViewDiagnostics.Drawable(format: Self.name(of: $0.format), width: $0.width, height: $0.height)
+            },
+            framesPerSecond: frames.rate,
+            cpuTime: cpuTimes.average,
+            worstCPUTime: cpuTimes.worst,
+            gpuTime: gpuTimes.average,
+            worstGPUTime: gpuTimes.worst,
+            isSuspended: isSuspended,
+            isPlaybackPaused: isPlaybackPaused,
+            isDrawing: isDrawing
         )
     }
 
@@ -308,7 +324,7 @@ final class MetalView: NSView {
             // Logged once per distinct failure, not once per frame.
             if reason != lastFailure {
                 Self.logger.error(
-                    "Display \(self.displayID, privacy: .public): frame failed: \(reason, privacy: .public)"
+                    "Display \(self.displayID): frame failed: \(reason)"
                 )
                 lastFailure = reason
             }
@@ -403,4 +419,27 @@ final class MetalView: NSView {
         default: "pixel format \(format.rawValue)"
         }
     }
+}
+
+/// What the diagnostics report says about one view: its last drawable, and how it is keeping up
+/// over the last second. Times are in seconds; each value is `nil` until measured.
+struct ViewDiagnostics: Sendable, Equatable {
+    /// The last drawable drawn into, its format by name.
+    struct Drawable: Sendable, Equatable {
+        var format: String
+        var width: Int
+        var height: Int
+    }
+
+    /// `nil` until a frame has been drawn.
+    var drawable: Drawable?
+    var framesPerSecond: Double?
+    var cpuTime: Double?
+    var worstCPUTime: Double?
+    var gpuTime: Double?
+    var worstGPUTime: Double?
+    var isSuspended: Bool
+    var isPlaybackPaused: Bool
+    /// Neither suspended nor paused for playback with its still shown.
+    var isDrawing: Bool
 }
