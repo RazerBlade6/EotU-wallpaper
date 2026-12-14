@@ -11,24 +11,47 @@ private func makeStatusMenu(tap: FakeTap = FakeTap()) -> StatusMenu {
 @Test func statusMenuHasListeningStartAtLoginAndQuit() throws {
     let statusMenu = makeStatusMenu()
     let menu = statusMenu.menu
-    #expect(menu.items.count == 6)
+    #expect(menu.items.count == 7)
 
-    let listening = try #require(menu.items.first)
+    let listening = try #require(menu.items.dropFirst().first)
     #expect(listening === statusMenu.listeningItem)
     #expect(listening.title == "Start Listening")
     #expect(listening.action == #selector(StatusMenu.toggleListening(_:)))
     #expect(listening.target === statusMenu)
 
-    #expect(menu.items[1].isSeparatorItem)
-    #expect(menu.items[2] === statusMenu.startAtLoginItem)
-    #expect(menu.items[3] === statusMenu.startAtLoginHintItem)
-    #expect(menu.items[4].isSeparatorItem)
+    #expect(menu.items[2].isSeparatorItem)
+    #expect(menu.items[3] === statusMenu.startAtLoginItem)
+    #expect(menu.items[4] === statusMenu.startAtLoginHintItem)
+    #expect(menu.items[5].isSeparatorItem)
 
     let quit = try #require(menu.items.last)
     #expect(quit.title == "Quit Eye of the Universe")
     #expect(quit.action == #selector(NSApplication.terminate(_:)))
     #expect(quit.keyEquivalent == "q")
     #expect(quit.keyEquivalentModifierMask == .command)
+}
+
+@MainActor
+@Test func theTuningItemComesFirst() throws {
+    let statusMenu = makeStatusMenu()
+    let tuning = try #require(statusMenu.menu.items.first)
+    #expect(tuning === statusMenu.tuningItem)
+    #expect(tuning.title == "Tuning…")
+    #expect(tuning.isEnabled)
+    #expect(tuning.target === statusMenu)
+    #expect(tuning.action == #selector(StatusMenu.showTuning(_:)))
+}
+
+@MainActor
+@Test func choosingTheTuningItemCallsOnShowTuning() throws {
+    let statusMenu = makeStatusMenu()
+    var calls = 0
+    statusMenu.onShowTuning = { calls += 1 }
+    let item = statusMenu.tuningItem
+    let target = try #require(item.target as? NSObject)
+    let action = try #require(item.action)
+    _ = target.perform(action, with: item)
+    #expect(calls == 1)
 }
 
 @MainActor

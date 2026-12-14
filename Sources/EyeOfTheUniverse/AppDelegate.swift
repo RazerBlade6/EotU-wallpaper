@@ -15,6 +15,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Swaps the real tap and the test signal under the listening controller.
     private(set) var testSignalSwitch: TestSignalSwitch?
     private(set) var sceneDriver: SceneDriver?
+    /// The tuning panel, made the first time it is shown.
+    private var tuningPanel: TuningPanelController?
     private var windowManager: WallpaperWindowManager?
     private var visibility: VisibilityMonitor?
     private var deferredListen: DeferredStart?
@@ -73,6 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The menu sets its listening item's title each time it opens, so it is right whenever
         // listening starts.
         let menu = StatusMenu(listening: listening, loginItem: loginItem)
+        menu.onShowTuning = { [weak self] in self?.showTuningPanel() }
         menu.install()
         statusMenu = menu
 
@@ -140,6 +143,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             deferred.begin()
             deferredListen = deferred
         }
+
+        // `--tuning` opens the tuning panel at launch, as its menu item does.
+        if arguments.contains("--tuning") {
+            showTuningPanel()
+        }
+    }
+
+    /// Shows the tuning panel, making it the first time.
+    func showTuningPanel() {
+        if tuningPanel == nil {
+            guard let tuningStore, let testSignalSwitch else { return }
+            tuningPanel = TuningPanelController(
+                store: tuningStore,
+                testSignal: testSignalSwitch,
+                readMeters: { [weak self] in self?.sceneDriver?.takeMeterReading() ?? .silent },
+                readPerformance: { [weak self] in self?.performanceReading() ?? PerformanceReading() }
+            )
+        }
+        tuningPanel?.show()
     }
 
     /// Releases the tap, the aggregate device and the IOProc rather than leaving them to process exit.

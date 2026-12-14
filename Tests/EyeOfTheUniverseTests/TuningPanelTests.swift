@@ -1,0 +1,368 @@
+import AppKit
+@testable import EyeOfTheUniverse
+import EyeCore
+import Foundation
+import Testing
+
+// Every panel here is built on a store whose file is in a fresh temporary folder, never in
+// Application Support, with a scheduler that only keeps the delayed work. The panel is never shown,
+// its meter timer is never scheduled, nothing is put on the pasteboard and no alert is run: copying
+// and confirming a reset go through closures that record their calls.
+
+/// Keeps scheduled work without running it.
+@MainActor
+private final class KeepingScheduler {
+    private(set) var work: [(delay: Double, block: @MainActor () -> Void)] = []
+
+    func schedule(_ delay: Double, _ block: @escaping @MainActor () -> Void) {
+        work.append((delay, block))
+    }
+}
+
+/// A panel on a store, a test-signal switch over fake taps, and readers and closures that record
+/// their calls.
+@MainActor
+private final class PanelHarness {
+    let folder: URL
+    let fileURL: URL
+    let scheduler = KeepingScheduler()
+    let realTap = FakeTap()
+    let testTap = FakeTap()
+    var meters = AudioFeatures.silent
+    var performance = PerformanceReading()
+    var meterReads = 0
+    var performanceReads = 0
+    var confirms = 0
+    var confirmAnswer = false
+    var copies: [String] = []
+    private(set) var store: TuningStore!
+    private(set) var listening: ListeningController!
+    private(set) var testSignal: TestSignalSwitch!
+    private(set) var panel: TuningPanelController!
+
+    /// `fileText`, if given, is written to the store's file before the store is made. `startsOn`:
+    /// the switch starts with the test signal on.
+    init(fileText: String? = nil, startsOn: Bool = false, schedulesMeterTimer: Bool = false) throws {
+        folder = FileManager.default.temporaryDirectory
+            .appending(path: "TuningPanelTests-\(UUID().uuidString)", directoryHint: .isDirectory)
+        fileURL = folder.appending(path: "tuning.json", directoryHint: .notDirectory)
+        if let fileText {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(fileText.utf8).write(to: fileURL)
+        }
+        store = TuningStore(
+            fileURL: fileURL,
+            schedule: { [unowned self] in self.scheduler.schedule($0, $1) },
+            apply: { _ in },
+            applyAnalysis: { _ in }
+        )
+        listening = ListeningController(
+            tap: startsOn ? testTap : realTap,
+            printsStats: false,
+            schedule: { _, _ in }
+        )
+        testSignal = TestSignalSwitch(
+            listening: listening,
+            isOn: startsOn,
+            currentTap: startsOn ? testTap : realTap,
+            makeRealTap: { [unowned self] in self.realTap },
+            makeTestTap: { [unowned self] in self.testTap }
+        )
+        panel = TuningPanelController(
+            store: store,
+            testSignal: testSignal,
+            readMeters: { [unowned self] in
+                self.meterReads += 1
+                return self.meters
+            },
+            readPerformance: { [unowned self] in
+                self.performanceReads += 1
+                return self.performance
+            },
+            confirmReset: { [unowned self] in
+                self.confirms += 1
+                return self.confirmAnswer
+            },
+            copy: { [unowned self] in self.copies.append($0) },
+            schedulesMeterTimer: schedulesMeterTimer
+        )
+    }
+
+    func row(_ key: String) throws -> TuningRow {
+        try #require(panel.rows.first { $0.parameter.key == key })
+    }
+
+    func cleanUp() {
+        listening.stop()
+        try? FileManager.default.removeItem(at: folder)
+    }
+}
+
+/// Sends `control`'s action to its target, as a click or a commit does.
+@MainActor
+private func sendAction(of control: NSControl) throws {
+    let target = try #require(control.target as? NSObject)
+    let action = try #require(control.action)
+    _ = target.perform(action, with: control)
+}
+
+/// Types `text` into the row's field and commits it.
+@MainActor
+private func type(_ text: String, into row: TuningRow) throws {
+    row.valueField.stringValue = text
+    try sendAction(of: row.valueField)
+}
+
+private func parameter(_ key: String) throws -> TuningParameter {
+    try #require(Tuning.parameters.first { $0.key == key })
+}
+
+// MARK: - Rows and headers
+
+@MainActor
+@Test func thePanelHasARowForEveryParameterInOrder() throws {
+    let harness = try PanelHarness()
+    defer { harness.cleanUp() }
+    let rows = harness.panel.rows
+    #expect(rows.count == Tuning.parameters.count)
+    #expect(rows.count == 90)
+    for (row, parameter) in zip(rows, Tuning.parameters) {
+        #expect(row.parameter.key == parameter.key)
+        #expect(row.slider.minValue == parameter.range.lowerBound)
+        #expect(row.slider.maxValue == parameter.range.upperBound)
+        let value = harness.store.tuning[parameter]
+        #expect(abs(row.slider.doubleValue - value) <= 1e-12)
+        #expect(row.slider.isContinuous)
+        #expect(row.nameLabel.stringValue == parameter.label)
+        #expect(row.unitLabel.stringValue == parameter.unit)
+        #expect(row.valueField.stringValue == TuningRow.text(for: value, in: parameter.range))
+        #expect(row.valueField.isEditable)
+        #expect(row.valueField.alignment == .right)
+    }
+}
+
+@MainActor
+@Test func thePanelHasAHeaderForEveryGroupInOrder() throws {
+    let harness = try PanelHarness()
+    defer { harness.cleanUp() }
+    #expect(harness.panel.groupHeaders.map(\.stringValue) == TuningGroup.allCases.map(\.title))
+}
+
+@MainActor
+@Test func thePanelIsBuiltAsDescribedAndNotShown() throws {
+    let harness = try PanelHarness()
+    defer { harness.cleanUp() }
+    let panel = harness.panel.panel
+    #expect(panel.title == "Tuning")
+    #expect(panel.styleMask.contains([.titled, .closable, .resizable, .utilityWindow]))
+    #expect(panel.isFloatingPanel)
+    #expect(!panel.hidesOnDeactivate)
+    #expect(!panel.isReleasedWhenClosed)
+    #expect(panel.delegate === harness.panel)
+    #expect(!panel.isVisible)
+    #expect(!harness.panel.isMeterTimerRunning)
+}
+
+@MainActor
+@Test func aLoadedTuningIsShownAndOnlyItsChangesAreMarked() throws {
+    let harness = try PanelHarness(fileText: #"{"eyeScale": 1.2, "flowGain": 1.5}"#)
+    defer { harness.cleanUp() }
+    let eyeScale = try harness.row("eyeScale")
+    let flowGain = try harness.row("flowGain")
+    #expect(eyeScale.slider.doubleValue == 1.2)
+    #expect(eyeScale.valueField.stringValue == TuningRow.text(for: 1.2, in: eyeScale.parameter.range))
+    #expect(flowGain.slider.doubleValue == 1.5)
+    #expect(flowGain.valueField.stringValue == TuningRow.text(for: 1.5, in: flowGain.parameter.range))
+    let marked = harness.panel.rows.filter(\.isMarkedChanged).map(\.parameter.key)
+    #expect(marked == ["eyeScale", "flowGain"])
+    #expect(eyeScale.nameLabel.font?.fontDescriptor.symbolicTraits.contains(.bold) == true)
+    #expect(try harness.row("eyeRed").nameLabel.font?.fontDescriptor.symbolicTraits.contains(.bold) == false)
+}
+
+// MARK: - Changing values
+
+@MainActor
+@Test func movingASliderSetsTheValue() throws {
+    let harness = try PanelHarness()
+    defer { harness.cleanUp() }
+    let row = try harness.row("eyeScale")
+    row.slider.doubleValue = 1.1
+    try sendAction(of: row.slider)
+
+    #expect(harness.store.tuning.eyeScale == 1.1)
+    // The range, 0.3 to 1.2, spans 0.9, so the value is shown with four decimals.
+    #expect(row.valueField.stringValue == "1.1000")
+    #expect(row.isMarkedChanged)
+    #expect(harness.panel.rows.filter(\.isMarkedChanged).map(\.parameter.key) == ["eyeScale"])
+}
+
+@MainActor
+@Test func typingIntoAFieldSetsTheValue() throws {
+    let harness = try PanelHarness()
+    defer { harness.cleanUp() }
+    let row = try harness.row("eyeScale")
+    let range = row.parameter.range
+
+    try type("1.2", into: row)
+    #expect(harness.store.tuning.eyeScale == 1.2)
+    #expect(row.valueField.stringValue == TuningRow.text(for: 1.2, in: range))
+
+    try type("  0.95 ", into: row)
+    #expect(harness.store.tuning.eyeScale == 0.95)
+    #expect(row.valueField.stringValue == TuningRow.text(for: 0.95, in: range))
+    #expect(row.slider.doubleValue == 0.95)
+
+    try type("abc", into: row)
+    #expect(harness.store.tuning.eyeScale == 0.95)
+    #expect(row.valueField.stringValue == TuningRow.text(for: 0.95, in: range))
+
+    try type("5", into: row)
+    #expect(harness.store.tuning.eyeScale == range.upperBound)
+    #expect(row.valueField.stringValue == TuningRow.text(for: range.upperBound, in: range))
+    #expect(row.slider.doubleValue == range.upperBound)
+}
+
+@MainActor
+@Test func resetGoesBackToTheDefaultsOnlyWhenConfirmed() throws {
+    let harness = try PanelHarness()
+    defer { harness.cleanUp() }
+    let eyeScale = try parameter("eyeScale")
+    let flowGain = try parameter("flowGain")
+    harness.store.set(eyeScale, to: 1.2)
+    harness.store.set(flowGain, to: 1.5)
+    let changed = harness.store.tuning
+
+    harness.confirmAnswer = false
+    try sendAction(of: harness.panel.resetButton)
+    #expect(harness.confirms == 1)
+    #expect(harness.store.tuning == changed)
+    #expect(harness.panel.rows.filter(\.isMarkedChanged).count == 2)
+
+    harness.confirmAnswer = true
+    try sendAction(of: harness.panel.resetButton)
+    #expect(harness.confirms == 2)
+    #expect(harness.store.tuning == .defaults)
+    for row in harness.panel.rows {
+        let value = row.parameter.defaultValue
+        #expect(abs(row.slider.doubleValue - value) <= 1e-12)
+        #expect(row.valueField.stringValue == TuningRow.text(for: value, in: row.parameter.range))
+        #expect(!row.isMarkedChanged)
+    }
+}
+
+@MainActor
+@Test func copyAsJSONHandsOverTheWholeTuning() throws {
+    let harness = try PanelHarness()
+    defer { harness.cleanUp() }
+    harness.store.set(try parameter("eyeScale"), to: 1.1)
+    try sendAction(of: harness.panel.copyButton)
+    #expect(harness.copies == [harness.store.tuning.jsonText()])
+}
+
+@MainActor
+@Test func theTestSignalCheckboxDrivesTheSwitch() throws {
+    let harness = try PanelHarness()
+    defer { harness.cleanUp() }
+    let checkbox = harness.panel.testSignalCheckbox
+    #expect(checkbox.state == .off)
+
+    checkbox.state = .on
+    try sendAction(of: checkbox)
+    #expect(harness.testSignal.isOn)
+    #expect(harness.listening.isListening)
+    #expect(checkbox.state == .on)
+
+    checkbox.state = .off
+    try sendAction(of: checkbox)
+    #expect(!harness.testSignal.isOn)
+    #expect(checkbox.state == .off)
+
+    let startsOn = try PanelHarness(startsOn: true)
+    defer { startsOn.cleanUp() }
+    #expect(startsOn.panel.testSignalCheckbox.state == .on)
+}
+
+// MARK: - Meters
+
+@MainActor
+@Test func theMetersShowTheReading() throws {
+    let harness = try PanelHarness()
+    defer { harness.cleanUp() }
+    let bars = harness.panel.meterBars
+    #expect(bars.count == 6)
+
+    harness.meters = AudioFeatures(level: 0.5, bass: 0.25, mid: 0.75, high: 0.1, beat: 0.8, drama: 0.6, isSilent: false)
+    harness.panel.refreshMeters()
+    #expect(harness.meterReads == 1)
+    #expect(harness.performanceReads == 1)
+    for (bar, expected) in zip(bars, [0.5, 0.25, 0.75, 0.1, 0.6, 0.8]) {
+        #expect(abs(bar.doubleValue - expected) <= 1e-6)
+    }
+    #expect(harness.panel.silenceLabel.stringValue == "")
+
+    harness.meters = .silent
+    harness.panel.refreshMeters()
+    #expect(harness.meterReads == 2)
+    #expect(harness.performanceReads == 2)
+    for bar in bars.prefix(5) {
+        #expect(abs(bar.doubleValue) <= 1e-6)
+    }
+    #expect(harness.panel.silenceLabel.stringValue == "Silent")
+    #expect(abs(bars[5].doubleValue - 0.8 * 0.7) <= 1e-6)
+}
+
+@MainActor
+@Test func theMetersShowThePerformance() throws {
+    let harness = try PanelHarness()
+    defer { harness.cleanUp() }
+    harness.performance = PerformanceReading(framesPerSecond: 59.96, cpuTime: 0.00042, gpuTime: 0.0011)
+    harness.panel.refreshMeters()
+    #expect(harness.panel.performanceLabel.stringValue == "60.0 frames/s · CPU 0.42 ms · GPU 1.10 ms")
+}
+
+@Test func theBeatLampHoldsAndFades() {
+    #expect(TuningPanelController.beatLamp(previous: 0, strongest: 0.5) == 0.5)
+    #expect(abs(TuningPanelController.beatLamp(previous: 0.5, strongest: 0) - 0.35) <= 1e-12)
+    #expect(TuningPanelController.beatLamp(previous: 0.5, strongest: 0.9) == 0.9)
+    #expect(TuningPanelController.beatLamp(previous: 0.012, strongest: 0) == 0)
+    // Without a beat it only ever falls, and reaches 0.
+    var lamp = 1.0
+    for _ in 0 ..< 20 {
+        let next = TuningPanelController.beatLamp(previous: lamp, strongest: 0)
+        #expect(next <= lamp)
+        lamp = next
+    }
+    #expect(lamp == 0)
+}
+
+@Test func performanceTextReadsAsDescribed() {
+    #expect(
+        TuningPanelController.performanceText(
+            PerformanceReading(framesPerSecond: 59.96, cpuTime: 0.00042, gpuTime: 0.0011)
+        ) == "60.0 frames/s · CPU 0.42 ms · GPU 1.10 ms"
+    )
+    #expect(TuningPanelController.performanceText(PerformanceReading()) == "n/a frames/s · CPU n/a · GPU n/a")
+}
+
+@Test func valuesAreShownWithDecimalsByTheirRange() {
+    #expect(TuningRow.decimals(for: 0 ... 12000) == 1)
+    #expect(TuningRow.decimals(for: 0 ... 40) == 2)
+    #expect(TuningRow.decimals(for: 0 ... 3) == 3)
+    #expect(TuningRow.decimals(for: 0 ... 0.5) == 4)
+    #expect(TuningRow.decimals(for: 0 ... 0.03) == 5)
+    #expect(TuningRow.text(for: 0.0015, in: 0 ... 0.01) == "0.00150")
+    #expect(TuningRow.text(for: 12000, in: 20 ... 20000) == "12000.0")
+}
+
+// MARK: - The store
+
+@MainActor
+@Test func aChangeMadeOutsideThePanelIsShown() throws {
+    let harness = try PanelHarness()
+    defer { harness.cleanUp() }
+    let row = try harness.row("eyeScale")
+    harness.store.set(row.parameter, to: 0.5)
+    #expect(row.slider.doubleValue == 0.5)
+    #expect(row.valueField.stringValue == TuningRow.text(for: 0.5, in: row.parameter.range))
+    #expect(row.isMarkedChanged)
+}

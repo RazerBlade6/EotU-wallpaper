@@ -9,11 +9,16 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     static let startAtLoginHintTitle = "Move the app to the Applications folder to use this"
 
     let menu: NSMenu
+    /// Opens the tuning panel, through `onShowTuning`.
+    let tuningItem: NSMenuItem
     /// Temporary: starts and stops the audio tap until the real Pause/Resume arrives at M6.
     let listeningItem: NSMenuItem
     let startAtLoginItem: NSMenuItem
     /// Says why Start at Login is disabled; shown only then.
     let startAtLoginHintItem: NSMenuItem
+
+    /// Called when the tuning item is chosen.
+    var onShowTuning: (@MainActor () -> Void)?
 
     private let listening: ListeningController
     private let loginItem: LoginItemController
@@ -24,6 +29,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         self.listening = listening
         self.loginItem = loginItem
         menu = NSMenu()
+        tuningItem = NSMenuItem(title: "Tuning…", action: #selector(showTuning(_:)), keyEquivalent: "")
         listeningItem = NSMenuItem(title: "", action: #selector(toggleListening(_:)), keyEquivalent: "")
         startAtLoginItem = NSMenuItem(
             title: Self.startAtLoginTitle, action: #selector(toggleStartAtLogin(_:)), keyEquivalent: ""
@@ -35,11 +41,13 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         // Each item's enabled state is set by hand: Start at Login and its hint are disabled
         // by `updateStartAtLoginItems()`, and every other item keeps the default, enabled.
         menu.autoenablesItems = false
+        tuningItem.target = self
         listeningItem.target = self
         startAtLoginItem.target = self
         startAtLoginHintItem.isEnabled = false
         updateListeningItem()
         updateStartAtLoginItems()
+        menu.addItem(tuningItem)
         menu.addItem(listeningItem)
         menu.addItem(.separator())
         menu.addItem(startAtLoginItem)
@@ -64,6 +72,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
         item.menu = menu
         statusItem = item
+    }
+
+    @objc func showTuning(_ sender: Any?) {
+        onShowTuning?()
     }
 
     @objc func toggleListening(_ sender: Any?) {
