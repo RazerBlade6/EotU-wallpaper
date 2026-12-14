@@ -77,7 +77,7 @@ Description: A music-reactive animated wallpaper for macOS that draws the Eye of
 - [x] 4. Visibility suspension: per-display pause, listening stops when nothing is visible, rest frame redraw
 - [ ] 5. Menu
   - [x] 5.1. Eye glyph icon, dimmed while paused; Pause/Resume; status lines
-  - [ ] 5.2. Audio Access… and the "can't hear audio" warning line
+  - [x] 5.2. Audio Access… and the "can't hear audio" warning line
   - [ ] 5.3. Start at Login toggle, on by default, with the Applications-folder guard
   - [ ] 5.4. Option-only items: Tuning…, Save Still Image…, Copy Diagnostics and the version
 - [ ] 6. Save Still Image: the rest pose for each display at its native size

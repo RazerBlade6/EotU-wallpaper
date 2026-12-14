@@ -116,6 +116,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // so it dims and brightens when power pauses and resumes without the menu.
         let menu = StatusMenu(playback: playback, loginItem: loginItem)
         menu.onShowTuning = { [weak self] in self?.showTuningPanel() }
+        menu.cannotHearAudio = { [weak listening] in listening?.cannotHearAudio ?? false }
+        menu.onOpenAudioAccess = { NSWorkspace.shared.open(StatusMenu.audioAccessURL) }
         menu.install()
         playback.onStateChanged = { [weak menu] _ in menu?.playbackStateChanged() }
         statusMenu = menu

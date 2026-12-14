@@ -6,6 +6,13 @@ import EyeCore
 final class StatusMenu: NSObject, NSMenuDelegate {
     static let pausedOnBatteryTitle = "Paused: on battery power"
     static let pausedByLowPowerModeTitle = "Paused: Low Power Mode"
+    static let cannotHearAudioTitle = "Can't hear audio: check Audio Access"
+    static let audioAccessTitle = "Audio Access…"
+    /// The Screen & System Audio Recording page of System Settings, where the app's access to the
+    /// Mac's audio is switched on and off (P18).
+    static let audioAccessURL = URL(
+        string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+    )!
     static let pauseTitle = "Pause"
     static let resumeTitle = "Resume"
     static let startAtLoginTitle = "Start at Login"
@@ -13,8 +20,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     static let startAtLoginHintTitle = "Move the app to the Applications folder to use this"
 
     let menu: NSMenu
-    /// Says why the app paused itself; shown only while it is paused by power.
+    /// Says why the app paused itself, or that it cannot hear audio; hidden when neither holds.
     let statusLineItem: NSMenuItem
+    /// Opens the page of System Settings that holds the audio permission, through `onOpenAudioAccess`.
+    let audioAccessItem: NSMenuItem
     /// Opens the tuning panel, through `onShowTuning`.
     let tuningItem: NSMenuItem
     /// Pause while running, Resume while paused.
@@ -25,6 +34,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     /// Called when the tuning item is chosen.
     var onShowTuning: (@MainActor () -> Void)?
+    /// Called when the Audio Access item is chosen.
+    var onOpenAudioAccess: (@MainActor () -> Void)?
+    /// Whether listening has raised its "can't hear audio" condition; asked each time the menu opens.
+    var cannotHearAudio: @MainActor () -> Bool = { false }
 
     private let playback: PlaybackController
     private let loginItem: LoginItemController
@@ -42,6 +55,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             title: Self.startAtLoginTitle, action: #selector(toggleStartAtLogin(_:)), keyEquivalent: ""
         )
         startAtLoginHintItem = NSMenuItem(title: Self.startAtLoginHintTitle, action: nil, keyEquivalent: "")
+        audioAccessItem = NSMenuItem(
+            title: Self.audioAccessTitle, action: #selector(openAudioAccess(_:)), keyEquivalent: ""
+        )
         super.init()
 
         menu.delegate = self
@@ -52,6 +68,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         tuningItem.target = self
         playbackItem.target = self
         startAtLoginItem.target = self
+        audioAccessItem.target = self
         statusLineItem.isEnabled = false
         startAtLoginHintItem.isEnabled = false
         updatePlaybackItems()
@@ -62,6 +79,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(startAtLoginItem)
         menu.addItem(startAtLoginHintItem)
+        menu.addItem(audioAccessItem)
         menu.addItem(.separator())
         // No target: the action goes up the responder chain to the application.
         menu.addItem(
@@ -94,11 +112,16 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     /// Whether the icon is drawn dimmed: while paused, by the user or by power (P11).
     var isIconDimmed: Bool { playback.isPaused }
 
-    /// The status line for `state` with `power`: why the app paused itself, or `nil` when it did
-    /// not. With both restrictions in force, battery is the one named.
-    static func statusLine(state: PlaybackState, power: PowerConditions) -> String? {
-        guard state == .pausedByPower else { return nil }
-        return power.onBattery ? pausedOnBatteryTitle : pausedByLowPowerModeTitle
+    /// The status line for `state` with `power`: why the app paused itself, or the warning that it
+    /// cannot hear audio, or `nil` when neither holds. With both power restrictions in force,
+    /// battery is the one named. The warning is for a running wallpaper only: a paused one is not
+    /// listening.
+    static func statusLine(state: PlaybackState, power: PowerConditions, cannotHearAudio: Bool) -> String? {
+        switch state {
+        case .pausedByPower: power.onBattery ? pausedOnBatteryTitle : pausedByLowPowerModeTitle
+        case .pausedByUser: nil
+        case .running: cannotHearAudio ? cannotHearAudioTitle : nil
+        }
     }
 
     @objc func showTuning(_ sender: Any?) {
@@ -114,13 +137,18 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         playbackStateChanged()
     }
 
+    @objc func openAudioAccess(_ sender: Any?) {
+        onOpenAudioAccess?()
+    }
+
     @objc func toggleStartAtLogin(_ sender: Any?) {
         loginItem.toggle()
         updateStartAtLoginItems()
     }
 
-    /// Power can pause and resume the wallpaper without the menu, and the login item can be changed
-    /// in System Settings, so both are checked each time the menu opens.
+    /// Power can pause and resume the wallpaper without the menu, listening raises and clears its
+    /// condition by itself, and the login item can be changed in System Settings, so all three are
+    /// checked each time the menu opens.
     func menuNeedsUpdate(_ menu: NSMenu) {
         updatePlaybackItems()
         updateStartAtLoginItems()
@@ -128,7 +156,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     private func updatePlaybackItems() {
         playbackItem.title = playback.isPaused ? Self.resumeTitle : Self.pauseTitle
-        let line = Self.statusLine(state: playback.state, power: playback.machine.power)
+        let line = Self.statusLine(
+            state: playback.state, power: playback.machine.power, cannotHearAudio: cannotHearAudio()
+        )
         statusLineItem.title = line ?? ""
         statusLineItem.isHidden = line == nil
     }

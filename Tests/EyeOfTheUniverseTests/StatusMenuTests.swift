@@ -42,10 +42,10 @@ private func makeStatusMenu(playback: PlaybackController = makePlayback()) -> St
 }
 
 @MainActor
-@Test func statusMenuHasPauseStartAtLoginAndQuit() throws {
+@Test func statusMenuHasPauseStartAtLoginAudioAccessAndQuit() throws {
     let statusMenu = makeStatusMenu()
     let menu = statusMenu.menu
-    #expect(menu.items.count == 8)
+    #expect(menu.items.count == 9)
     #expect(menu.items[0] === statusMenu.statusLineItem)
     #expect(menu.items[1] === statusMenu.tuningItem)
 
@@ -58,7 +58,8 @@ private func makeStatusMenu(playback: PlaybackController = makePlayback()) -> St
     #expect(menu.items[3].isSeparatorItem)
     #expect(menu.items[4] === statusMenu.startAtLoginItem)
     #expect(menu.items[5] === statusMenu.startAtLoginHintItem)
-    #expect(menu.items[6].isSeparatorItem)
+    #expect(menu.items[6] === statusMenu.audioAccessItem)
+    #expect(menu.items[7].isSeparatorItem)
 
     let quit = try #require(menu.items.last)
     #expect(quit.title == "Quit Eye of the Universe")
@@ -136,16 +137,94 @@ private func makeStatusMenu(playback: PlaybackController = makePlayback()) -> St
     let onBattery = PowerConditions(onBattery: true)
     let lowPowerMode = PowerConditions(lowPowerMode: true)
     let both = PowerConditions(onBattery: true, lowPowerMode: true)
-    #expect(StatusMenu.statusLine(state: .pausedByPower, power: onBattery) == "Paused: on battery power")
-    #expect(StatusMenu.statusLine(state: .pausedByPower, power: lowPowerMode) == "Paused: Low Power Mode")
-    // With both in force, battery is the one named.
-    #expect(StatusMenu.statusLine(state: .pausedByPower, power: both) == "Paused: on battery power")
+    #expect(StatusMenu.cannotHearAudioTitle == "Can't hear audio: check Audio Access")
+    for deaf in [false, true] {
+        func line(_ state: PlaybackState, _ power: PowerConditions) -> String? {
+            StatusMenu.statusLine(state: state, power: power, cannotHearAudio: deaf)
+        }
+        #expect(line(.pausedByPower, onBattery) == "Paused: on battery power")
+        #expect(line(.pausedByPower, lowPowerMode) == "Paused: Low Power Mode")
+        // With both in force, battery is the one named.
+        #expect(line(.pausedByPower, both) == "Paused: on battery power")
 
-    // Running or paused by the user there is no line, whatever the power.
-    for power in [PowerConditions(), onBattery, lowPowerMode, both] {
-        #expect(StatusMenu.statusLine(state: .running, power: power) == nil)
-        #expect(StatusMenu.statusLine(state: .pausedByUser, power: power) == nil)
+        for power in [PowerConditions(), onBattery, lowPowerMode, both] {
+            // Paused by the user there is no line, whatever the power.
+            #expect(line(.pausedByUser, power) == nil)
+            // Running, the only line is the warning.
+            #expect(line(.running, power) == (deaf ? "Can't hear audio: check Audio Access" : nil))
+        }
     }
+}
+
+@MainActor
+@Test func theWarningLineFollowsTheConditionEachTimeTheMenuOpens() {
+    let playback = makePlayback()
+    let statusMenu = makeStatusMenu(playback: playback)
+    var deaf = false
+    statusMenu.cannotHearAudio = { deaf }
+    let line = statusMenu.statusLineItem
+
+    statusMenu.menuNeedsUpdate(statusMenu.menu)
+    #expect(line.isHidden)
+
+    deaf = true
+    statusMenu.menuNeedsUpdate(statusMenu.menu)
+    #expect(!line.isHidden)
+    #expect(line.title == "Can't hear audio: check Audio Access")
+    #expect(!line.isEnabled)
+    // The warning does not dim the icon or change the playback item.
+    #expect(!statusMenu.isIconDimmed)
+    #expect(statusMenu.playbackItem.title == "Pause")
+
+    // A pause takes the line away even if the condition were still reported.
+    statusMenu.togglePlayback(statusMenu.playbackItem)
+    #expect(line.isHidden)
+    statusMenu.togglePlayback(statusMenu.playbackItem)
+    #expect(!line.isHidden)
+
+    // Paused by power, the power line wins.
+    playback.powerChanged(PowerConditions(onBattery: true))
+    statusMenu.menuNeedsUpdate(statusMenu.menu)
+    #expect(line.title == "Paused: on battery power")
+
+    playback.powerChanged(PowerConditions())
+    deaf = false
+    statusMenu.menuNeedsUpdate(statusMenu.menu)
+    #expect(line.isHidden)
+}
+
+@MainActor
+@Test func theAudioAccessItemIsAlwaysThereAndCallsOnOpenAudioAccess() throws {
+    #expect(StatusMenu.audioAccessTitle == "Audio Access…")
+    #expect(
+        StatusMenu.audioAccessURL.absoluteString
+            == "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+    )
+
+    let playback = makePlayback()
+    let statusMenu = makeStatusMenu(playback: playback)
+    var calls = 0
+    statusMenu.onOpenAudioAccess = { calls += 1 }
+    let item = statusMenu.audioAccessItem
+    #expect(item.title == "Audio Access…")
+    #expect(item.target === statusMenu)
+
+    // Shown and enabled in every state, with or without the warning.
+    for deaf in [false, true] {
+        statusMenu.cannotHearAudio = { deaf }
+        for change in [{}, { statusMenu.togglePlayback(nil) }, { statusMenu.togglePlayback(nil) }] {
+            change()
+            statusMenu.menuNeedsUpdate(statusMenu.menu)
+            #expect(!item.isHidden)
+            #expect(item.isEnabled)
+        }
+    }
+
+    // Through the item's target and action, as a click does.
+    let target = try #require(item.target as? NSObject)
+    let action = try #require(item.action)
+    _ = target.perform(action, with: item)
+    #expect(calls == 1)
 }
 
 @MainActor
@@ -367,6 +446,7 @@ private let unavailableLook = StartAtLoginLook(title: "Start at Login", checked:
         statusMenu.menuNeedsUpdate(menu)
 
         #expect(statusMenu.playbackItem.isEnabled)
+        #expect(statusMenu.audioAccessItem.isEnabled)
         #expect(!statusMenu.statusLineItem.isEnabled)
         #expect(statusMenu.startAtLoginItem.isEnabled == isEligibleLocation)
         #expect(!statusMenu.startAtLoginHintItem.isEnabled)

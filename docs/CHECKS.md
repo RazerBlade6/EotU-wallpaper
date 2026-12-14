@@ -472,6 +472,15 @@ M4.1 measurements, on the development Mac (M5 Pro, macOS 26.7.3):
 - The glyph was looked at only as rendered off screen from the same path, at 18 points at 2x and enlarged, on a light and a dark background and dimmed: the core, the hole and the ten spikes read at that size.
 - Not checked, and the user's to check: the icon in the real menu bar, on a light and a dark menu bar; that it dims on Pause and on unplugging, and brightens on Resume and on plugging in, without the menu being opened; and the status line, "Paused: on battery power" after unplugging and "Paused: Low Power Mode" after turning Low Power Mode on while on mains power, absent while running and after a pause by hand. Capturing the screen was not permitted to this session, so none of this was seen.
 
+## M6.5.2 live check: Audio Access… and the warning line
+
+**Outcome: partly seen.** On 2026-12-14, at M6.5.2, on the development Mac (M5 Pro, macOS 26.7.3).
+
+- `swift test`: all tests pass (75, 361 and 325 in the three targets). `scripts/bundle.sh` built the app and its self-test passed.
+- The link: `open "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"` started System Settings, which then reported its current pane as `com.apple.settings.PrivacySecurity.extension` ("Privacy & Security") and its window's title as "Screen & System Audio Recording". That is the page with the app's audio access.
+- The new build was not launched: a copy of the app started by the user was already running, and the app allows only one.
+- Not checked, and the user's to check: that choosing Audio Access… in the menu opens that page; and the warning line in the real menu. The line can be raised without touching the permission, by the false alarm recorded at M3.5.2: with the app running and nothing else playing, another process plays digital silence, and about 13 s later the menu's first line should read "Can't hear audio: check Audio Access"; the first real sound clears it.
+
 ## Carried forward from M2
 
 Things found or left open during M2, grouped by the step that closes them.
