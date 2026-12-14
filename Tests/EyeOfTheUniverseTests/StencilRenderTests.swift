@@ -19,7 +19,8 @@ private let stencil = Result<Stencil, any Error> {
 /// The eye at rest without its glow, so that every pixel's brightness is the eye's coverage alone.
 private let restWithoutGlow: SceneState = {
     var scene = SceneState.rest
-    scene.glowStrength = 0
+    scene.haloStrength = 0
+    scene.hazeStrength = 0
     return scene
 }()
 
@@ -218,13 +219,17 @@ private func checkRestingEye(width: Int, height: Int, edgeSamples: UInt32) throw
     }
 }
 
-/// Renders the eye at rest, glow and all, and checks every pixel's brightness against the reference.
+/// Renders the eye at rest, glow and all, and checks every pixel's brightness against the reference:
+/// within 0.005 where the reference has no coverage at all, and within 0.03 elsewhere.
 @MainActor
 @discardableResult
 private func checkGlowingEye(width: Int, height: Int) throws -> (rendered: StencilFrame, reference: ReferenceCoverage) {
     let rendered = try renderStencil(.rest, width: width, height: height)
     try rendered.frame.dumpIfRequested(as: "m4.4-\(width)x\(height).png")
-    #expect(rendered.uniforms.glowStrength == 0.22)
+    #expect(rendered.uniforms.haloStrength == SceneState.rest.haloStrength)
+    #expect(rendered.uniforms.hazeStrength == SceneState.rest.hazeStrength)
+    #expect(rendered.uniforms.holeRadius == EyeArt.holeRadius)
+    #expect(rendered.uniforms.rimRadius == EyeArt.rimRadius)
     let reference = ReferenceCoverage(field: rendered.field, uniforms: rendered.uniforms)
     let worst = rendered.worstBrightnessDifferences(from: reference)
     #expect(worst.uncovered <= 0.005, "off the reference by up to \(worst.uncovered) where it has no coverage")
@@ -237,22 +242,63 @@ private func checkGlowingEye(width: Int, height: Int) throws -> (rendered: Stenc
     try checkGlowingEye(width: 720, height: 450)
 }
 
+/// Renders the eye at rest, glow and all, and checks that the centre of the eye is fully black: every
+/// pixel within 0.8 hole radii of the target's centre.
+@MainActor
+private func checkBlackCentre(width: Int, height: Int) throws {
+    let rendered = try renderStencil(.rest, width: width, height: height)
+    let centre = SIMD2(Double(width), Double(height)) / 2
+    let reach = 0.8 * Double(EyeArt.holeRadius) * rendered.scale
+    var inHole = 0
+    var notBlackInHole = 0
+    for y in 0 ..< height {
+        for x in 0 ..< width {
+            let offset = SIMD2(Double(x) + 0.5, Double(y) + 0.5) - centre
+            guard (offset * offset).sum().squareRoot() <= reach else { continue }
+            inHole += 1
+            if !rendered.frame[x, y].isBlack { notBlackInHole += 1 }
+        }
+    }
+    #expect(inHole > 0)
+    #expect(notBlackInHole == 0, "\(width) x \(height): \(notBlackInHole) of \(inHole) pixels in the hole are not black")
+}
+
+@MainActor
+@Test func glowingEyeHasABlackCentre() throws {
+    for (width, height) in [(720, 450), (450, 720), (1600, 1000)] {
+        try checkBlackCentre(width: width, height: height)
+    }
+}
+
 @MainActor
 @Test func glowingEyeOnALargeTarget() throws {
     let (rendered, reference) = try checkGlowingEye(width: 1600, height: 1000)
 
-    // The target's centre is in the hole, which the glow reaches.
-    let centre = rendered.frame[800, 500]
-    let k = rendered.brightness(x: 800, y: 500)
-    let expected = reference.brightness(x: 800, y: 500)
-    #expect(!centre.isBlack, "the hole's centre is black")
-    #expect(abs(k - expected) <= 0.005, "the hole's centre: k \(k) against \(expected)")
-
     // The corners are far enough from the eye for the glow to have died away.
     for (x, y) in [(0, 0), (1599, 0), (0, 999), (1599, 999)] {
-        let corner = rendered.brightness(x: x, y: y)
-        #expect(corner < 0.002, "(\(x), \(y)): k \(corner)")
+        #expect(rendered.frame[x, y].isBlack, "(\(x), \(y)): \(rendered.frame[x, y])")
     }
+
+    // Just beyond the rim of the eye's core, between the spokes, the haze still shows. Along each of a
+    // few directions, the first pixel the eye does not cover at about 1.15 rim radii from the centre.
+    let centre = SIMD2(Double(rendered.width), Double(rendered.height)) / 2
+    let radius = 1.15 * Double(EyeArt.rimRadius) * rendered.scale
+    let glowBlue = Double(SceneUniforms.decode(SceneState.rest.glowColour.z))
+    var found = 0
+    for direction in 0 ..< 8 {
+        // Turn a little at a time from each direction until the pixel there is uncovered.
+        for step in 0 ..< 90 {
+            let angle = (Double(direction) * 45 + Double(step) * 0.5) * .pi / 180
+            let x = Int((centre.x + radius * cos(angle)).rounded(.down))
+            let y = Int((centre.y - radius * sin(angle)).rounded(.down))
+            guard reference[x, y] == 0 else { continue }
+            let level = Double(SceneUniforms.decode(Float(rendered.frame[x, y].blue) / 1023)) / glowBlue
+            #expect(level >= 0.03, "(\(x), \(y)), \(Double(direction) * 45 + Double(step) * 0.5) degrees: G \(level)")
+            found += 1
+            break
+        }
+    }
+    #expect(found == 8, "only \(found) directions have an uncovered pixel at 1.15 rim radii")
 }
 
 /// The built-in display's drawable size, for looking at by eye. Rendered only when frames are being

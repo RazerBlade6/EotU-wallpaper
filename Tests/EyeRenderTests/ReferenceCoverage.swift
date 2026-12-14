@@ -67,19 +67,31 @@ struct StoredField {
 /// formulas alone, independently of the shader source: pixel centre to scene position to source
 /// position, the distance read as `StoredField.distance` reads it, then the coverage of an N x N grid
 /// of taps, with N = clamp(ceil(1 / s), 1, 4) and s drawable pixels per source pixel, and no early
-/// out. The brightness, k, adds the glow worked out from the distance at the pixel's centre:
-/// glow = strength * (0.45 exp(-d / (0.15 R)) + 0.55 exp(-d / R)), with d no less than 0 and R the
-/// glow's radius in source pixels, and k = coverage + (1 - coverage) * glow. Neither has the shoulder
-/// or the dither.
+/// out.
+///
+/// The glow's level, G, is worked out from the distance at the pixel's centre, d, no less than 0, and
+/// the pixel centre's distance from the eye's centre, r, both in source pixels:
+/// halo = haloStrength exp(-d / haloRadius),
+/// haze = hazeStrength exp(-d / hazeRadius) exp(-max(r - rimRadius, 0) / hazeReach),
+/// mask = smoothstep(1.2 holeRadius, 1.6 holeRadius, r), or 1 without a hole, and
+/// G = (halo + haze) mask. The brightness, k, as a fraction of the eye's in the blue channel, is
+/// coverage + (1 - coverage) G glowBlue / colourBlue, with both blues in linear light. None of them
+/// has the shoulder or the dither.
 struct ReferenceCoverage {
     let width: Int
     let height: Int
     let values: [Double]
+    let glowValues: [Double]
     let brightnessValues: [Double]
 
     /// The coverage of pixel (x, y).
     subscript(x: Int, y: Int) -> Double {
         values[y * width + x]
+    }
+
+    /// The glow's level at pixel (x, y), G, as a multiple of the glow colour.
+    func glow(x: Int, y: Int) -> Double {
+        glowValues[y * width + x]
     }
 
     /// The brightness of pixel (x, y), k, as a fraction of the eye's.
@@ -98,49 +110,76 @@ struct ReferenceCoverage {
         let unitsPerSourcePixel = Double(uniforms.unitsPerSourcePixel)
         let s = pixelsPerUnit * unitsPerSourcePixel
         let n = min(max(Int((1 / s).rounded(.up)), 1), 4)
-        let glowStrength = Double(uniforms.glowStrength)
-        let glowRadius = Double(uniforms.glowRadius)
+        let haloStrength = Double(uniforms.haloStrength)
+        let haloRadius = Double(uniforms.haloRadius)
+        let hazeStrength = Double(uniforms.hazeStrength)
+        let hazeRadius = Double(uniforms.hazeRadius)
+        let hazeReach = Double(uniforms.hazeReach)
+        let rimRadius = Double(uniforms.rimRadius)
+        let holeRadius = Double(uniforms.holeRadius)
+        let glowToColour = Double(uniforms.glowColour.z) / Double(uniforms.colour.z)
 
-        /// The distance at drawable position (x, y): y down, top-left origin. Scalars rather than
-        /// SIMD types, which are slow in a debug build.
-        @Sendable func distance(pixelX: Double, pixelY: Double) -> Double {
+        /// The source position at drawable position (x, y): y down, top-left origin. Scalars rather
+        /// than SIMD types, which are slow in a debug build.
+        @Sendable func source(pixelX: Double, pixelY: Double) -> (x: Double, y: Double) {
             // Scene units: origin at the target's centre, y up.
             let sceneX = (pixelX - halfWidth) / pixelsPerUnit
             let sceneY = -(pixelY - halfHeight) / pixelsPerUnit
             // Source pixels: origin at the top-left corner, y down.
-            let sourceX = centreX + sceneX / unitsPerSourcePixel
-            let sourceY = centreY - sceneY / unitsPerSourcePixel
-            return field.distance(x: sourceX, y: sourceY)
+            return (centreX + sceneX / unitsPerSourcePixel, centreY - sceneY / unitsPerSourcePixel)
+        }
+
+        /// The distance at drawable position (x, y).
+        @Sendable func distance(pixelX: Double, pixelY: Double) -> Double {
+            let position = source(pixelX: pixelX, pixelY: pixelY)
+            return field.distance(x: position.x, y: position.y)
+        }
+
+        @Sendable func smoothstep(_ a: Double, _ b: Double, _ x: Double) -> Double {
+            let t = min(max((x - a) / (b - a), 0), 1)
+            return t * t * (3 - 2 * t)
         }
 
         var values = [Double](repeating: 0, count: width * height)
+        var glowValues = [Double](repeating: 0, count: width * height)
         var brightnessValues = [Double](repeating: 0, count: width * height)
         values.withUnsafeMutableBufferPointer { values in
-            brightnessValues.withUnsafeMutableBufferPointer { brightnessValues in
-                // Each row writes only its own values, so the rows can run at once.
-                nonisolated(unsafe) let values = values
-                nonisolated(unsafe) let brightnessValues = brightnessValues
-                DispatchQueue.concurrentPerform(iterations: height) { y in
-                    for x in 0 ..< width {
-                        var total = 0.0
-                        for j in 0 ..< n {
-                            for i in 0 ..< n {
-                                let d = distance(
-                                    pixelX: Double(x) + 0.5 + (Double(i) + 0.5) / Double(n) - 0.5,
-                                    pixelY: Double(y) + 0.5 + (Double(j) + 0.5) / Double(n) - 0.5
-                                )
-                                total += min(max(0.5 - d * s * Double(n), 0), 1)
+            glowValues.withUnsafeMutableBufferPointer { glowValues in
+                brightnessValues.withUnsafeMutableBufferPointer { brightnessValues in
+                    // Each row writes only its own values, so the rows can run at once.
+                    nonisolated(unsafe) let values = values
+                    nonisolated(unsafe) let glowValues = glowValues
+                    nonisolated(unsafe) let brightnessValues = brightnessValues
+                    DispatchQueue.concurrentPerform(iterations: height) { y in
+                        for x in 0 ..< width {
+                            var total = 0.0
+                            for j in 0 ..< n {
+                                for i in 0 ..< n {
+                                    let d = distance(
+                                        pixelX: Double(x) + 0.5 + (Double(i) + 0.5) / Double(n) - 0.5,
+                                        pixelY: Double(y) + 0.5 + (Double(j) + 0.5) / Double(n) - 0.5
+                                    )
+                                    total += min(max(0.5 - d * s * Double(n), 0), 1)
+                                }
                             }
+                            let coverage = total / Double(n * n)
+                            var glow = 0.0
+                            if haloStrength > 0 || hazeStrength > 0 {
+                                let position = source(pixelX: Double(x) + 0.5, pixelY: Double(y) + 0.5)
+                                let outside = max(field.distance(x: position.x, y: position.y), 0)
+                                let dx = position.x - centreX
+                                let dy = position.y - centreY
+                                let r = (dx * dx + dy * dy).squareRoot()
+                                let halo = haloStrength * exp(-outside / haloRadius)
+                                let haze = hazeStrength * exp(-outside / hazeRadius)
+                                    * exp(-max(r - rimRadius, 0) / hazeReach)
+                                let mask = holeRadius > 0 ? smoothstep(1.2 * holeRadius, 1.6 * holeRadius, r) : 1
+                                glow = (halo + haze) * mask
+                            }
+                            values[y * width + x] = coverage
+                            glowValues[y * width + x] = glow
+                            brightnessValues[y * width + x] = coverage + (1 - coverage) * glow * glowToColour
                         }
-                        let coverage = total / Double(n * n)
-                        var glow = 0.0
-                        if glowStrength > 0 {
-                            let outside = max(distance(pixelX: Double(x) + 0.5, pixelY: Double(y) + 0.5), 0)
-                            glow = glowStrength
-                                * (0.45 * exp(-outside / (0.15 * glowRadius)) + 0.55 * exp(-outside / glowRadius))
-                        }
-                        values[y * width + x] = coverage
-                        brightnessValues[y * width + x] = coverage + (1 - coverage) * glow
                     }
                 }
             }
@@ -148,6 +187,7 @@ struct ReferenceCoverage {
         self.width = width
         self.height = height
         self.values = values
+        self.glowValues = glowValues
         self.brightnessValues = brightnessValues
     }
 }

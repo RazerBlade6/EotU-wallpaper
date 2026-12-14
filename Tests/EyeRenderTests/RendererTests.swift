@@ -56,6 +56,23 @@ extension Frame {
     func coverage(x: Int, y: Int, of colour: SIMD3<Float>) -> Double {
         brightness(x: x, y: y, of: colour)
     }
+
+    /// The glow's level at pixel (x, y), G, where the eye does not cover it and the glow is drawn in
+    /// `glowColour`: the blue channel decoded to linear light, over the glow colour's own blue in
+    /// linear light.
+    func glowLevel(x: Int, y: Int, of glowColour: SIMD3<Float>) -> Double {
+        brightness(x: x, y: y, of: glowColour)
+    }
+
+    /// The red and green channels of pixel (x, y) over its blue, all decoded to linear light.
+    func linearRatios(x: Int, y: Int) -> (red: Double, green: Double) {
+        let pixel = self[x, y]
+        let blue = Double(SceneUniforms.decode(Float(pixel.blue) / 1023))
+        return (
+            Double(SceneUniforms.decode(Float(pixel.red) / 1023)) / blue,
+            Double(SceneUniforms.decode(Float(pixel.green) / 1023)) / blue
+        )
+    }
 }
 
 @MainActor
@@ -101,10 +118,13 @@ private func renderTexture(
 // MARK: - A synthetic field
 
 // A small field with a fully transparent border: the eye's centre is the centre of pixel (80, 70),
-// and its radius is 40 source pixels.
+// and its radius is 40 source pixels. No hole, and a rim so far out that the haze's reach never
+// applies, so neither shapes the glow.
 private let fieldWidth = 200
 private let fieldHeight = 160
-private let geometry = ArtGeometry(width: fieldWidth, height: fieldHeight, centre: SIMD2(80.5, 70.5), radius: 40)
+private let geometry = ArtGeometry(
+    width: fieldWidth, height: fieldHeight, centre: SIMD2(80.5, 70.5), radius: 40, holeRadius: 0, rimRadius: 1e6
+)
 
 /// A hard-edged mask: every pixel whose centre is within 40 source pixels of the eye's centre, and,
 /// with `square`, a 12 x 12 block of pixels whose centre is 60 source pixels right of and 40 above
@@ -185,8 +205,8 @@ private func expectDisc(
 // MARK: - Uniforms
 
 @Test func uniformLayoutMatchesTheShader() throws {
-    #expect(MemoryLayout<SceneUniforms>.size == 64)
-    #expect(MemoryLayout<SceneUniforms>.stride == 64)
+    #expect(MemoryLayout<SceneUniforms>.size == 112)
+    #expect(MemoryLayout<SceneUniforms>.stride == 112)
     #expect(MemoryLayout<SceneUniforms>.alignment == 16)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.resolution) == 0)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.artCentre) == 8)
@@ -195,9 +215,15 @@ private func expectDisc(
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.unitsPerSourcePixel) == 28)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.edgeSamples) == 32)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.ditherStep) == 36)
-    #expect(MemoryLayout<SceneUniforms>.offset(of: \.glowStrength) == 40)
-    #expect(MemoryLayout<SceneUniforms>.offset(of: \.glowRadius) == 44)
-    #expect(MemoryLayout<SceneUniforms>.offset(of: \.colour) == 48)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.haloStrength) == 40)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.haloRadius) == 44)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.hazeStrength) == 48)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.hazeRadius) == 52)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.hazeReach) == 56)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.rimRadius) == 60)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.holeRadius) == 64)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.colour) == 80)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.glowColour) == 96)
 
     // Ask Metal for the shader's own layout of the struct.
     let device = try #require(MTLCreateSystemDefaultDevice())
@@ -218,13 +244,17 @@ private func expectDisc(
     #expect(offsets == [
         "resolution": 0, "artCentre": 8, "artSize": 16,
         "pixelsPerUnit": 24, "unitsPerSourcePixel": 28, "edgeSamples": 32,
-        "ditherStep": 36, "glowStrength": 40, "glowRadius": 44, "colour": 48,
+        "ditherStep": 36, "haloStrength": 40, "haloRadius": 44, "hazeStrength": 48,
+        "hazeRadius": 52, "hazeReach": 56, "rimRadius": 60, "holeRadius": 64,
+        "colour": 80, "glowColour": 96,
     ])
 }
 
 @Test func uniformsMapHalfTheShorterSideToOneUnit() {
     let scene = SceneState(eyeScale: 0.5, colour: SIMD3(0.2, 0.5, 0.9))
     let linear = SIMD4(SceneUniforms.decode(0.2), SceneUniforms.decode(0.5), SceneUniforms.decode(0.9), 1)
+    let glow = SceneState.restGlowColour
+    let linearGlow = SIMD4(SceneUniforms.decode(glow.x), SceneUniforms.decode(glow.y), SceneUniforms.decode(glow.z), 1)
     // 0.6 and 0.625 drawable pixels per source pixel: a 2 x 2 grid of taps.
     for (width, height, pixelsPerUnit) in [(128, 96, Float(48)), (96, 128, 48), (100, 100, 50)] {
         let uniforms = SceneUniforms(scene: scene, geometry: geometry, width: width, height: height)
@@ -236,10 +266,17 @@ private func expectDisc(
             unitsPerSourcePixel: 0.0125,
             edgeSamples: 2,
             ditherStep: 0,
-            glowStrength: 0,
-            // The default glow radius, 0.12 scene units, in source pixels of 0.0125 units.
-            glowRadius: 0.12 / 0.0125,
-            colour: linear
+            haloStrength: 0,
+            // The default glow lengths, 0.018, 0.10 and 0.15 scene units, in source pixels of 0.0125
+            // units, worked out as the initialiser does.
+            haloRadius: 0.018 / uniforms.unitsPerSourcePixel,
+            hazeStrength: 0,
+            hazeRadius: 0.10 / uniforms.unitsPerSourcePixel,
+            hazeReach: 0.15 / uniforms.unitsPerSourcePixel,
+            rimRadius: 1e6,
+            holeRadius: 0,
+            colour: linear,
+            glowColour: linearGlow
         ), "\(width) x \(height)")
     }
 }
@@ -529,12 +566,6 @@ private func spokedMask() -> AlphaMask {
 
 // MARK: - Glow, shoulder and dither
 
-/// The glow formula, k outside the eye, `d` source pixels from its edge, for a glow of `strength`
-/// and a radius of `radius` source pixels.
-private func glow(_ d: Double, strength: Double, radius: Double) -> Double {
-    strength * (0.45 * exp(-d / (0.15 * radius)) + 0.55 * exp(-d / radius))
-}
-
 /// The largest differences between every pixel's brightness and the reference's: over the pixels
 /// the reference has no coverage of at all, and over the rest.
 private func worstDifferences(
@@ -557,17 +588,73 @@ private func worstDifferences(
     return (uncovered, covered)
 }
 
+/// Renders `scene` with `renderer`, whose field `field` is, and checks every pixel's brightness against
+/// the reference: within 0.005 where the reference has no coverage at all, and within 0.03 elsewhere.
+@MainActor
+@discardableResult
+private func expectReferenceBounds(
+    _ renderer: Renderer,
+    field: StoredField,
+    scene: SceneState,
+    width: Int,
+    height: Int,
+    sourceLocation: SourceLocation = #_sourceLocation
+) throws -> (frame: Frame, reference: ReferenceCoverage) {
+    let uniforms = SceneUniforms(scene: scene, geometry: renderer.geometry, width: width, height: height)
+    let s = uniforms.pixelsPerUnit * uniforms.unitsPerSourcePixel
+    let frame = try render(renderer, scene: scene, width: width, height: height)
+    let reference = ReferenceCoverage(field: field, uniforms: uniforms)
+    let worst = worstDifferences(frame, from: reference, colour: scene.colour)
+    #expect(
+        worst.uncovered <= 0.005,
+        "s = \(s): off the reference by up to \(worst.uncovered) where it has no coverage",
+        sourceLocation: sourceLocation
+    )
+    #expect(
+        worst.covered <= 0.03,
+        "s = \(s): off the reference by up to \(worst.covered) elsewhere",
+        sourceLocation: sourceLocation
+    )
+    return (frame, reference)
+}
+
 @Test func uniformsCarryTheGlowAndTheDither() {
-    let scene = SceneState(eyeScale: 0.5, colour: SIMD3(0.2, 0.5, 0.9), glowStrength: 0.3, glowRadius: 0.1)
+    let colour = SIMD3<Float>(0.2, 0.5, 0.9)
+    let glowColour = SIMD3<Float>(0.605, 0.574, 0.972)
+    let scene = SceneState(
+        eyeScale: 0.5, colour: colour, glowColour: glowColour,
+        haloStrength: 0.3, haloRadius: 0.02, hazeStrength: 0.4, hazeRadius: 0.1, hazeReach: 0.15
+    )
     let uniforms = SceneUniforms(scene: scene, geometry: geometry, width: 128, height: 96, ditherStep: 1.0 / 1023)
-    #expect(uniforms.glowStrength == 0.3)
-    // 0.1 scene units at 0.5 / 40 = 0.0125 units per source pixel.
-    #expect(uniforms.glowRadius == 8)
+    // The lengths are 0.02, 0.1 and 0.15 scene units at 0.5 / 40 = 0.0125 units per source pixel. A
+    // float's rounding leaves 0.02 / 0.0125 one step short of 1.6, so they are compared to within it.
+    func near(_ value: Float, _ expected: Float) -> Bool { abs(value - expected) <= 1e-6 * expected }
+    #expect(uniforms.unitsPerSourcePixel == 0.0125)
+    #expect(near(uniforms.haloStrength, 0.3), "\(uniforms.haloStrength)")
+    #expect(near(uniforms.haloRadius, 1.6), "\(uniforms.haloRadius)")
+    #expect(near(uniforms.hazeStrength, 0.4), "\(uniforms.hazeStrength)")
+    #expect(near(uniforms.hazeRadius, 8), "\(uniforms.hazeRadius)")
+    #expect(near(uniforms.hazeReach, 12), "\(uniforms.hazeReach)")
     #expect(uniforms.ditherStep == 1.0 / 1023)
+    #expect(uniforms.glowColour == SIMD4(
+        SceneUniforms.decode(glowColour.x), SceneUniforms.decode(glowColour.y), SceneUniforms.decode(glowColour.z), 1
+    ))
+    // The hole's and the core's radii are the geometry's, unchanged.
+    #expect(uniforms.rimRadius == geometry.rimRadius)
+    #expect(uniforms.holeRadius == geometry.holeRadius)
+    var shaped = geometry
+    shaped.holeRadius = 12
+    shaped.rimRadius = 30
+    let shapedUniforms = SceneUniforms(scene: scene, geometry: shaped, width: 128, height: 96)
+    #expect(shapedUniforms.holeRadius == 12)
+    #expect(shapedUniforms.rimRadius == 30)
 
     var negative = scene
-    negative.glowStrength = -0.2
-    #expect(SceneUniforms(scene: negative, geometry: geometry, width: 128, height: 96).glowStrength == 0)
+    negative.haloStrength = -0.2
+    negative.hazeStrength = -0.1
+    let negativeUniforms = SceneUniforms(scene: negative, geometry: geometry, width: 128, height: 96)
+    #expect(negativeUniforms.haloStrength == 0)
+    #expect(negativeUniforms.hazeStrength == 0)
     #expect(SceneUniforms(scene: scene, geometry: geometry, width: 128, height: 96).ditherStep == 0)
 
     #expect(Renderer.ditherStep(for: .bgr10a2Unorm) == 1.0 / 1023)
@@ -595,68 +682,191 @@ private func worstDifferences(
     }
 }
 
+/// A 256 x 64 field covered left of x = 32, so the field is x - 32 exactly. A 400 x 128 target makes
+/// a scene unit 64 pixels, and an eye scale of 1 over a radius of 64 makes s = 1 exactly, with 1 / 64
+/// scene units per source pixel; a centre of (132, 32) maps source x to drawable x - 100, so the edge
+/// lands at drawable x = 100. No hole, and the haze's reach never applies.
 @MainActor
-@Test func glowFallsAwayFromAStraightEdge() throws {
-    // A 256 x 64 field covered left of x = 32, so the field is x - 32 exactly. A 400 x 128 target
-    // makes a scene unit 64 pixels, and an eye scale of 1 over a radius of 64 makes s = 1 exactly; a
-    // centre of (132, 32) maps source x to drawable x - 100, so the edge lands at drawable x = 100.
+private func straightEdgeRenderer() throws -> Renderer {
     let mask = hardMask(width: 256, height: 64) { x, _ in x < 32 }
-    let geometry = ArtGeometry(width: 256, height: 64, centre: SIMD2(132, 32), radius: 64)
-    let renderer = try makeRenderer(mask: mask, geometry: geometry)
-    let colour = SIMD3<Float>(0.2, 0.5, 0.9)
-    // 40 source pixels at 1 / 64 scene units each.
-    let scene = SceneState(eyeScale: 1, colour: colour, glowStrength: 0.5, glowRadius: 40.0 / 64)
-    let uniforms = SceneUniforms(scene: scene, geometry: geometry, width: 400, height: 128)
-    #expect(uniforms.pixelsPerUnit * uniforms.unitsPerSourcePixel == 1)
-    #expect(uniforms.glowRadius == 40)
-    let frame = try render(renderer, scene: scene, width: 400, height: 128)
-
-    let y = 64
-    for d in [0.5, 5.5, 20.5, 40.5, 80.5, 160.5] {
-        let x = 100 + Int(d)
-        let expected = glow(d, strength: 0.5, radius: 40)
-        let measured = frame.brightness(x: x, y: y, of: colour)
-        #expect(abs(measured - expected) <= 0.004, "\(d) px outside: k \(measured) against \(expected)")
-    }
-    let inside = frame.brightness(x: 95, y: y, of: colour)
-    #expect(abs(inside - 1) <= 0.004, "4.5 px inside: k \(inside)")
-
-    var worstRise = 0.0
-    for x in 100 ..< frame.width - 1 {
-        worstRise = max(worstRise, frame.brightness(x: x + 1, y: y, of: colour) - frame.brightness(x: x, y: y, of: colour))
-    }
-    #expect(worstRise <= 0.002, "k rises by up to \(worstRise) moving away from the edge")
+    let geometry = ArtGeometry(
+        width: 256, height: 64, centre: SIMD2(132, 32), radius: 64, holeRadius: 0, rimRadius: 1e6
+    )
+    return try makeRenderer(mask: mask, geometry: geometry)
 }
 
 @MainActor
-@Test func glowReachesBeyondTheFieldsBorder() throws {
-    // A disc of radius 15 in a 96 x 96 field, drawn at s = 1 (a scene unit of 150 pixels, 0.1 / 15
-    // units per source pixel) on a 400 x 300 target: the field covers only the middle 96 x 96 pixels.
-    let mask = hardMask(width: 96, height: 96) { x, y in
-        let dx = Double(x) + 0.5 - 48
-        let dy = Double(y) + 0.5 - 48
-        return dx * dx + dy * dy <= 15 * 15
+@Test func haloFallsAwayFromAStraightEdge() throws {
+    let renderer = try straightEdgeRenderer()
+    let colour = SIMD3<Float>(0.2, 0.5, 0.9)
+    // 6 source pixels at 1 / 64 scene units each.
+    let scene = SceneState(eyeScale: 1, colour: colour, haloStrength: 0.5, haloRadius: 6.0 / 64)
+    let uniforms = SceneUniforms(scene: scene, geometry: renderer.geometry, width: 400, height: 128)
+    #expect(uniforms.pixelsPerUnit * uniforms.unitsPerSourcePixel == 1)
+    #expect(uniforms.haloRadius == 6)
+    #expect(uniforms.hazeStrength == 0)
+    let frame = try render(renderer, scene: scene, width: 400, height: 128)
+
+    let y = 64
+    for d in [0.5, 5.5, 12.5, 30.5] {
+        let x = 100 + Int(d)
+        let expected = 0.5 * exp(-d / 6)
+        let measured = frame.glowLevel(x: x, y: y, of: scene.glowColour)
+        #expect(abs(measured - expected) <= 0.004, "\(d) px outside: G \(measured) against \(expected)")
     }
-    let geometry = ArtGeometry(width: 96, height: 96, centre: SIMD2(48, 48), radius: 15)
+}
+
+@MainActor
+@Test func hazeFallsAwayFromAStraightEdge() throws {
+    let renderer = try straightEdgeRenderer()
+    let colour = SIMD3<Float>(0.2, 0.5, 0.9)
+    // 40 source pixels at 1 / 64 scene units each.
+    let scene = SceneState(eyeScale: 1, colour: colour, hazeStrength: 0.5, hazeRadius: 40.0 / 64)
+    let uniforms = SceneUniforms(scene: scene, geometry: renderer.geometry, width: 400, height: 128)
+    #expect(uniforms.pixelsPerUnit * uniforms.unitsPerSourcePixel == 1)
+    #expect(uniforms.hazeRadius == 40)
+    #expect(uniforms.haloStrength == 0)
+    let frame = try render(renderer, scene: scene, width: 400, height: 128)
+
+    let y = 64
+    for d in [0.5, 20.5, 40.5, 80.5, 160.5] {
+        let x = 100 + Int(d)
+        let expected = 0.5 * exp(-d / 40)
+        let measured = frame.glowLevel(x: x, y: y, of: scene.glowColour)
+        #expect(abs(measured - expected) <= 0.004, "\(d) px outside: G \(measured) against \(expected)")
+    }
+
+    var worstRise = 0.0
+    for x in 100 ..< frame.width - 1 {
+        let rise = frame.glowLevel(x: x + 1, y: y, of: scene.glowColour) - frame.glowLevel(x: x, y: y, of: scene.glowColour)
+        worstRise = max(worstRise, rise)
+    }
+    #expect(worstRise <= 0.002, "G rises by up to \(worstRise) moving away from the edge")
+}
+
+@MainActor
+@Test func hazeFadesBeyondTheRimOfTheCore() throws {
+    // A disc of radius 30 source pixels about the centre of a 256 x 256 field, with the core's rim on
+    // its edge. A 256 x 256 target makes a scene unit 128 pixels, and an eye scale of 0.25 over a
+    // radius of 32 makes a source pixel 1 / 128 units: s = 1 exactly, and source and drawable pixels
+    // coincide.
+    let mask = hardMask(width: 256, height: 256) { x, y in
+        let dx = Double(x) + 0.5 - 128
+        let dy = Double(y) + 0.5 - 128
+        return dx * dx + dy * dy <= 30 * 30
+    }
+    let geometry = ArtGeometry(
+        width: 256, height: 256, centre: SIMD2(128, 128), radius: 32, holeRadius: 0, rimRadius: 30
+    )
     let renderer = try makeRenderer(mask: mask, geometry: geometry)
     let field = try storedField(of: mask, device: renderer.device)
     let colour = SIMD3<Float>(0.2, 0.5, 0.9)
-    // 60 source pixels.
-    let scene = SceneState(eyeScale: 0.1, colour: colour, glowStrength: 0.6, glowRadius: 0.4)
-    let uniforms = SceneUniforms(scene: scene, geometry: geometry, width: 400, height: 300)
+    // 20 and 15 source pixels.
+    let scene = SceneState(
+        eyeScale: 0.25, colour: colour, hazeStrength: 0.5, hazeRadius: 20.0 / 128, hazeReach: 15.0 / 128
+    )
+    let uniforms = SceneUniforms(scene: scene, geometry: geometry, width: 256, height: 256)
     #expect(uniforms.pixelsPerUnit * uniforms.unitsPerSourcePixel == 1)
-    #expect(abs(uniforms.glowRadius - 60) <= 1e-3)
-    let frame = try render(renderer, scene: scene, width: 400, height: 300)
+    #expect(uniforms.hazeRadius == 20)
+    #expect(uniforms.hazeReach == 15)
+    let (frame, _) = try expectReferenceBounds(renderer, field: field, scene: scene, width: 256, height: 256)
 
-    let worst = worstDifferences(frame, from: ReferenceCoverage(field: field, uniforms: uniforms), colour: colour)
-    #expect(worst.uncovered <= 0.005, "off the reference by up to \(worst.uncovered) where it has no coverage")
-    #expect(worst.covered <= 0.03, "off the reference by up to \(worst.covered) elsewhere")
+    // Along row 128, whose pixel centres are half a pixel below the centre.
+    let y = 128
+    for x in [167, 177, 197] {
+        let dx = Double(x) + 0.5 - 128
+        let d = (dx * dx + 0.25).squareRoot() - 30
+        let expected = 0.5 * exp(-d / 20) * exp(-d / 15)
+        let measured = frame.glowLevel(x: x, y: y, of: scene.glowColour)
+        #expect(abs(measured - expected) <= 0.02, "\(d) px outside: G \(measured) against \(expected)")
+    }
+}
+
+@MainActor
+@Test func noGlowWithinTheHole() throws {
+    // A ring covered between 20 and 45 source pixels from the centre of a 128 x 128 field, with a gap
+    // 6 source pixels wide cut through it to the right of the centre, along rows 61 to 66. An eye
+    // scale of 1 over a radius of 64 makes a source pixel 1 / 64 units: s = 1 on a 128 x 128 target
+    // and 2.5 on a 320 x 320 one.
+    let mask = hardMask(width: 128, height: 128) { x, y in
+        let dx = Double(x) + 0.5 - 64
+        let dy = Double(y) + 0.5 - 64
+        let distance = (dx * dx + dy * dy).squareRoot()
+        let inGap = dx > 0 && abs(dy) < 3
+        return distance > 20 && distance < 45 && !inGap
+    }
+    let geometry = ArtGeometry(
+        width: 128, height: 128, centre: SIMD2(64, 64), radius: 64, holeRadius: 20, rimRadius: 1e6
+    )
+    let renderer = try makeRenderer(mask: mask, geometry: geometry)
+    let field = try storedField(of: mask, device: renderer.device)
+    let colour = SIMD3<Float>(0.2, 0.5, 0.9)
+    // A halo of 4 source pixels and a haze of 30.
+    let scene = SceneState(
+        eyeScale: 1, colour: colour, haloStrength: 0.3, haloRadius: 4.0 / 64, hazeStrength: 0.4, hazeRadius: 30.0 / 64
+    )
+
+    for (s, size) in [(1.0, 128), (2.5, 320)] {
+        let uniforms = SceneUniforms(scene: scene, geometry: geometry, width: size, height: size)
+        #expect(Double(uniforms.pixelsPerUnit * uniforms.unitsPerSourcePixel) == s)
+        let (frame, _) = try expectReferenceBounds(renderer, field: field, scene: scene, width: size, height: size)
+
+        let centre = Double(size) / 2
+        var inHole = 0
+        var notBlack = 0
+        for y in 0 ..< size {
+            for x in 0 ..< size {
+                let dx = Double(x) + 0.5 - centre
+                let dy = Double(y) + 0.5 - centre
+                guard (dx * dx + dy * dy).squareRoot() <= 18 * s else { continue }
+                inHole += 1
+                if !frame[x, y].isBlack { notBlack += 1 }
+            }
+        }
+        #expect(inHole > 0)
+        #expect(notBlack == 0, "s = \(s): \(notBlack) of \(inHole) pixels within 18 source pixels are not black")
+
+        /// The pixel whose centre is nearest `along` source pixels right of the centre, in the gap.
+        func gapPixel(_ along: Double) -> (x: Int, y: Int) {
+            (Int((centre + along * s).rounded(.down)), Int(centre))
+        }
+        let near = gapPixel(22)
+        let nearDistance = (Double(near.x) + 0.5 - centre) / s
+        #expect(nearDistance <= 24)
+        #expect(frame[near.x, near.y].isBlack, "s = \(s): \(nearDistance) source px out in the gap: \(frame[near.x, near.y])")
+        let far = gapPixel(40)
+        #expect(!frame[far.x, far.y].isBlack, "s = \(s): 40 source px out in the gap is black")
+    }
+}
+
+@MainActor
+@Test func glowIsDrawnInItsOwnColour() throws {
+    let renderer = try straightEdgeRenderer()
+    let colour = SIMD3<Float>(0.2, 0.5, 0.9)
+    let y = 64
+    for glowColour: SIMD3<Float> in [SIMD3(0.605, 0.574, 0.972), SIMD3(0.9, 0.3, 0.5)] {
+        let scene = SceneState(
+            eyeScale: 1, colour: colour, glowColour: glowColour, hazeStrength: 0.5, hazeRadius: 40.0 / 64
+        )
+        let frame = try render(renderer, scene: scene, width: 400, height: 128)
+        // Half a pixel outside the edge.
+        let ratios = frame.linearRatios(x: 100, y: y)
+        let blue = Double(SceneUniforms.decode(glowColour.z))
+        let red = Double(SceneUniforms.decode(glowColour.x)) / blue
+        let green = Double(SceneUniforms.decode(glowColour.y)) / blue
+        #expect(abs(ratios.red - red) <= 0.02, "\(glowColour): red / blue \(ratios.red) against \(red)")
+        #expect(abs(ratios.green - green) <= 0.02, "\(glowColour): green / blue \(ratios.green) against \(green)")
+        // 50 pixels inside, the eye's own colour.
+        #expect(frame[50, y].has(colour), "\(glowColour): \(frame[50, y])")
+    }
 }
 
 @MainActor
 @Test func glowMatchesTheReferenceOnThinShapes() throws {
     let mask = spokedMask()
-    let geometry = ArtGeometry(width: 240, height: 200, centre: SIMD2(120.5, 100.5), radius: 90)
+    let geometry = ArtGeometry(
+        width: 240, height: 200, centre: SIMD2(120.5, 100.5), radius: 90, holeRadius: 8, rimRadius: 30
+    )
     let renderer = try makeRenderer(mask: mask, geometry: geometry)
     let field = try storedField(of: mask, device: renderer.device)
     let colour = SIMD3<Float>(0.2, 0.5, 0.9)
@@ -665,22 +875,47 @@ private func worstDifferences(
         (0.66, 80, 60), (0.9, 160, 120), (1.017, 240, 200), (1.8984, 300, 256),
     ]
     for (eyeScale, width, height) in cases {
-        let scene = SceneState(eyeScale: eyeScale, colour: colour, glowStrength: 0.4, glowRadius: 0.2)
-        let uniforms = SceneUniforms(scene: scene, geometry: geometry, width: width, height: height)
-        let s = uniforms.pixelsPerUnit * uniforms.unitsPerSourcePixel
-        let frame = try render(renderer, scene: scene, width: width, height: height)
-        let worst = worstDifferences(frame, from: ReferenceCoverage(field: field, uniforms: uniforms), colour: colour)
-        #expect(worst.uncovered <= 0.005, "s = \(s): off the reference by up to \(worst.uncovered) where it has no coverage")
-        #expect(worst.covered <= 0.03, "s = \(s): off the reference by up to \(worst.covered) elsewhere")
+        let scene = SceneState(
+            eyeScale: eyeScale, colour: colour,
+            haloStrength: 0.3, haloRadius: 0.02, hazeStrength: 0.4, hazeRadius: 0.1, hazeReach: 0.15
+        )
+        try expectReferenceBounds(renderer, field: field, scene: scene, width: width, height: height)
     }
 }
 
+/// A disc of radius 15 in a 96 x 96 field, drawn at s = 1 (a scene unit of 150 pixels, 0.1 / 15 units
+/// per source pixel) on a 400 x 300 target: the field covers only the middle 96 x 96 pixels.
 @MainActor
-@Test func withoutGlowStrengthThereIsNoGlow() throws {
+private func smallDiscRenderer() throws -> (renderer: Renderer, field: StoredField) {
+    let mask = hardMask(width: 96, height: 96) { x, y in
+        let dx = Double(x) + 0.5 - 48
+        let dy = Double(y) + 0.5 - 48
+        return dx * dx + dy * dy <= 15 * 15
+    }
+    let geometry = ArtGeometry(width: 96, height: 96, centre: SIMD2(48, 48), radius: 15, holeRadius: 0, rimRadius: 1e6)
+    let renderer = try makeRenderer(mask: mask, geometry: geometry)
+    return (renderer, try storedField(of: mask, device: renderer.device))
+}
+
+@MainActor
+@Test func glowReachesBeyondTheFieldsBorder() throws {
+    let (renderer, field) = try smallDiscRenderer()
+    let colour = SIMD3<Float>(0.2, 0.5, 0.9)
+    // 60 source pixels.
+    let scene = SceneState(eyeScale: 0.1, colour: colour, hazeStrength: 0.6, hazeRadius: 0.4)
+    let uniforms = SceneUniforms(scene: scene, geometry: renderer.geometry, width: 400, height: 300)
+    #expect(uniforms.pixelsPerUnit * uniforms.unitsPerSourcePixel == 1)
+    #expect(abs(uniforms.hazeRadius - 60) <= 1e-3)
+    #expect(uniforms.haloStrength == 0)
+    try expectReferenceBounds(renderer, field: field, scene: scene, width: 400, height: 300)
+}
+
+@MainActor
+@Test func withoutGlowStrengthsThereIsNoGlow() throws {
     let renderer = try makeRenderer(square: false)
     let field = try storedField(of: syntheticMask(), device: renderer.device)
     let colour = SIMD3<Float>(0.2, 0.5, 0.9)
-    let scene = SceneState(eyeScale: 0.5, colour: colour, glowStrength: 0, glowRadius: 0.3)
+    let scene = SceneState(eyeScale: 0.5, colour: colour, haloStrength: 0, hazeStrength: 0)
     let uniforms = SceneUniforms(scene: scene, geometry: geometry, width: 128, height: 96)
     let frame = try render(renderer, scene: scene, width: 128, height: 96)
 
@@ -695,10 +930,13 @@ private func worstDifferences(
         }
     }
     #expect(worst <= 0.03, "coverage off the reference by up to \(worst)")
-    // The radius alone changes nothing.
-    var otherRadius = scene
-    otherRadius.glowRadius = 2
-    #expect(try render(renderer, scene: otherRadius, width: 128, height: 96) == frame)
+    // The glow's colour and lengths alone change nothing.
+    var otherGlow = scene
+    otherGlow.glowColour = SIMD3(1, 1, 1)
+    otherGlow.haloRadius = 2
+    otherGlow.hazeRadius = 2
+    otherGlow.hazeReach = 0.01
+    #expect(try render(renderer, scene: otherGlow, width: 128, height: 96) == frame)
 }
 
 @MainActor
@@ -719,16 +957,20 @@ private func worstDifferences(
 }
 
 /// A 64 x 1024 field covered left of x = 8, drawn at s = 1 onto a 64 x 1024 target so that source
-/// and drawable pixels coincide, with a glow of strength 0.5 and a radius of 16 source pixels.
+/// and drawable pixels coincide, with a haze of strength 0.5 and a radius of 16 source pixels, and no
+/// halo.
 @MainActor
 private func ditherScene() throws -> (renderer: Renderer, scene: SceneState) {
     let mask = hardMask(width: 64, height: 1024) { x, _ in x < 8 }
-    let geometry = ArtGeometry(width: 64, height: 1024, centre: SIMD2(32, 512), radius: 32)
+    let geometry = ArtGeometry(
+        width: 64, height: 1024, centre: SIMD2(32, 512), radius: 32, holeRadius: 0, rimRadius: 1e6
+    )
     let renderer = try makeRenderer(mask: mask, geometry: geometry)
-    let scene = SceneState(eyeScale: 1, colour: SIMD3(0.2, 0.5, 0.9), glowStrength: 0.5, glowRadius: 0.5)
+    let scene = SceneState(eyeScale: 1, colour: SIMD3(0.2, 0.5, 0.9), hazeStrength: 0.5, hazeRadius: 0.5)
     let uniforms = SceneUniforms(scene: scene, geometry: geometry, width: 64, height: 1024)
     try #require(uniforms.pixelsPerUnit * uniforms.unitsPerSourcePixel == 1)
-    try #require(uniforms.glowRadius == 16)
+    try #require(uniforms.hazeRadius == 16)
+    try #require(uniforms.haloStrength == 0)
     return (renderer, scene)
 }
 
@@ -740,8 +982,8 @@ private func ditherScene() throws -> (renderer: Renderer, scene: SceneState) {
     // Every pixel of column x is d = x + 0.5 - 8 source pixels outside the edge. The column whose
     // ideal, undithered blue value lies nearest half way between two code values.
     func ideal(_ x: Int) -> Double {
-        let k = glow(Double(x) + 0.5 - 8, strength: 0.5, radius: 16)
-        return Double(SceneUniforms.encode(SceneUniforms.decode(scene.colour.z) * Float(k))) * 1023
+        let g = 0.5 * exp(-(Double(x) + 0.5 - 8) / 16)
+        return Double(SceneUniforms.encode(SceneUniforms.decode(scene.glowColour.z) * Float(g))) * 1023
     }
     func offHalfway(_ x: Int) -> Double { abs(ideal(x).truncatingRemainder(dividingBy: 1) - 0.5) }
     let column = try #require((10 ..< 64).min { offHalfway($0) < offHalfway($1) })
@@ -769,19 +1011,14 @@ private func ditherScene() throws -> (renderer: Renderer, scene: SceneState) {
 
 @MainActor
 @Test func farFromTheGlowBlackStaysBlack() throws {
-    // The disc of glowReachesBeyondTheFieldsBorder with a glow radius of 12 source pixels: at the
-    // target's corners, some 235 source pixels from the disc, the glow is about 1e-9.
-    let mask = hardMask(width: 96, height: 96) { x, y in
-        let dx = Double(x) + 0.5 - 48
-        let dy = Double(y) + 0.5 - 48
-        return dx * dx + dy * dy <= 15 * 15
-    }
-    let geometry = ArtGeometry(width: 96, height: 96, centre: SIMD2(48, 48), radius: 15)
-    let renderer = try makeRenderer(mask: mask, geometry: geometry)
-    let field = try storedField(of: mask, device: renderer.device)
+    // The disc of glowReachesBeyondTheFieldsBorder with a halo of 3 source pixels and a haze of 12: at
+    // the target's corners, some 235 source pixels from the disc, the glow is about 1e-9.
+    let (renderer, field) = try smallDiscRenderer()
     let colour = SIMD3<Float>(0.2, 0.5, 0.9)
-    let scene = SceneState(eyeScale: 0.1, colour: colour, glowStrength: 0.6, glowRadius: 0.08)
-    let uniforms = SceneUniforms(scene: scene, geometry: geometry, width: 400, height: 300)
+    let scene = SceneState(
+        eyeScale: 0.1, colour: colour, haloStrength: 0.3, haloRadius: 0.02, hazeStrength: 0.6, hazeRadius: 0.08
+    )
+    let uniforms = SceneUniforms(scene: scene, geometry: renderer.geometry, width: 400, height: 300)
     let reference = ReferenceCoverage(field: field, uniforms: uniforms)
     let frame = try render(renderer, scene: scene, width: 400, height: 300)
 

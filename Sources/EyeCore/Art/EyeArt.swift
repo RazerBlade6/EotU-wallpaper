@@ -20,6 +20,18 @@ public enum EyeArt {
     /// spike, in source pixels. The eye's scale is measured to it.
     public static let radius: Float = 930
 
-    /// The stencil's size, centre and radius, as the renderer takes them.
-    public static let geometry = ArtGeometry(width: width, height: height, centre: centre, radius: radius)
+    /// The approximate radius of the eye's core, in source pixels: where the dense pattern ends and
+    /// the spokes run on alone. About 62% of the artwork's covered area lies within it. A look
+    /// constant for the glow's haze, not a measured edge.
+    public static let rimRadius: Float = 270
+
+    /// The stencil's size, centre, radius, hole and core, as the renderer takes them.
+    public static let geometry = ArtGeometry(
+        width: width,
+        height: height,
+        centre: centre,
+        radius: radius,
+        holeRadius: holeRadius,
+        rimRadius: rimRadius
+    )
 }

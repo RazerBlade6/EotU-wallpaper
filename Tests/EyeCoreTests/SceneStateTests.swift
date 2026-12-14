@@ -2,18 +2,28 @@ import EyeCore
 import Testing
 
 @Test func restSceneIsTheArtworkAtItsRestSize() {
-    #expect(SceneState.rest.eyeScale == 0.9)
+    let rest = SceneState.rest
+    #expect(rest.eyeScale == 0.9)
     // #6644AA: 0x66, 0x44 and 0xAA are 102, 68 and 170 out of 255.
-    #expect(SceneState.rest.colour == SIMD3<Float>(0.4, 4.0 / 15.0, 2.0 / 3.0))
-    // The static soft glow of the rest pose.
-    #expect(SceneState.rest.glowStrength == 0.22)
-    #expect(SceneState.rest.glowRadius == 0.12)
+    #expect(rest.colour == SIMD3<Float>(0.4, 4.0 / 15.0, 2.0 / 3.0))
+    // The static soft glow of the rest pose, in its own colour: sRGB #9C92FF in Display P3.
+    #expect(rest.glowColour == SIMD3<Float>(0.605, 0.574, 0.972))
+    #expect(SceneState.restGlowColour == rest.glowColour)
+    #expect(rest.haloStrength == 0.035)
+    #expect(rest.haloRadius == 0.018)
+    #expect(rest.hazeStrength == 0.14)
+    #expect(rest.hazeRadius == 0.10)
+    #expect(rest.hazeReach == 0.15)
 }
 
-@Test func sceneWithoutAGlowStrengthHasNoGlow() {
+@Test func sceneWithoutGlowStrengthsHasNoGlow() {
     let scene = SceneState(eyeScale: 0.5, colour: SIMD3(1, 1, 1))
-    #expect(scene.glowStrength == 0)
-    #expect(scene.glowRadius == 0.12)
+    #expect(scene.haloStrength == 0)
+    #expect(scene.hazeStrength == 0)
+    #expect(scene.glowColour == SceneState.restGlowColour)
+    #expect(scene.haloRadius == 0.018)
+    #expect(scene.hazeRadius == 0.10)
+    #expect(scene.hazeReach == 0.15)
 }
 
 @Test func artGeometryCarriesTheStencilConstants() {
@@ -23,4 +33,8 @@ import Testing
     #expect(geometry.centre == EyeArt.centre)
     #expect(geometry.radius == EyeArt.radius)
     #expect(EyeArt.radius == 930)
+    #expect(geometry.holeRadius == 69)
+    #expect(geometry.rimRadius == 270)
+    #expect(geometry.holeRadius == EyeArt.holeRadius)
+    #expect(geometry.rimRadius == EyeArt.rimRadius)
 }

@@ -13,30 +13,64 @@ public struct SceneState: Sendable, Equatable {
     /// blue from 0 to 1, the values a colour picker shows. The renderer decodes them to linear light,
     /// blends there and encodes once at the end, into a drawable tagged Display P3.
     public var colour: SIMD3<Float>
-    /// The glow's brightness right at the eye's edge, as a fraction of the eye's own brightness in
-    /// linear light. 0 is no glow.
-    public var glowStrength: Float
-    /// The distance, in scene units, over which the glow's wide part falls to 1/e. Being in scene
-    /// units, the glow keeps its size relative to the display, like the eye.
-    public var glowRadius: Float
+    /// The glow's colour, in Display P3 and gamma-encoded like `colour`. The glow has a colour of its
+    /// own, so that the eye and the light around it can be told apart.
+    public var glowColour: SIMD3<Float>
+    /// The halo's brightness right at the eye's edge, as a multiple of the glow colour in linear
+    /// light. The halo is the tight part of the glow that hugs the whole outline, spokes included.
+    /// 0 is no halo.
+    public var haloStrength: Float
+    /// The distance, in scene units, over which the halo falls to 1/e moving away from the eye's
+    /// edge. Being in scene units, the glow keeps its size relative to the display, like the eye.
+    public var haloRadius: Float
+    /// The haze's brightness at the edge of the eye's core, as a multiple of the glow colour in linear
+    /// light. The haze is the wide part of the glow, gathered around the core. 0 is no haze.
+    public var hazeStrength: Float
+    /// The distance, in scene units, over which the haze falls to 1/e moving away from the eye's edge.
+    public var hazeRadius: Float
+    /// The distance, in scene units, over which the haze also falls to 1/e moving outward beyond the
+    /// rim of the eye's core, so the spokes' far ends are left with the halo alone.
+    public var hazeReach: Float
 
-    /// Without a glow strength there is no glow, so callers that give only a scale and a colour draw
-    /// the bare eye.
-    public init(eyeScale: Float, colour: SIMD3<Float>, glowStrength: Float = 0, glowRadius: Float = 0.12) {
+    /// The glow's colour at rest: the reference shade, sRGB #9C92FF, converted to Display P3. It is
+    /// lighter than the eye's own colour, so the eye stands out against its glow as a wallpaper.
+    public static let restGlowColour = SIMD3<Float>(0.605, 0.574, 0.972)
+
+    /// Without a halo or haze strength there is no glow, so callers that give only a scale and a
+    /// colour draw the bare eye.
+    public init(
+        eyeScale: Float,
+        colour: SIMD3<Float>,
+        glowColour: SIMD3<Float> = SceneState.restGlowColour,
+        haloStrength: Float = 0,
+        haloRadius: Float = 0.018,
+        hazeStrength: Float = 0,
+        hazeRadius: Float = 0.10,
+        hazeReach: Float = 0.15
+    ) {
         self.eyeScale = eyeScale
         self.colour = colour
-        self.glowStrength = glowStrength
-        self.glowRadius = glowRadius
+        self.glowColour = glowColour
+        self.haloStrength = haloStrength
+        self.haloRadius = haloRadius
+        self.hazeStrength = hazeStrength
+        self.hazeRadius = hazeRadius
+        self.hazeReach = hazeReach
     }
 
     /// The eye at rest, with the static soft glow of the rest pose. The colour is the artwork's
-    /// #6644AA taken as Display P3 components, which is more vivid than the sRGB original. The scale
-    /// and the glow's strength and radius are defaults; they become tuning values at M5.1 and are
+    /// #6644AA taken as Display P3 components, which is more vivid than the sRGB original; it is
+    /// deliberately darker than the glow, so that the eye stands out as a wallpaper. The scale and the
+    /// glow's colour, strengths and lengths are defaults; they become tuning values at M5.1 and are
     /// tuned by the user at M7.3.
     public static let rest = SceneState(
         eyeScale: 0.9,
         colour: SIMD3(0.4, 4.0 / 15.0, 2.0 / 3.0),
-        glowStrength: 0.22,
-        glowRadius: 0.12
+        glowColour: restGlowColour,
+        haloStrength: 0.035,
+        haloRadius: 0.018,
+        hazeStrength: 0.14,
+        hazeRadius: 0.10,
+        hazeReach: 0.15
     )
 }

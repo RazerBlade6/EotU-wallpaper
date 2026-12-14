@@ -5,8 +5,9 @@ import Metal
 /// The scene's uniforms, as every pass reads them. The layout must match `SceneUniforms` in
 /// `Scene.metal`: `resolution` at offset 0, `artCentre` at 8, `artSize` at 16 (`SIMD2<Float>`, like
 /// `float2`, is 8-byte aligned), `pixelsPerUnit` at 24, `unitsPerSourcePixel` at 28, `edgeSamples`
-/// at 32, `ditherStep` at 36, `glowStrength` at 40, `glowRadius` at 44 and `colour` at 48
-/// (`SIMD4<Float>`, like `float4`, is 16-byte aligned), 64 bytes in all.
+/// at 32, `ditherStep` at 36, `haloStrength` at 40, `haloRadius` at 44, `hazeStrength` at 48,
+/// `hazeRadius` at 52, `hazeReach` at 56, `rimRadius` at 60, `holeRadius` at 64, then `colour` at 80
+/// and `glowColour` at 96 (`SIMD4<Float>`, like `float4`, is 16-byte aligned), 112 bytes in all.
 public struct SceneUniforms: Equatable, Sendable {
     /// The drawable's size in pixels.
     public var resolution: SIMD2<Float>
@@ -24,12 +25,27 @@ public struct SceneUniforms: Equatable, Sendable {
     /// One code value of the target, from `Renderer.ditherStep(for:)`: the size of the dither added
     /// to the encoded colour. 0 is no dither.
     public var ditherStep: Float
-    /// The glow's brightness at the eye's edge, as a fraction of the eye's own; never negative.
-    public var glowStrength: Float
-    /// The distance over which the glow's wide part falls to 1/e, in source pixels.
-    public var glowRadius: Float
+    /// The halo's brightness at the eye's edge, as a multiple of the glow colour; never negative.
+    public var haloStrength: Float
+    /// The distance over which the halo falls to 1/e, in source pixels.
+    public var haloRadius: Float
+    /// The haze's brightness at the edge of the eye's core, as a multiple of the glow colour; never
+    /// negative.
+    public var hazeStrength: Float
+    /// The distance over which the haze falls to 1/e moving away from the eye's edge, in source pixels.
+    public var hazeRadius: Float
+    /// The distance over which the haze falls to 1/e moving outward beyond `rimRadius`, in source
+    /// pixels.
+    public var hazeReach: Float
+    /// The radius of the eye's core, in source pixels, beyond which the haze's reach applies.
+    public var rimRadius: Float
+    /// The radius of the eye's hole, in source pixels, within which the glow is masked off; 0 is no
+    /// mask.
+    public var holeRadius: Float
     /// The eye's colour in linear light, red, green and blue; the fourth value is unused.
     public var colour: SIMD4<Float>
+    /// The glow's colour in linear light, red, green and blue; the fourth value is unused.
+    public var glowColour: SIMD4<Float>
 
     public init(
         resolution: SIMD2<Float>,
@@ -39,9 +55,15 @@ public struct SceneUniforms: Equatable, Sendable {
         unitsPerSourcePixel: Float,
         edgeSamples: UInt32,
         ditherStep: Float,
-        glowStrength: Float,
-        glowRadius: Float,
-        colour: SIMD4<Float>
+        haloStrength: Float,
+        haloRadius: Float,
+        hazeStrength: Float,
+        hazeRadius: Float,
+        hazeReach: Float,
+        rimRadius: Float,
+        holeRadius: Float,
+        colour: SIMD4<Float>,
+        glowColour: SIMD4<Float>
     ) {
         self.resolution = resolution
         self.artCentre = artCentre
@@ -50,9 +72,15 @@ public struct SceneUniforms: Equatable, Sendable {
         self.unitsPerSourcePixel = unitsPerSourcePixel
         self.edgeSamples = edgeSamples
         self.ditherStep = ditherStep
-        self.glowStrength = glowStrength
-        self.glowRadius = glowRadius
+        self.haloStrength = haloStrength
+        self.haloRadius = haloRadius
+        self.hazeStrength = hazeStrength
+        self.hazeRadius = hazeRadius
+        self.hazeReach = hazeReach
+        self.rimRadius = rimRadius
+        self.holeRadius = holeRadius
         self.colour = colour
+        self.glowColour = glowColour
     }
 
     /// The uniforms for drawing `scene` from a field laid out as `geometry`, on a target of `width` x
@@ -60,12 +88,17 @@ public struct SceneUniforms: Equatable, Sendable {
     ///
     /// One scene unit is half the target's shorter side, and the eye's radius in source pixels is
     /// `scene.eyeScale` scene units, so every display shows the eye at the same relative size. The
-    /// scene's colour is gamma-encoded; the uniforms carry it in linear light, where the composite
-    /// pass blends. The glow's radius is carried in source pixels, the unit the distance field is
-    /// read in; a radius of zero or less is taken as a tiny one, so the shader never divides by zero.
+    /// scene's colours are gamma-encoded; the uniforms carry them in linear light, where the composite
+    /// pass blends. The glow's lengths are carried in source pixels, the unit the distance field is
+    /// read in; a length of zero or less is taken as a tiny one, so the shader never divides by zero.
+    /// The hole's and the core's radii are the geometry's, already in source pixels.
     public init(scene: SceneState, geometry: ArtGeometry, width: Int, height: Int, ditherStep: Float = 0) {
         let pixelsPerUnit = 0.5 * Float(min(width, height))
         let unitsPerSourcePixel = scene.eyeScale / geometry.radius
+        func sourcePixels(_ length: Float) -> Float { max(length, 1e-6) / unitsPerSourcePixel }
+        func linear(_ colour: SIMD3<Float>) -> SIMD4<Float> {
+            SIMD4(Self.decode(colour.x), Self.decode(colour.y), Self.decode(colour.z), 1)
+        }
         self.init(
             resolution: SIMD2(Float(width), Float(height)),
             artCentre: geometry.centre,
@@ -74,14 +107,15 @@ public struct SceneUniforms: Equatable, Sendable {
             unitsPerSourcePixel: unitsPerSourcePixel,
             edgeSamples: Self.edgeSamples(pixelsPerSourcePixel: pixelsPerUnit * unitsPerSourcePixel),
             ditherStep: ditherStep,
-            glowStrength: max(scene.glowStrength, 0),
-            glowRadius: max(scene.glowRadius, 1e-6) / unitsPerSourcePixel,
-            colour: SIMD4(
-                Self.decode(scene.colour.x),
-                Self.decode(scene.colour.y),
-                Self.decode(scene.colour.z),
-                1
-            )
+            haloStrength: max(scene.haloStrength, 0),
+            haloRadius: sourcePixels(scene.haloRadius),
+            hazeStrength: max(scene.hazeStrength, 0),
+            hazeRadius: sourcePixels(scene.hazeRadius),
+            hazeReach: sourcePixels(scene.hazeReach),
+            rimRadius: geometry.rimRadius,
+            holeRadius: geometry.holeRadius,
+            colour: linear(scene.colour),
+            glowColour: linear(scene.glowColour)
         )
     }
 
