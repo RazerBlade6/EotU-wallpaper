@@ -17,13 +17,13 @@ This file tracks the changes to the look that the user asks for: what was asked,
 | Haze reach | 0.15 scene units | Distance beyond the rim radius over which the haze falls to 1/e | `SceneState.rest` |
 | Rim radius | 270 source pixels | Approximate radius of the eye's core, where the dense pattern ends and the spokes run on alone; a look constant, not a measured edge | `EyeArt` |
 | Hole radius | 69 source pixels | Radius of the eye's hole | `EyeArt` |
-| Mask inner and outer | 1.0 and 1.25 hole radii | Nothing within the inner radius, the hole's own, is lit; the glow returns smoothly by the outer one | `glowMaskInner` and `glowMaskOuter`, shader constants in `Scene.metal` |
+| Mask inner and outer | 1.0 and 1.25 hole radii | Nothing within the inner radius, the hole's own, is lit; the glow returns smoothly by the outer one | `glowMaskInner` and `glowMaskOuter`, shader constants in `Eye.metal` |
 
 The `SceneState` values become tuning values at M5.1. Whether the rim radius and the mask factors become tunable is not decided.
 
 ## Changes
 
-All were asked on 2026-12-14, after M4.4, and all were done at once: T1 to T3 in commit 8347909, T4 and T5 in commit 0b50416 after the user had looked at T1 to T3 on screen. Status: T2 and T3 accepted by the user ("The Glow around the spokes, and the colour of the glow, now look fine"); T1 superseded by T4; T4 and T5 built and tested, waiting for the user to look at them on screen.
+All were asked on 2026-12-14, after M4.4, and all were done at once: T1 to T3 in commit 8347909, T4 and T5 in commit 0b50416 after the user had looked at T1 to T3 on screen. Status: T2 and T3 accepted by the user ("The Glow around the spokes, and the colour of the glow, now look fine"); T1 superseded by T4; T4 and T5 looked at on screen and accepted for now ("This looks good for now, subject to nothing changing my opinion once all the effects are in", 2026-12-14), to be looked at again once all the effects are in.
 
 | | Asked | Request | When | What was done |
 |---|---|---|---|---|
@@ -38,6 +38,8 @@ Why all were Now: each changes what the shader computes (a mask, a second fallof
 ## Later
 
 - The numbers for the halo, the haze and the glow colour are to be tuned by the user at M7.3, once the rays, the particles and the reaction to music exist. Rays and particles will add light around the eye and the music will drive the glow above its rest level, so values tuned now would be redone. The values above were chosen from three prototype renders on the real stencil.
+- The warp's strengths (wobble, rings and bulge) are set by the Director from M5 and tuned by the user at M7.3; the rest pose has no warp, so they are not in the table above. The values `--demo` uses are placeholders.
+- T4 and T5 are to be looked at again once all the effects are in.
 - An open question from M4.1, still unanswered by the user: whether to move the eye-centre constant from (946, 858) to the measured centre of the hole, (944.5, 859.5). It would shift the black centre's mask and the haze's rim by the same amount.
 
 ## Reference image

@@ -47,10 +47,10 @@ Description: A music-reactive animated wallpaper for macOS that draws the Eye of
 - [x] 3. The eye at rest: sharp, coloured, centred on its hole and scaled to each display, with an
       offscreen render test
 - [x] 4. Glow that hugs the shape
-- [ ] 5. Warp
-  - [ ] 5.1. Liquid wobble
-  - [ ] 5.2. Shockwave ripples, up to four rings at once
-  - [ ] 5.3. Bulge
+- [x] 5. Warp
+  - [x] 5.1. Liquid wobble
+  - [x] 5.2. Shockwave ripples, up to four rings at once
+  - [x] 5.3. Bulge
 - [ ] 6. Rays: light pass and ray pass at half resolution, sharing the warp
 - [ ] 7. Particles: CPU simulation with a cap and seeded tests, drawn as additive sparks
 
