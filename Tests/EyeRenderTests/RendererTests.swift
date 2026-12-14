@@ -235,6 +235,7 @@ private func expectDisc(
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.rayStrength) == 168)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.rayLength) == 172)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.rayOnset) == 176)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.sparkStrength) == 180)
 
     // Ask Metal for the shader's own layout of the struct.
     let device = try #require(MTLCreateSystemDefaultDevice())
@@ -259,7 +260,7 @@ private func expectDisc(
         "hazeRadius": 52, "hazeReach": 56, "rimRadius": 60, "holeRadius": 64, "hazeOnset": 68,
         "wobbleStrength": 72, "bulge": 76, "colour": 80, "glowColour": 96, "wobblePhases": 112,
         "ringRadii": 128, "ringStrengths": 144, "ringWidth": 160, "bulgeRadius": 164,
-        "rayStrength": 168, "rayLength": 172, "rayOnset": 176,
+        "rayStrength": 168, "rayLength": 172, "rayOnset": 176, "sparkStrength": 180,
     ])
 }
 
@@ -1682,7 +1683,7 @@ private func expectRayBounds(
     let uniforms = SceneUniforms(scene: scene, geometry: renderer.geometry, width: width, height: height)
     let s = uniforms.pixelsPerUnit * uniforms.unitsPerSourcePixel
     let frame = try render(renderer, scene: scene, width: width, height: height)
-    let reference = ReferenceCoverage(field: field, uniforms: uniforms)
+    let reference = ReferenceCoverage(field: field, uniforms: uniforms, sparks: scene.sparks)
     let worst = worstDifferences(frame, from: reference, colour: scene.colour)
     #expect(
         worst.uncovered <= 0.01,
@@ -1872,4 +1873,340 @@ private func expectRayBounds(
         #expect(try render(fresh, scene: scene, width: width, height: height) == again, "\(width) x \(height)")
     }
     #expect(renderer.rayTargetSizeCount == 4)
+}
+
+// MARK: - Sparks
+
+@Test func uniformsCarryTheSparks() {
+    let spark = Spark(head: SIMD2(0.3, 0.2), tail: SIMD2(0.3, 0.2), size: 0.01, brightness: 1)
+    var scene = SceneState(eyeScale: 0.5, colour: SIMD3(0.2, 0.5, 0.9), sparks: [spark], sparkStrength: 2)
+    func uniforms() -> SceneUniforms { SceneUniforms(scene: scene, geometry: geometry, width: 128, height: 96) }
+    #expect(uniforms().sparkStrength == 2)
+    // Without sparks the strength is carried as none.
+    scene.sparks = []
+    #expect(uniforms().sparkStrength == 0)
+    // A negative strength is none.
+    scene.sparks = [spark]
+    scene.sparkStrength = -1
+    #expect(uniforms().sparkStrength == 0)
+}
+
+/// The sparks of `ParticleSystem(seed:)` after a burst of `burst` and `steps` steps of 1/60 s at
+/// `flowSpeed` and `emissionRate`.
+private func simulatedSparks(seed: UInt64, burst: Int, steps: Int, flowSpeed: Float, emissionRate: Float) -> [Spark] {
+    var system = ParticleSystem(seed: seed)
+    system.burst(burst)
+    for _ in 0 ..< steps {
+        system.advance(by: 1.0 / 60, flowSpeed: flowSpeed, emissionRate: emissionRate)
+    }
+    return system.sparks()
+}
+
+@MainActor
+@Test func withoutSparksOrASparkStrengthThereAreNoSparks() throws {
+    let renderer = try makeRenderer(mask: spokedMask(), geometry: spokedGlowGeometry)
+    let sparks = simulatedSparks(seed: 7, burst: 300, steps: 40, flowSpeed: 0.6, emissionRate: 300)
+    #expect(!sparks.isEmpty)
+    // The scales of glowMatchesTheReferenceOnThinShapes: s = 0.22, 0.6, 1.13 and 2.7.
+    let cases: [(eyeScale: Float, width: Int, height: Int)] = [
+        (0.66, 80, 60), (0.9, 160, 120), (1.017, 240, 200), (1.8984, 300, 256),
+    ]
+    for (eyeScale, width, height) in cases {
+        let plain = spokedRayScene(eyeScale: eyeScale, rayStrength: 0.5, rayLength: 0.4, rayOnset: 0.02)
+        #expect(plain.sparks.isEmpty && plain.sparkStrength == 0)
+        let plainFrame = try render(renderer, scene: plain, width: width, height: height)
+        var noSparks = plain
+        noSparks.sparkStrength = 1.5
+        #expect(try render(renderer, scene: noSparks, width: width, height: height) == plainFrame, "eye scale \(eyeScale)")
+        var noStrength = plain
+        noStrength.sparks = sparks
+        noStrength.sparkStrength = 0
+        #expect(try render(renderer, scene: noStrength, width: width, height: height) == plainFrame, "eye scale \(eyeScale)")
+    }
+    // The pass was never drawn, so nothing was made for it.
+    #expect(renderer.sparkTargetSizeCount == 0)
+    #expect(renderer.sparkBufferCount == 0)
+}
+
+/// A renderer for the sparks on their own: a 200 x 200 field holding only a disc of radius 3 source
+/// pixels about its centre, (100, 100), with a radius of 100 source pixels, no hole and no core. On a
+/// 200 x 200 target at an eye scale of 1, a scene unit is 100 pixels and so is the radius: s = 1, and
+/// drawable positions are source positions.
+@MainActor
+private func sparkRenderer() throws -> Renderer {
+    let mask = hardMask(width: 200, height: 200) { x, y in
+        let dx = Double(x) + 0.5 - 100
+        let dy = Double(y) + 0.5 - 100
+        return dx * dx + dy * dy <= 9
+    }
+    let geometry = ArtGeometry(width: 200, height: 200, centre: SIMD2(100, 100), radius: 100, holeRadius: 0, rimRadius: 0)
+    return try makeRenderer(mask: mask, geometry: geometry)
+}
+
+/// The scene of `sparkRenderer`: no glow and no rays, only `sparks`, at a strength of 1.
+private func sparkScene(_ sparks: [Spark]) -> SceneState {
+    SceneState(eyeScale: 1, colour: SIMD3(0.2, 0.5, 0.9), sparks: sparks, sparkStrength: 1)
+}
+
+/// A spark's light `d` pixels from its segment, at a brightness of `b` and a sigma of `sigma` pixels.
+private func sparkLevel(_ d: Double, brightness b: Double, sigma: Double) -> Double {
+    b * max(exp(-(d / sigma) * (d / sigma)) - exp(-9), 0) / (1 - exp(-9))
+}
+
+/// Counts the pixels of `frame` whose centres are more than `reach` pixels from `centre` and more than
+/// 10 from the target's centre, and those of them that are not black.
+private func notBlackBeyond(_ reach: Double, of centre: SIMD2<Double>, in frame: Frame) -> (checked: Int, notBlack: Int) {
+    var checked = 0
+    var notBlack = 0
+    let middle = SIMD2(Double(frame.width), Double(frame.height)) / 2
+    for y in 0 ..< frame.height {
+        for x in 0 ..< frame.width {
+            let pixel = SIMD2(Double(x) + 0.5, Double(y) + 0.5)
+            let fromSpark = pixel - centre
+            let fromMiddle = pixel - middle
+            guard (fromSpark * fromSpark).sum().squareRoot() > reach,
+                  (fromMiddle * fromMiddle).sum().squareRoot() > 10 else { continue }
+            checked += 1
+            if !frame[x, y].isBlack { notBlack += 1 }
+        }
+    }
+    return (checked, notBlack)
+}
+
+@MainActor
+@Test func aDotFollowsTheFormula() throws {
+    let renderer = try sparkRenderer()
+    // Its centre is (100 + 30.5, 100 - 20.5), the centre of pixel (130, 79), and its size 4 pixels.
+    let dot = Spark(head: SIMD2(0.305, 0.205), tail: SIMD2(0.305, 0.205), size: 0.04, brightness: 0.5)
+    let scene = sparkScene([dot])
+    let uniforms = SceneUniforms(scene: scene, geometry: renderer.geometry, width: 200, height: 200)
+    #expect(uniforms.pixelsPerUnit == 100)
+    #expect(uniforms.pixelsPerUnit * uniforms.unitsPerSourcePixel == 1)
+    let frame = try render(renderer, scene: scene, width: 200, height: 200)
+    for (dx, dy) in [(0, 0), (2, 0), (4, 0), (0, 8), (3, 4)] {
+        let d = Double(dx * dx + dy * dy).squareRoot()
+        let measured = frame.glowLevel(x: 130 + dx, y: 79 + dy, of: scene.glowColour)
+        let expected = sparkLevel(d, brightness: 0.5, sigma: 4)
+        #expect(abs(measured - expected) <= 0.01, "offset (\(dx), \(dy)): \(measured) against \(expected)")
+    }
+    let beyond = notBlackBeyond(12.5, of: SIMD2(130.5, 79.5), in: frame)
+    #expect(beyond.checked > 0)
+    #expect(beyond.notBlack == 0, "\(beyond.notBlack) of \(beyond.checked) pixels beyond 12.5 px are not black")
+}
+
+@MainActor
+@Test func aStreakFollowsTheFormula() throws {
+    let renderer = try sparkRenderer()
+    // From the centre of pixel (120, 89) to that of pixel (140, 89), 3 pixels in size.
+    let level = { (frame: Frame, x: Int, y: Int) in frame.glowLevel(x: x, y: y, of: SceneState.restGlowColour) }
+    let streak = Spark(head: SIMD2(0.405, 0.105), tail: SIMD2(0.205, 0.105), size: 0.03, brightness: 0.5)
+    let frame = try render(renderer, scene: sparkScene([streak]), width: 200, height: 200)
+    let atOneSigma = sparkLevel(3, brightness: 0.5, sigma: 3)
+    #expect(abs(atOneSigma - 0.5 * (exp(-1) - exp(-9)) / (1 - exp(-9))) <= 1e-12)
+    let checks: [(x: Int, y: Int, expected: Double)] = [
+        (130, 89, 0.5), (130, 86, atOneSigma), (143, 89, atOneSigma), (143, 93, sparkLevel(5, brightness: 0.5, sigma: 3)),
+    ]
+    for (x, y, expected) in checks {
+        let measured = level(frame, x, y)
+        #expect(abs(measured - expected) <= 0.01, "(\(x), \(y)): \(measured) against \(expected)")
+    }
+
+    // On a slant, from the centre of pixel (110, 89) to that of pixel (120, 79).
+    let slant = Spark(head: SIMD2(0.205, 0.205), tail: SIMD2(0.105, 0.105), size: 0.03, brightness: 0.5)
+    let slanted = try render(renderer, scene: sparkScene([slant]), width: 200, height: 200)
+    let slantChecks: [(x: Int, y: Int, expected: Double)] = [
+        (115, 84, 0.5), (118, 87, sparkLevel(3 * 2.squareRoot(), brightness: 0.5, sigma: 3)),
+    ]
+    for (x, y, expected) in slantChecks {
+        let measured = level(slanted, x, y)
+        #expect(abs(measured - expected) <= 0.01, "slanted, (\(x), \(y)): \(measured) against \(expected)")
+    }
+}
+
+@MainActor
+@Test func sparksAdd() throws {
+    let renderer = try sparkRenderer()
+    let dot = Spark(head: SIMD2(0.305, 0.205), tail: SIMD2(0.305, 0.205), size: 0.04, brightness: 0.2)
+    let scene = sparkScene([dot, dot])
+    let frame = try render(renderer, scene: scene, width: 200, height: 200)
+    let measured = frame.glowLevel(x: 130, y: 79, of: scene.glowColour)
+    #expect(abs(measured - 0.4) <= 0.01, "\(measured) against 0.4")
+}
+
+@MainActor
+@Test func theSmallestSparkIsWidenedAndDimmed() throws {
+    let renderer = try sparkRenderer()
+    // 0.2 pixels in size, drawn 0.8 pixels wide at a quarter of its brightness.
+    let dot = Spark(head: SIMD2(0.305, 0.205), tail: SIMD2(0.305, 0.205), size: 0.002, brightness: 0.8)
+    let scene = sparkScene([dot])
+    let frame = try render(renderer, scene: scene, width: 200, height: 200)
+    let centre = frame.glowLevel(x: 130, y: 79, of: scene.glowColour)
+    #expect(abs(centre - 0.2) <= 0.01, "\(centre) against 0.2")
+    let expected = sparkLevel(1, brightness: 0.2, sigma: 0.8)
+    let beside = frame.glowLevel(x: 131, y: 79, of: scene.glowColour)
+    #expect(abs(beside - expected) <= 0.01, "\(beside) against \(expected)")
+    let beyond = notBlackBeyond(3, of: SIMD2(130.5, 79.5), in: frame)
+    #expect(beyond.checked > 0)
+    #expect(beyond.notBlack == 0, "\(beyond.notBlack) of \(beyond.checked) pixels beyond 3 px are not black")
+}
+
+/// The warped scene of raysMatchTheReferenceOnThinShapes at `eyeScale`, with the sparks of
+/// `ParticleSystem(seed: 7)` after a burst of 300 and 40 steps at a flow speed of 0.6 and an emission
+/// rate of 300, at a strength of 1.5.
+private func sparkReferenceScene(eyeScale: Float) -> SceneState {
+    var scene = spokedRayScene(eyeScale: eyeScale, rayStrength: 0.5, rayLength: 0.4, rayOnset: 0.02)
+    scene.bulge = 0.2
+    scene.bulgeRadius = 0.3
+    scene.ringRadii = SIMD4(0.15, 0.35, 0.6, 0.85)
+    scene.ringStrengths = SIMD4(0.03, 0.025, 0.02, 0.015)
+    scene.ringWidth = 0.07
+    scene.wobbleStrength = 0.02
+    scene.wobblePhases = SIMD3(0.4, 2.1, 4.0)
+    scene.sparks = simulatedSparks(seed: 7, burst: 300, steps: 40, flowSpeed: 0.6, emissionRate: 300)
+    scene.sparkStrength = 1.5
+    return scene
+}
+
+@MainActor
+@Test func sparksMatchTheReferenceOnThinShapes() throws {
+    let mask = spokedMask()
+    let renderer = try makeRenderer(mask: mask, geometry: spokedGlowGeometry)
+    let field = try storedField(of: mask, device: renderer.device)
+    // s = 0.6, 1.13 and 2.7, as in glowMatchesTheReferenceOnThinShapes.
+    let cases: [(eyeScale: Float, width: Int, height: Int)] = [
+        (0.9, 160, 120), (1.017, 240, 200), (1.8984, 300, 256),
+    ]
+    for (eyeScale, width, height) in cases {
+        let scene = sparkReferenceScene(eyeScale: eyeScale)
+        let (_, reference) = try expectRayBounds(renderer, field: field, scene: scene, width: width, height: height)
+        // The sparks show: some pixel is lit by them well beyond the reference's tolerance.
+        let lit = (0 ..< height).contains { y in (0 ..< width).contains { reference.sparks(x: $0, y: y) > 0.1 } }
+        #expect(lit, "eye scale \(eyeScale): no pixel is lit by the sparks")
+    }
+}
+
+/// The ring with a hole of theHoleStaysBlackUnderTheRays, between 20 and 45 source pixels of the
+/// centre of a 128 x 128 field with a gap to the right, and its geometry.
+private func ringWithAHole() -> (mask: AlphaMask, geometry: ArtGeometry) {
+    let mask = hardMask(width: 128, height: 128) { x, y in
+        let dx = Double(x) + 0.5 - 64
+        let dy = Double(y) + 0.5 - 64
+        let distance = (dx * dx + dy * dy).squareRoot()
+        let inGap = dx > 0 && abs(dy) < 3
+        return distance > 20 && distance < 45 && !inGap
+    }
+    let geometry = ArtGeometry(
+        width: 128, height: 128, centre: SIMD2(64, 64), radius: 64, holeRadius: 20, rimRadius: 40
+    )
+    return (mask, geometry)
+}
+
+@MainActor
+@Test func sparksAreDrawnUnderTheEyeAndOutOfTheHole() throws {
+    let (mask, geometry) = ringWithAHole()
+    let renderer = try makeRenderer(mask: mask, geometry: geometry)
+    let field = try storedField(of: mask, device: renderer.device)
+    // The scene of theHoleStaysBlackUnderTheRays at s = 1, a scene unit 64 pixels, with one spark at
+    // the centre 30 pixels in size.
+    let plain = SceneState(
+        eyeScale: 1, colour: SIMD3(0.2, 0.5, 0.9),
+        haloStrength: 0.3, haloRadius: 4.0 / 64, hazeStrength: 0.4, hazeRadius: 30.0 / 64,
+        rayStrength: 0.5, rayLength: 0.5
+    )
+    var scene = plain
+    scene.sparks = [Spark(head: .zero, tail: .zero, size: 30.0 / 64, brightness: 1)]
+    scene.sparkStrength = 2
+    let size = 128
+    let uniforms = SceneUniforms(scene: scene, geometry: geometry, width: size, height: size)
+    #expect(uniforms.pixelsPerUnit * uniforms.unitsPerSourcePixel == 1)
+    let (frame, reference) = try expectRayBounds(renderer, field: field, scene: scene, width: size, height: size)
+    let without = try render(renderer, scene: plain, width: size, height: size)
+
+    let centre = Double(size) / 2
+    var inHole = 0
+    var notBlack = 0
+    var covered = 0
+    var coveredChanged = 0
+    var brighter = 0
+    for y in 0 ..< size {
+        for x in 0 ..< size {
+            let dx = Double(x) + 0.5 - centre
+            let dy = Double(y) + 0.5 - centre
+            let distance = (dx * dx + dy * dy).squareRoot()
+            if distance <= 18 {
+                inHole += 1
+                if !frame[x, y].isBlack { notBlack += 1 }
+            }
+            if reference[x, y] == 1 {
+                covered += 1
+                if frame.pixels[y * size + x] != without.pixels[y * size + x] { coveredChanged += 1 }
+            }
+            if reference[x, y] == 0 && distance > 45 && frame[x, y].blue > without[x, y].blue {
+                brighter += 1
+            }
+        }
+    }
+    #expect(inHole > 0)
+    #expect(notBlack == 0, "\(notBlack) of \(inHole) pixels within 18 pixels are not black")
+    #expect(covered > 0)
+    #expect(coveredChanged == 0, "\(coveredChanged) of \(covered) fully covered pixels changed")
+    #expect(brighter >= 1, "no uncovered pixel outside the ring is brighter with the spark")
+}
+
+@MainActor
+@Test func sparksBeyondTheCapAreIgnored() throws {
+    let renderer = try sparkRenderer()
+    var generator = SeededGenerator(seed: 99)
+    let sparks = (0 ..< 5000).map { _ in
+        let head = SIMD2(generator.nextUnit() * 1.8 - 0.9, generator.nextUnit() * 1.8 - 0.9)
+        return Spark(head: head, tail: head - SIMD2(0.01, 0.005), size: 0.003, brightness: 0.3)
+    }
+    let all = try render(renderer, scene: sparkScene(sparks), width: 200, height: 200)
+    let capped = try render(renderer, scene: sparkScene(Array(sparks.prefix(4096))), width: 200, height: 200)
+    #expect(all == capped)
+    // The cap's last sparks are drawn: fewer than the cap is another frame.
+    let fewer = try render(renderer, scene: sparkScene(Array(sparks.prefix(4000))), width: 200, height: 200)
+    #expect(fewer != capped)
+}
+
+@MainActor
+@Test func sparksAreStillAndRepeatable() throws {
+    let renderer = try makeRenderer(mask: spokedMask(), geometry: spokedGlowGeometry)
+    // s = 1.13.
+    let scene = sparkReferenceScene(eyeScale: 1.017)
+    let first = try render(renderer, scene: scene, width: 240, height: 200)
+    let second = try render(renderer, scene: scene, width: 240, height: 200)
+    #expect(first == second)
+
+    // Other scenes, with more sparks, with fewer and with none, at other sizes, then the scene again:
+    // what a fresh renderer draws.
+    var more = scene
+    more.sparks = simulatedSparks(seed: 8, burst: 2000, steps: 60, flowSpeed: 0.6, emissionRate: 1000)
+    var fewer = scene
+    fewer.sparks = Array(scene.sparks.prefix(20))
+    var none = scene
+    none.sparks = []
+    for (other, width, height) in [(more, 300, 256), (fewer, 161, 121), (none, 240, 200), (more, 240, 200)] {
+        _ = try render(renderer, scene: other, width: width, height: height)
+    }
+    let again = try render(renderer, scene: scene, width: 240, height: 200)
+    let fresh = try makeRenderer(mask: spokedMask(), geometry: spokedGlowGeometry)
+    #expect(again == first)
+    #expect(try render(fresh, scene: scene, width: 240, height: 200) == first)
+
+    // Frames one after another, each waited for, reuse the buffers they have given back.
+    let reuse = try makeRenderer(mask: spokedMask(), geometry: spokedGlowGeometry)
+    for _ in 0 ..< 20 {
+        _ = try render(reuse, scene: scene, width: 240, height: 200)
+    }
+    #expect(reuse.sparkBufferCount <= 4, "\(reuse.sparkBufferCount) buffers")
+
+    // Six sizes: the first two are dropped as the last two arrive.
+    let sizes = [(240, 200), (161, 121), (300, 256), (200, 240), (99, 77), (128, 96)]
+    let sized = try makeRenderer(mask: spokedMask(), geometry: spokedGlowGeometry)
+    for (width, height) in sizes {
+        _ = try render(sized, scene: scene, width: width, height: height)
+    }
+    #expect(sized.sparkTargetSizeCount == 4)
+    #expect(sized.rayTargetSizeCount == 4)
 }

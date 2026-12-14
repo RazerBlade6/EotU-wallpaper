@@ -1,3 +1,4 @@
+import EyeCore
 import EyeRender
 import Foundation
 import Metal
@@ -255,15 +256,29 @@ struct ReferenceWarp: Sendable {
 /// rays = rayStrength R(pixel centre) mask (1 - exp(-d / rayOnset)),
 /// without the last factor when there is no onset, and 0 without rays.
 ///
-/// The brightness, k, as a fraction of the eye's in the blue channel, is
-/// coverage + (1 - coverage) (G + rays) glowBlue / colourBlue, with both blues in linear light. None of
-/// them has the shoulder or the dither.
+/// With sparks (a spark strength above 0, which the uniforms carry only when the scene has sparks),
+/// the first 4096 of `sparks` are summed at every pixel centre P. With C the target's centre and
+/// ppu the pixels per unit, a spark with head h, tail t, size z and brightness b has, in pixels, y down,
+/// H = C + (h.x, -h.y) ppu, T = C + (t.x, -t.y) ppu, sigma = max(z ppu, 0.8),
+/// B = b min(z ppu / sigma, 1), or 0 when z is 0 or less, and
+/// level(P) = B max(exp(-(d / sigma)^2) - exp(-9), 0) / (1 - exp(-9)), d the distance from P to the
+/// segment T-H, and S(P) is the sum of the levels. Each pixel's sparks, with the mask of the pixel
+/// centre's r as the glow takes it, are
+/// sparks = sparkStrength S(pixel centre) mask, and 0 without sparks.
+///
+/// The composite, in linear light, is colour coverage + (1 - coverage) glowColour (G + rays + sparks)
+/// per channel, then the shoulder: where the largest channel m is above 0.8, every channel is scaled by
+/// (0.8 + 0.2 (1 - exp(-(m - 0.8) / 0.2))) / m. The brightness, k, as a fraction of the eye's in the
+/// blue channel, is the composite's blue over the colour's own, both in linear light. Below the
+/// shoulder's knee that is coverage + (1 - coverage) (G + rays + sparks) glowBlue / colourBlue. None of
+/// them has the dither.
 struct ReferenceCoverage {
     let width: Int
     let height: Int
     let values: [Double]
     let glowValues: [Double]
     let rayValues: [Double]
+    let sparkValues: [Double]
     let brightnessValues: [Double]
 
     /// The coverage of pixel (x, y).
@@ -281,12 +296,19 @@ struct ReferenceCoverage {
         rayValues[y * width + x]
     }
 
+    /// The sparks' level at pixel (x, y), as a multiple of the glow colour.
+    func sparks(x: Int, y: Int) -> Double {
+        sparkValues[y * width + x]
+    }
+
     /// The brightness of pixel (x, y), k, as a fraction of the eye's.
     func brightness(x: Int, y: Int) -> Double {
         brightnessValues[y * width + x]
     }
 
-    init(field: StoredField, uniforms: SceneUniforms) {
+    /// The reference for `uniforms`, which the scene's `sparks` are drawn with when it carries a spark
+    /// strength.
+    init(field: StoredField, uniforms: SceneUniforms, sparks: [Spark] = []) {
         let width = Int(uniforms.resolution.x)
         let height = Int(uniforms.resolution.y)
         let halfWidth = 0.5 * Double(uniforms.resolution.x)
@@ -308,7 +330,9 @@ struct ReferenceCoverage {
         let rayStrength = Double(uniforms.rayStrength)
         let rayOnset = Double(uniforms.rayOnset)
         let hasRays = uniforms.rayStrength > 0 && uniforms.rayLength > 0
-        let glowToColour = Double(uniforms.glowColour.z) / Double(uniforms.colour.z)
+        let sparkStrength = Double(uniforms.sparkStrength)
+        let colour = (Double(uniforms.colour.x), Double(uniforms.colour.y), Double(uniforms.colour.z))
+        let glowColour = (Double(uniforms.glowColour.x), Double(uniforms.glowColour.y), Double(uniforms.glowColour.z))
         let warp = ReferenceWarp(uniforms: uniforms)
 
         /// The source position the eye is read at for drawable position (x, y): y down, top-left
@@ -386,57 +410,81 @@ struct ReferenceCoverage {
             )
         }() : nil
 
+        // The sparks' S at every pixel centre, each spark added over the pixels whose centres lie
+        // within 3 sigma of its segment, beyond which its level is 0.
+        let sparkLevels: [Double]? = sparkStrength > 0 && !sparks.isEmpty ? Self.sparkLevels(
+            sparks.prefix(4096), width: width, height: height, pixelsPerUnit: pixelsPerUnit
+        ) : nil
+
         var values = [Double](repeating: 0, count: width * height)
         var glowValues = [Double](repeating: 0, count: width * height)
         var rayValues = [Double](repeating: 0, count: width * height)
+        var sparkValues = [Double](repeating: 0, count: width * height)
         var brightnessValues = [Double](repeating: 0, count: width * height)
         values.withUnsafeMutableBufferPointer { values in
             glowValues.withUnsafeMutableBufferPointer { glowValues in
                 rayValues.withUnsafeMutableBufferPointer { rayValues in
-                    brightnessValues.withUnsafeMutableBufferPointer { brightnessValues in
-                        // Each row writes only its own values, so the rows can run at once.
-                        nonisolated(unsafe) let values = values
-                        nonisolated(unsafe) let glowValues = glowValues
-                        nonisolated(unsafe) let rayValues = rayValues
-                        nonisolated(unsafe) let brightnessValues = brightnessValues
-                        DispatchQueue.concurrentPerform(iterations: height) { y in
-                            for x in 0 ..< width {
-                                var total = 0.0
-                                for j in 0 ..< n {
-                                    for i in 0 ..< n {
-                                        let d = distance(
-                                            pixelX: Double(x) + 0.5 + (Double(i) + 0.5) / Double(n) - 0.5,
-                                            pixelY: Double(y) + 0.5 + (Double(j) + 0.5) / Double(n) - 0.5
-                                        )
-                                        total += min(max(0.5 - d * s * Double(n), 0), 1)
+                    sparkValues.withUnsafeMutableBufferPointer { sparkValues in
+                        brightnessValues.withUnsafeMutableBufferPointer { brightnessValues in
+                            // Each row writes only its own values, so the rows can run at once.
+                            nonisolated(unsafe) let values = values
+                            nonisolated(unsafe) let glowValues = glowValues
+                            nonisolated(unsafe) let rayValues = rayValues
+                            nonisolated(unsafe) let sparkValues = sparkValues
+                            nonisolated(unsafe) let brightnessValues = brightnessValues
+                            DispatchQueue.concurrentPerform(iterations: height) { y in
+                                for x in 0 ..< width {
+                                    var total = 0.0
+                                    for j in 0 ..< n {
+                                        for i in 0 ..< n {
+                                            let d = distance(
+                                                pixelX: Double(x) + 0.5 + (Double(i) + 0.5) / Double(n) - 0.5,
+                                                pixelY: Double(y) + 0.5 + (Double(j) + 0.5) / Double(n) - 0.5
+                                            )
+                                            total += min(max(0.5 - d * s * Double(n), 0), 1)
+                                        }
                                     }
+                                    let coverage = total / Double(n * n)
+                                    var glow = 0.0
+                                    var rays = 0.0
+                                    var sparkLight = 0.0
+                                    if haloStrength > 0 || hazeStrength > 0 || rayTexture != nil || sparkLevels != nil {
+                                        let position = source(pixelX: Double(x) + 0.5, pixelY: Double(y) + 0.5)
+                                        let outside = max(field.distance(x: position.x, y: position.y), 0)
+                                        let dx = position.x - centreX
+                                        let dy = position.y - centreY
+                                        let r = (dx * dx + dy * dy).squareRoot()
+                                        if haloStrength > 0 || hazeStrength > 0 {
+                                            let halo = haloStrength * exp(-outside / haloRadius)
+                                            let rise = hazeOnset > 0 ? 1 - exp(-outside / hazeOnset) : 1
+                                            let haze = hazeStrength * rise * exp(-outside / hazeRadius)
+                                                * exp(-max(r - rimRadius, 0) / hazeReach)
+                                            glow = (halo + haze) * mask(r)
+                                        }
+                                        if let rayTexture {
+                                            let gathered = rayTexture.sample(x: Double(x) + 0.5, y: Double(y) + 0.5)
+                                            let rise = rayOnset > 0 ? 1 - exp(-outside / rayOnset) : 1
+                                            rays = rayStrength * gathered * mask(r) * rise
+                                        }
+                                        if let sparkLevels {
+                                            sparkLight = sparkStrength * sparkLevels[y * width + x] * mask(r)
+                                        }
+                                    }
+                                    values[y * width + x] = coverage
+                                    glowValues[y * width + x] = glow
+                                    rayValues[y * width + x] = rays
+                                    sparkValues[y * width + x] = sparkLight
+                                    // The composite in linear light, then the shoulder on its largest channel.
+                                    let light = glow + rays + sparkLight
+                                    let red = colour.0 * coverage + (1 - coverage) * glowColour.0 * light
+                                    let green = colour.1 * coverage + (1 - coverage) * glowColour.1 * light
+                                    var blue = colour.2 * coverage + (1 - coverage) * glowColour.2 * light
+                                    let largest = max(red, green, blue)
+                                    if largest > 0.8 {
+                                        blue *= (0.8 + 0.2 * (1 - exp(-(largest - 0.8) / 0.2))) / largest
+                                    }
+                                    brightnessValues[y * width + x] = blue / colour.2
                                 }
-                                let coverage = total / Double(n * n)
-                                var glow = 0.0
-                                var rays = 0.0
-                                if haloStrength > 0 || hazeStrength > 0 || rayTexture != nil {
-                                    let position = source(pixelX: Double(x) + 0.5, pixelY: Double(y) + 0.5)
-                                    let outside = max(field.distance(x: position.x, y: position.y), 0)
-                                    let dx = position.x - centreX
-                                    let dy = position.y - centreY
-                                    let r = (dx * dx + dy * dy).squareRoot()
-                                    if haloStrength > 0 || hazeStrength > 0 {
-                                        let halo = haloStrength * exp(-outside / haloRadius)
-                                        let rise = hazeOnset > 0 ? 1 - exp(-outside / hazeOnset) : 1
-                                        let haze = hazeStrength * rise * exp(-outside / hazeRadius)
-                                            * exp(-max(r - rimRadius, 0) / hazeReach)
-                                        glow = (halo + haze) * mask(r)
-                                    }
-                                    if let rayTexture {
-                                        let gathered = rayTexture.sample(x: Double(x) + 0.5, y: Double(y) + 0.5)
-                                        let rise = rayOnset > 0 ? 1 - exp(-outside / rayOnset) : 1
-                                        rays = rayStrength * gathered * mask(r) * rise
-                                    }
-                                }
-                                values[y * width + x] = coverage
-                                glowValues[y * width + x] = glow
-                                rayValues[y * width + x] = rays
-                                brightnessValues[y * width + x] = coverage + (1 - coverage) * (glow + rays) * glowToColour
                             }
                         }
                     }
@@ -448,7 +496,51 @@ struct ReferenceCoverage {
         self.values = values
         self.glowValues = glowValues
         self.rayValues = rayValues
+        self.sparkValues = sparkValues
         self.brightnessValues = brightnessValues
+    }
+
+    /// S, the sparks' summed level, at the centre of every pixel of a `width` x `height` target with
+    /// `pixelsPerUnit` pixels per scene unit, as the type's description has it.
+    private static func sparkLevels(
+        _ sparks: ArraySlice<Spark>,
+        width: Int,
+        height: Int,
+        pixelsPerUnit: Double
+    ) -> [Double] {
+        let edge = exp(-9.0)
+        var levels = [Double](repeating: 0, count: width * height)
+        for spark in sparks {
+            let size = Double(spark.size)
+            guard size > 0 else { continue }
+            let sigma = max(size * pixelsPerUnit, 0.8)
+            let brightness = Double(spark.brightness) * min(size * pixelsPerUnit / sigma, 1)
+            let headX = 0.5 * Double(width) + Double(spark.head.x) * pixelsPerUnit
+            let headY = 0.5 * Double(height) - Double(spark.head.y) * pixelsPerUnit
+            let tailX = 0.5 * Double(width) + Double(spark.tail.x) * pixelsPerUnit
+            let tailY = 0.5 * Double(height) - Double(spark.tail.y) * pixelsPerUnit
+            let segmentX = headX - tailX
+            let segmentY = headY - tailY
+            let lengthSquared = segmentX * segmentX + segmentY * segmentY
+            let reach = 3 * sigma
+            let left = max(Int((min(headX, tailX) - reach).rounded(.down)), 0)
+            let right = min(Int((max(headX, tailX) + reach).rounded(.up)), width - 1)
+            let top = max(Int((min(headY, tailY) - reach).rounded(.down)), 0)
+            let bottom = min(Int((max(headY, tailY) + reach).rounded(.up)), height - 1)
+            guard left <= right, top <= bottom else { continue }
+            for y in top ... bottom {
+                for x in left ... right {
+                    let px = Double(x) + 0.5 - tailX
+                    let py = Double(y) + 0.5 - tailY
+                    let t = lengthSquared > 0 ? min(max((px * segmentX + py * segmentY) / lengthSquared, 0), 1) : 0
+                    let dx = px - t * segmentX
+                    let dy = py - t * segmentY
+                    let u = (dx * dx + dy * dy).squareRoot() / sigma
+                    levels[y * width + x] += brightness * max(exp(-u * u) - edge, 0) / (1 - edge)
+                }
+            }
+        }
+        return levels
     }
 
     /// `value` at every pixel of a `width` x `height` grid, row by row, the rows worked out at once.

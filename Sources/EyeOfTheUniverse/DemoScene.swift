@@ -2,7 +2,8 @@ import EyeCore
 import Foundation
 
 /// A moving scene for development, drawn in place of the rest pose with `--demo`, so that the warp's
-/// wobble and rings, and the rays, can be seen in motion before the Director exists. Temporary: the Director replaces it at M5.4.
+/// wobble and rings, and the rays, can be seen in motion before the Director exists. `DemoAnimation`
+/// adds the particles to it. Temporary: the Director replaces it at M5.4.
 enum DemoScene {
     /// The wobble's strength, in scene units.
     static let wobbleStrength: Float = 0.012
@@ -54,7 +55,7 @@ enum DemoScene {
         // in Double, then narrowed.
         var radii = SIMD4<Double>(repeating: ringStartRadius)
         var strengths = SIMD4<Double>.zero
-        let newest = Int((seconds / ringInterval).rounded(.down))
+        let newest = launchIndex(at: seconds)
         if newest >= 0 {
             for ring in max(newest - 3, 0) ... newest {
                 // Held at 0 or more, against the division rounding up across a launch.
@@ -67,8 +68,7 @@ enum DemoScene {
         scene.ringRadii = SIMD4<Float>(radii)
         scene.ringStrengths = SIMD4<Float>(strengths)
         scene.ringWidth = ringWidth
-        // Time since the newest ring's launch, held at 0 or more like the rings' ages.
-        let sinceLaunch = max(seconds - ringInterval * (seconds / ringInterval).rounded(.down), 0)
+        let sinceLaunch = Self.sinceLaunch(at: seconds)
         scene.bulge = Float(bulgePeak * exp(-sinceLaunch / bulgeDecay))
         scene.bulgeRadius = bulgeRadius
         // The rays flare from the rest pose's with each launch and settle back; their onset stays
@@ -76,6 +76,18 @@ enum DemoScene {
         scene.rayStrength = Float(rayStrengthBase + rayStrengthPeak * exp(-sinceLaunch / rayStrengthDecay))
         scene.rayLength = Float(rayLengthBase + rayLengthPeak * exp(-sinceLaunch / rayLengthDecay))
         return scene
+    }
+
+    /// The index of the newest ring launched by `seconds`: ring n is launched at n times
+    /// `ringInterval`.
+    static func launchIndex(at seconds: Double) -> Int {
+        Int((seconds / ringInterval).rounded(.down))
+    }
+
+    /// The time since the newest ring's launch at `seconds`, held at 0 or more like the rings' ages.
+    /// The bulge, the rays and the particles' flow all pulse with it.
+    static func sinceLaunch(at seconds: Double) -> Double {
+        max(seconds - ringInterval * (seconds / ringInterval).rounded(.down), 0)
     }
 
     /// `angle` wrapped into [0, 2 pi), worked out in `Double` so that it keeps its precision however

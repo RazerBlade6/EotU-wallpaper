@@ -4,8 +4,8 @@
 /// display; 1.0 is half the display's shorter side; x points right and y up. Each display maps them
 /// to its own pixels, so the eye is the same relative size on every display.
 ///
-/// Only what the renderer draws so far is here. The other fields PLAN 4.10 lists (the phases and the
-/// particles) are added as the renderer comes to use them.
+/// Only what the renderer draws so far is here. The other fields PLAN 4.10 lists (the phases) are
+/// added as the renderer comes to use them.
 public struct SceneState: Sendable, Equatable {
     /// The eye's size: the distance from its centre to its furthest tip, in scene units.
     public var eyeScale: Float
@@ -71,14 +71,21 @@ public struct SceneState: Sendable, Equatable {
     /// reaching 1 - 1/e of their brightness, as the haze's onset does, so that the narrow gaps of the
     /// eye's pattern and its outline stay dark. 0 is no onset.
     public var rayOnset: Float
+    /// The sparks to draw, as `ParticleSystem.sparks()` gives them. The renderer draws no more than
+    /// `ParticleSystem.hardCap` and ignores the rest.
+    public var sparks: [Spark]
+    /// The sparks' brightness, as a multiple of the glow colour in linear light, for a spark of
+    /// brightness 1. The sparks are light in the glow's colour, like the glow and the rays. 0 is no
+    /// sparks.
+    public var sparkStrength: Float
 
     /// The glow's colour at rest: the reference shade, sRGB #9C92FF, converted to Display P3. It is
     /// lighter than the eye's own colour, so the eye stands out against its glow as a wallpaper.
     public static let restGlowColour = SIMD3<Float>(0.605, 0.574, 0.972)
 
     /// Without a halo or haze strength there is no glow, without a wobble, ring strength or bulge no
-    /// warp, and without a ray strength no rays, so callers that give only a scale and a colour draw
-    /// the bare, undistorted eye.
+    /// warp, without a ray strength no rays, and without sparks or a spark strength no sparks, so
+    /// callers that give only a scale and a colour draw the bare, undistorted eye.
     public init(
         eyeScale: Float,
         colour: SIMD3<Float>,
@@ -98,7 +105,9 @@ public struct SceneState: Sendable, Equatable {
         bulgeRadius: Float = 0.3,
         rayStrength: Float = 0,
         rayLength: Float = 0.3,
-        rayOnset: Float = 0
+        rayOnset: Float = 0,
+        sparks: [Spark] = [],
+        sparkStrength: Float = 0
     ) {
         self.eyeScale = eyeScale
         self.colour = colour
@@ -119,14 +128,18 @@ public struct SceneState: Sendable, Equatable {
         self.rayStrength = rayStrength
         self.rayLength = rayLength
         self.rayOnset = rayOnset
+        self.sparks = sparks
+        self.sparkStrength = sparkStrength
     }
 
     /// The eye at rest, with the static soft glow of the rest pose, its rays at their minimum, and no
-    /// wobble, rings or bulge: the rest pose is undistorted. The colour is the artwork's #6644AA taken
-    /// as Display P3 components, which is more vivid than the sRGB original; it is deliberately darker
-    /// than the glow, so that the eye stands out as a wallpaper. The scale, the glow's colour,
-    /// strengths and lengths, and the rays' strength, length and onset are defaults; they become
-    /// tuning values at M5.1 and are tuned by the user at M7.3.
+    /// wobble, rings or bulge: the rest pose is undistorted. It has no sparks either, since the rest
+    /// pose has no particles; its spark strength is the one sparks are drawn at when there are some.
+    /// The colour is the artwork's #6644AA taken as Display P3 components, which is more vivid than
+    /// the sRGB original; it is deliberately darker than the glow, so that the eye stands out as a
+    /// wallpaper. The scale, the glow's colour, strengths and lengths, the rays' strength, length and
+    /// onset, and the sparks' strength are defaults; they become tuning values at M5.1 and are tuned
+    /// by the user at M7.3.
     public static let rest = SceneState(
         eyeScale: 0.9,
         colour: SIMD3(0.4, 4.0 / 15.0, 2.0 / 3.0),
@@ -139,6 +152,7 @@ public struct SceneState: Sendable, Equatable {
         hazeReach: 0.15,
         rayStrength: 0.15,
         rayLength: 0.3,
-        rayOnset: 0.03
+        rayOnset: 0.03,
+        sparkStrength: 1.5
     )
 }

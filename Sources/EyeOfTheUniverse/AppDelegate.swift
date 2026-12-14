@@ -170,14 +170,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// The scene every view draws, read once per frame. Hand-set for now, the rest pose; from M5 the
-    /// Director advances it with the music. `--demo` is a development flag that draws
-    /// `DemoScene` instead, timed from launch, so that the warp can be seen moving before then.
+    /// Director advances it with the music. `--demo` is a development flag that draws `DemoScene`
+    /// with `DemoAnimation`'s particles instead, timed from launch, so that the warp and the sparks
+    /// can be seen moving before then. Every display reads the one animation, each frame at nearly
+    /// the same time, so the later readers find the particles all but where the first left them.
     private static func makeScene(demo: Bool) -> @MainActor () -> SceneState {
         guard demo else {
             return { SceneState.rest }
         }
         let launch = CACurrentMediaTime()
-        return { DemoScene.scene(at: CACurrentMediaTime() - launch) }
+        let animation = DemoAnimation()
+        return { animation.scene(at: CACurrentMediaTime() - launch) }
     }
 
     /// One renderer shared by every view, with its pipeline built for the drawable. `nil`, so the

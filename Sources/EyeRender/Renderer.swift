@@ -1,6 +1,7 @@
 import EyeCore
 import Foundation
 import Metal
+import Synchronization
 
 /// The scene's uniforms, as every pass reads them. The layout must match `SceneUniforms` in
 /// `Scene.metal`: `resolution` at offset 0, `artCentre` at 8, `artSize` at 16 (`SIMD2<Float>`, like
@@ -9,9 +10,9 @@ import Metal
 /// `hazeRadius` at 52, `hazeReach` at 56, `rimRadius` at 60, `holeRadius` at 64, `hazeOnset` at 68,
 /// `wobbleStrength` at 72, `bulge` at 76, then `colour` at 80, `glowColour` at 96, `wobblePhases` at
 /// 112, `ringRadii` at 128 and `ringStrengths` at 144 (`SIMD4<Float>`, like `float4`, is 16-byte
-/// aligned), then `ringWidth` at 160, `bulgeRadius` at 164, `rayStrength` at 168, `rayLength` at 172
-/// and `rayOnset` at 176, padded to 192 bytes in all, a multiple of the alignment, as Metal pads the
-/// struct.
+/// aligned), then `ringWidth` at 160, `bulgeRadius` at 164, `rayStrength` at 168, `rayLength` at 172,
+/// `rayOnset` at 176 and `sparkStrength` at 180, padded to 192 bytes in all, a multiple of the
+/// alignment, as Metal pads the struct.
 public struct SceneUniforms: Equatable, Sendable {
     /// The drawable's size in pixels.
     public var resolution: SIMD2<Float>
@@ -81,12 +82,14 @@ public struct SceneUniforms: Equatable, Sendable {
     /// The distance over which the rays build up moving away from the eye's edge, in source pixels;
     /// 0 is no onset.
     public var rayOnset: Float
+    /// The sparks' brightness, as a multiple of the glow colour, for a spark of brightness 1; never
+    /// negative, and 0 is no sparks, as it is whenever the scene has none.
+    public var sparkStrength: Float
     // Swift's size stops at the last member, where Metal's runs on to a multiple of the struct's
-    // alignment, 16: three floats of padding make the two agree, so the bytes passed cover the whole
+    // alignment, 16: two floats of padding make the two agree, so the bytes passed cover the whole
     // struct the shader reads.
     private var tailPadding0: Float = 0
     private var tailPadding1: Float = 0
-    private var tailPadding2: Float = 0
 
     public init(
         resolution: SIMD2<Float>,
@@ -115,7 +118,8 @@ public struct SceneUniforms: Equatable, Sendable {
         bulgeRadius: Float,
         rayStrength: Float,
         rayLength: Float,
-        rayOnset: Float
+        rayOnset: Float,
+        sparkStrength: Float = 0
     ) {
         self.resolution = resolution
         self.artCentre = artCentre
@@ -144,6 +148,7 @@ public struct SceneUniforms: Equatable, Sendable {
         self.rayStrength = rayStrength
         self.rayLength = rayLength
         self.rayOnset = rayOnset
+        self.sparkStrength = sparkStrength
     }
 
     /// The uniforms for drawing `scene` from a field laid out as `geometry`, on a target of `width` x
@@ -166,7 +171,9 @@ public struct SceneUniforms: Equatable, Sendable {
     /// radius drawn at, which is more than a ring's steepest pull of 0.43, so a bulge and a ring
     /// together still do not fold the picture. The rays' strength and length are no less than 0, and
     /// the length stays in scene units, which the ray pass steps in on the screen; either at 0 means
-    /// no rays. Their onset is carried in source pixels, like the haze's, with 0 meaning none.
+    /// no rays. Their onset is carried in source pixels, like the haze's, with 0 meaning none. The
+    /// sparks' strength is no less than 0, and 0 when the scene has no sparks, so that a strength
+    /// alone never asks for a spark pass with nothing to draw.
     public init(scene: SceneState, geometry: ArtGeometry, width: Int, height: Int, ditherStep: Float = 0) {
         let pixelsPerUnit = 0.5 * Float(min(width, height))
         let unitsPerSourcePixel = scene.eyeScale / geometry.radius
@@ -204,7 +211,8 @@ public struct SceneUniforms: Equatable, Sendable {
             bulgeRadius: max(scene.bulgeRadius, 1e-6),
             rayStrength: max(scene.rayStrength, 0),
             rayLength: max(scene.rayLength, 0),
-            rayOnset: max(scene.rayOnset, 0) / unitsPerSourcePixel
+            rayOnset: max(scene.rayOnset, 0) / unitsPerSourcePixel,
+            sparkStrength: scene.sparks.isEmpty ? 0 : max(scene.sparkStrength, 0)
         )
     }
 
@@ -251,6 +259,8 @@ public enum RendererError: Error, CustomStringConvertible {
     case noCommandBuffer
     case noRenderEncoder
     case noRayTexture(width: Int, height: Int)
+    case noSparkTexture(width: Int, height: Int)
+    case noSparkBuffer
 
     public var description: String {
         switch self {
@@ -270,39 +280,78 @@ public enum RendererError: Error, CustomStringConvertible {
             "could not create a Metal render command encoder"
         case .noRayTexture(let width, let height):
             "could not create a \(width) x \(height) texture for the rays"
+        case .noSparkTexture(let width, let height):
+            "could not create a \(width) x \(height) texture for the sparks"
+        case .noSparkBuffer:
+            "could not create a Metal buffer for the sparks"
         }
     }
 }
 
-/// Draws the scene: a light pass and a ray pass at half resolution when the scene has rays, then a
-/// composite pass into the target, reading the eye's distance field for the eye and its glow and the
-/// ray pass's texture for the rays.
+/// The buffers the sparks reach the GPU in, each able to hold `ParticleSystem.hardCap` sparks.
 ///
-/// One instance serves every display: composite pipelines are cached per pixel format, the two
-/// half-resolution passes' pipelines are built once, and the field and its sampler are shared. The
-/// field is made in the background and arrives after the renderer; until it does, every frame is
-/// black.
+/// A buffer is copied into on the CPU while the GPU may still be reading the frames before, so it
+/// must not be one a frame in flight reads: each frame takes a free buffer, or makes one when none is
+/// free, and gives it back when its command buffer has completed. Completed handlers run off the main
+/// thread, so the free list is behind a lock.
+private final class SparkBufferPool: Sendable {
+    /// A buffer as the completed handler carries it across threads. Only one frame uses a buffer at a
+    /// time, and the pool hands it on under its lock, so passing it between threads is safe.
+    struct Buffer: @unchecked Sendable {
+        let buffer: any MTLBuffer
+    }
+
+    private let free = Mutex<[Buffer]>([])
+
+    /// A free buffer, if there is one, which is no longer free.
+    func take() -> Buffer? {
+        free.withLock { $0.popLast() }
+    }
+
+    /// Makes `buffer` free again, for a later frame.
+    func giveBack(_ buffer: Buffer) {
+        free.withLock { $0.append(buffer) }
+    }
+}
+
+/// Draws the scene: a light pass and a ray pass at half resolution when the scene has rays, a spark
+/// pass at full resolution when it has sparks, then a composite pass into the target, reading the
+/// eye's distance field for the eye and its glow, the ray pass's texture for the rays and the spark
+/// pass's for the sparks.
+///
+/// One instance serves every display: composite pipelines are cached per pixel format, the other
+/// passes' pipelines are built once, and the field and its sampler are shared. The field is made in
+/// the background and arrives after the renderer; until it does, every frame is black.
 @MainActor
 public final class Renderer {
     public nonisolated static let vertexFunctionName = "fullscreen_vertex"
     public nonisolated static let fragmentFunctionName = "composite_fragment"
     public nonisolated static let lightFragmentFunctionName = "light_fragment"
     public nonisolated static let rayFragmentFunctionName = "rays_fragment"
+    public nonisolated static let sparkVertexFunctionName = "spark_vertex"
+    public nonisolated static let sparkFragmentFunctionName = "spark_fragment"
 
     /// The format of the light pass's and the ray pass's textures: one channel, and enough precision
     /// that the light summed along a ray does not band.
     public nonisolated static let rayPixelFormat: MTLPixelFormat = .r16Float
 
-    /// How many target sizes the half-resolution textures are kept for: one for each display, with
-    /// room for the preview window being resized. Beyond it the least recently drawn size is dropped.
+    /// The format of the spark pass's texture: one channel, a float so that overlapping sparks sum
+    /// beyond 1 without clipping, and blendable, which the additive sum needs.
+    public nonisolated static let sparkPixelFormat: MTLPixelFormat = .r16Float
+
+    /// How many target sizes the half-resolution and spark textures are kept for, together: one for
+    /// each display, with room for the preview window being resized. Beyond it the least recently
+    /// drawn size is dropped.
     public nonisolated static let rayTargetSizeLimit = 4
 
-    /// The light pass's and the ray pass's textures for one target size.
-    private struct RayTargets {
+    /// The textures one target size has needed, each made on first need: the light pass's and the ray
+    /// pass's, at half resolution, and the spark pass's, at full resolution.
+    private struct TargetTextures {
         let width: Int
         let height: Int
-        let light: any MTLTexture
-        let rays: any MTLTexture
+        var light: (any MTLTexture)?
+        var rays: (any MTLTexture)?
+        var sparks: (any MTLTexture)?
     }
 
     public let device: any MTLDevice
@@ -313,17 +362,26 @@ public final class Renderer {
     private let sampler: any MTLSamplerState
     private let lightPipeline: any MTLRenderPipelineState
     private let rayPipeline: any MTLRenderPipelineState
+    private let sparkPipeline: any MTLRenderPipelineState
     private var pipelines: [MTLPixelFormat: any MTLRenderPipelineState] = [:]
     private var distanceField: (any MTLTexture)?
-    /// The half-resolution textures, the most recently drawn size last.
-    private var rayTargets: [RayTargets] = []
+    /// The textures of each target size drawn with rays or sparks, the most recently drawn size last.
+    private var targets: [TargetTextures] = []
+    private let sparkBuffers = SparkBufferPool()
 
     /// Whether the distance field has arrived; until it has, frames are black.
     public var hasDistanceField: Bool { distanceField != nil }
 
     /// How many target sizes the renderer holds half-resolution textures for, at most
     /// `rayTargetSizeLimit`.
-    public var rayTargetSizeCount: Int { rayTargets.count }
+    public var rayTargetSizeCount: Int { targets.count { $0.rays != nil } }
+
+    /// How many target sizes the renderer holds a spark texture for, at most `rayTargetSizeLimit`.
+    public var sparkTargetSizeCount: Int { targets.count { $0.sparks != nil } }
+
+    /// How many buffers the renderer has made for the sparks: as many as there have been frames with
+    /// sparks in flight at once.
+    public private(set) var sparkBufferCount = 0
 
     /// Uses an already compiled library, so callers that compile it themselves do not compile twice.
     public init(device: any MTLDevice, library: any MTLLibrary, geometry: ArtGeometry = EyeArt.geometry) throws {
@@ -350,6 +408,7 @@ public final class Renderer {
         self.sampler = sampler
         lightPipeline = try Self.makeLightPipeline(device: device, library: library)
         rayPipeline = try Self.makeRayPipeline(device: device, library: library)
+        sparkPipeline = try Self.makeSparkPipeline(device: device, library: library)
     }
 
     /// Compiles the bundled shader sources.
@@ -431,17 +490,37 @@ public final class Renderer {
         )
     }
 
-    /// A pipeline of the full-screen vertex stage and the fragment function named `fragment`,
-    /// drawing into `pixelFormat`.
+    /// Builds the spark pass's pipeline without a renderer, for callers off the main actor. Its
+    /// blending adds each spark's light to what is there, both factors one, so the sparks sum.
+    public nonisolated static func makeSparkPipeline(
+        device: any MTLDevice,
+        library: any MTLLibrary
+    ) throws -> any MTLRenderPipelineState {
+        try makePipeline(
+            device: device,
+            library: library,
+            vertex: sparkVertexFunctionName,
+            fragment: sparkFragmentFunctionName,
+            label: "Sparks",
+            pixelFormat: sparkPixelFormat,
+            additive: true
+        )
+    }
+
+    /// A pipeline of the vertex function named `vertex`, the full-screen one unless given, and the
+    /// fragment function named `fragment`, drawing into `pixelFormat`, with additive blending if
+    /// `additive`.
     private nonisolated static func makePipeline(
         device: any MTLDevice,
         library: any MTLLibrary,
+        vertex vertexName: String = vertexFunctionName,
         fragment fragmentName: String,
         label: String,
-        pixelFormat: MTLPixelFormat
+        pixelFormat: MTLPixelFormat,
+        additive: Bool = false
     ) throws -> any MTLRenderPipelineState {
-        guard let vertex = library.makeFunction(name: vertexFunctionName) else {
-            throw RendererError.missingFunction(vertexFunctionName)
+        guard let vertex = library.makeFunction(name: vertexName) else {
+            throw RendererError.missingFunction(vertexName)
         }
         guard let fragment = library.makeFunction(name: fragmentName) else {
             throw RendererError.missingFunction(fragmentName)
@@ -450,39 +529,106 @@ public final class Renderer {
         descriptor.label = label
         descriptor.vertexFunction = vertex
         descriptor.fragmentFunction = fragment
-        descriptor.colorAttachments[0].pixelFormat = pixelFormat
+        let attachment = descriptor.colorAttachments[0]!
+        attachment.pixelFormat = pixelFormat
+        if additive {
+            attachment.isBlendingEnabled = true
+            attachment.rgbBlendOperation = .add
+            attachment.alphaBlendOperation = .add
+            attachment.sourceRGBBlendFactor = .one
+            attachment.sourceAlphaBlendFactor = .one
+            attachment.destinationRGBBlendFactor = .one
+            attachment.destinationAlphaBlendFactor = .one
+        }
         return try device.makeRenderPipelineState(descriptor: descriptor)
     }
 
+    /// The index of the textures entry for a target of `width` x `height`, made empty if there is
+    /// none and marked as the most recently drawn size: the last. Making one beyond
+    /// `rayTargetSizeLimit` drops the least recently drawn size, textures and all.
+    private func targetIndex(width: Int, height: Int) -> Int {
+        if let index = targets.firstIndex(where: { $0.width == width && $0.height == height }) {
+            targets.append(targets.remove(at: index))
+        } else {
+            if targets.count >= Self.rayTargetSizeLimit {
+                targets.removeFirst(targets.count - Self.rayTargetSizeLimit + 1)
+            }
+            targets.append(TargetTextures(width: width, height: height))
+        }
+        return targets.count - 1
+    }
+
+    /// A one-channel texture of `width` x `height` that the passes draw into and read from. It stays
+    /// on the GPU: only the passes write and read it.
+    private func makePassTexture(
+        _ label: String,
+        pixelFormat: MTLPixelFormat,
+        width: Int,
+        height: Int,
+        error: RendererError
+    ) throws -> any MTLTexture {
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: pixelFormat, width: width, height: height, mipmapped: false
+        )
+        descriptor.usage = [.renderTarget, .shaderRead]
+        descriptor.storageMode = .private
+        guard let texture = device.makeTexture(descriptor: descriptor) else {
+            throw error
+        }
+        texture.label = "\(label) \(width) x \(height)"
+        return texture
+    }
+
     /// The half-resolution textures for a target of `width` x `height`, made on first use and kept,
-    /// marked as the most recently drawn size. Half resolution rounds up, so every drawable pixel
-    /// has a texel to read. The textures stay on the GPU: only the passes write and read them.
-    private func halfResolutionTargets(width: Int, height: Int) throws -> RayTargets {
-        if let index = rayTargets.firstIndex(where: { $0.width == width && $0.height == height }) {
-            let targets = rayTargets.remove(at: index)
-            rayTargets.append(targets)
-            return targets
+    /// the size marked as the most recently drawn. Half resolution rounds up, so every drawable pixel
+    /// has a texel to read.
+    private func halfResolutionTargets(width: Int, height: Int) throws -> (light: any MTLTexture, rays: any MTLTexture) {
+        let index = targetIndex(width: width, height: height)
+        if let light = targets[index].light, let rays = targets[index].rays {
+            return (light, rays)
         }
         let halfWidth = (width + 1) / 2
         let halfHeight = (height + 1) / 2
         func makeTexture(_ label: String) throws -> any MTLTexture {
-            let descriptor = MTLTextureDescriptor.texture2DDescriptor(
-                pixelFormat: Self.rayPixelFormat, width: halfWidth, height: halfHeight, mipmapped: false
+            try makePassTexture(
+                label, pixelFormat: Self.rayPixelFormat, width: halfWidth, height: halfHeight,
+                error: .noRayTexture(width: halfWidth, height: halfHeight)
             )
-            descriptor.usage = [.renderTarget, .shaderRead]
-            descriptor.storageMode = .private
-            guard let texture = device.makeTexture(descriptor: descriptor) else {
-                throw RendererError.noRayTexture(width: halfWidth, height: halfHeight)
-            }
-            texture.label = "\(label) \(halfWidth) x \(halfHeight)"
-            return texture
         }
-        let targets = try RayTargets(width: width, height: height, light: makeTexture("Light"), rays: makeTexture("Rays"))
-        if rayTargets.count >= Self.rayTargetSizeLimit {
-            rayTargets.removeFirst(rayTargets.count - Self.rayTargetSizeLimit + 1)
+        let light = try makeTexture("Light")
+        let rays = try makeTexture("Rays")
+        targets[index].light = light
+        targets[index].rays = rays
+        return (light, rays)
+    }
+
+    /// The spark texture for a target of `width` x `height`, the target's own size, made on first use
+    /// and kept, the size marked as the most recently drawn.
+    private func sparkTarget(width: Int, height: Int) throws -> any MTLTexture {
+        let index = targetIndex(width: width, height: height)
+        if let sparks = targets[index].sparks {
+            return sparks
         }
-        rayTargets.append(targets)
-        return targets
+        let sparks = try makePassTexture(
+            "Sparks", pixelFormat: Self.sparkPixelFormat, width: width, height: height,
+            error: .noSparkTexture(width: width, height: height)
+        )
+        targets[index].sparks = sparks
+        return sparks
+    }
+
+    /// A buffer for the sparks of one frame: a free one from the pool, or a new one.
+    private func takeSparkBuffer() throws -> SparkBufferPool.Buffer {
+        if let buffer = sparkBuffers.take() {
+            return buffer
+        }
+        let length = ParticleSystem.hardCap * MemoryLayout<Spark>.stride
+        guard let buffer = device.makeBuffer(length: length, options: .storageModeShared) else {
+            throw RendererError.noSparkBuffer
+        }
+        buffer.label = "Sparks"
+        sparkBufferCount += 1
+        return SparkBufferPool.Buffer(buffer: buffer)
     }
 
     /// Encodes a full-screen pass of `pipeline` into `target`, reading `source` at texture 0. Every
@@ -511,12 +657,39 @@ public final class Renderer {
         encoder.endEncoding()
     }
 
+    /// Encodes the spark pass: the first `count` sparks of `buffer` summed into `target`, cleared to 0
+    /// first. One instanced draw, a quad of four vertices per spark.
+    private func encodeSparkPass(
+        uniforms: inout SceneUniforms,
+        buffer: any MTLBuffer,
+        count: Int,
+        into target: any MTLTexture,
+        commandBuffer: any MTLCommandBuffer
+    ) throws {
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = target
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        pass.colorAttachments[0].storeAction = .store
+        guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else {
+            throw RendererError.noRenderEncoder
+        }
+        encoder.label = "Sparks"
+        encoder.setRenderPipelineState(sparkPipeline)
+        encoder.setVertexBytes(&uniforms, length: MemoryLayout<SceneUniforms>.stride, index: 0)
+        encoder.setVertexBuffer(buffer, offset: 0, index: 1)
+        encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: count)
+        encoder.endEncoding()
+    }
+
     /// Encodes one frame of `scene` into `texture`.
     ///
     /// With rays, and the distance field, the light pass and the ray pass go first, into the
-    /// half-resolution textures kept for the target's size; without, only the composite pass is
-    /// encoded. The composite pass clears to opaque black, so a frame without the distance field is
-    /// black. Returns the command buffer uncommitted, so the caller can present a drawable and commit.
+    /// half-resolution textures kept for the target's size; with sparks, and the field, the spark pass
+    /// follows, into the spark texture kept for it, from a buffer the sparks are copied into, at most
+    /// `ParticleSystem.hardCap` of them. The composite pass clears to opaque black, so a frame without
+    /// the distance field is black. Returns the command buffer uncommitted, so the caller can present
+    /// a drawable and commit; the spark buffer goes back to the pool when the command buffer completes.
     public func encodeFrame(scene: SceneState, into texture: any MTLTexture) throws -> any MTLCommandBuffer {
         let pipeline = try preparePipeline(for: texture.pixelFormat)
         guard let commandBuffer = commandQueue.makeCommandBuffer() else {
@@ -531,6 +704,46 @@ public final class Renderer {
             height: texture.height,
             ditherStep: Self.ditherStep(for: texture.pixelFormat)
         )
+        let sparkCount = uniforms.sparkStrength > 0 ? min(scene.sparks.count, ParticleSystem.hardCap) : 0
+        let sparkBuffer = distanceField != nil && sparkCount > 0 ? try takeSparkBuffer() : nil
+        do {
+            try encodePasses(
+                uniforms: &uniforms,
+                sparks: scene.sparks,
+                sparkCount: sparkCount,
+                sparkBuffer: sparkBuffer?.buffer,
+                pipeline: pipeline,
+                into: texture,
+                commandBuffer: commandBuffer
+            )
+        } catch {
+            // The command buffer is dropped uncommitted, so no frame reads the buffer.
+            if let sparkBuffer {
+                sparkBuffers.giveBack(sparkBuffer)
+            }
+            throw error
+        }
+        if let sparkBuffer {
+            let pool = sparkBuffers
+            commandBuffer.addCompletedHandler { _ in
+                pool.giveBack(sparkBuffer)
+            }
+        }
+        return commandBuffer
+    }
+
+    /// Encodes the passes of one frame into `commandBuffer`: those of the rays and the sparks the
+    /// uniforms ask for, then the composite pass into `texture`. With `sparkBuffer`, the first
+    /// `sparkCount` of `sparks` are copied into it and drawn.
+    private func encodePasses(
+        uniforms: inout SceneUniforms,
+        sparks: [Spark],
+        sparkCount: Int,
+        sparkBuffer: (any MTLBuffer)?,
+        pipeline: any MTLRenderPipelineState,
+        into texture: any MTLTexture,
+        commandBuffer: any MTLCommandBuffer
+    ) throws {
         var rays: (any MTLTexture)?
         if let distanceField, uniforms.rayStrength > 0, uniforms.rayLength > 0 {
             let targets = try halfResolutionTargets(width: texture.width, height: texture.height)
@@ -543,6 +756,20 @@ public final class Renderer {
                 source: targets.light, into: targets.rays, commandBuffer: commandBuffer
             )
             rays = targets.rays
+        }
+
+        var sparkTexture: (any MTLTexture)?
+        if let sparkBuffer {
+            let target = try sparkTarget(width: texture.width, height: texture.height)
+            sparks.withUnsafeBytes { bytes in
+                sparkBuffer.contents().copyMemory(
+                    from: bytes.baseAddress!, byteCount: sparkCount * MemoryLayout<Spark>.stride
+                )
+            }
+            try encodeSparkPass(
+                uniforms: &uniforms, buffer: sparkBuffer, count: sparkCount, into: target, commandBuffer: commandBuffer
+            )
+            sparkTexture = target
         }
 
         let pass = MTLRenderPassDescriptor()
@@ -559,14 +786,14 @@ public final class Renderer {
             encoder.setRenderPipelineState(pipeline)
             encoder.setFragmentBytes(&uniforms, length: MemoryLayout<SceneUniforms>.stride, index: 0)
             encoder.setFragmentTexture(distanceField, index: 0)
-            // Without rays the shader does not read texture 1; the field stands in for it, so that
-            // every texture the function declares is bound.
+            // Without rays or sparks the shader does not read texture 1 or 2; the field stands in for
+            // them, so that every texture the function declares is bound.
             encoder.setFragmentTexture(rays ?? distanceField, index: 1)
+            encoder.setFragmentTexture(sparkTexture ?? distanceField, index: 2)
             encoder.setFragmentSamplerState(sampler, index: 0)
             // One triangle covering the viewport, generated in the vertex shader.
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         }
         encoder.endEncoding()
-        return commandBuffer
     }
 }

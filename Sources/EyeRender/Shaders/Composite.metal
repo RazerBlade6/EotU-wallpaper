@@ -1,19 +1,26 @@
-// The composite pass: the eye, its glow and its rays drawn into the drawable.
+// The composite pass: the eye, its glow, its rays and the sparks drawn into the drawable.
 // Joined last, after the files whose uniforms and helpers it uses.
 
-// Black, plus the glow and the rays, plus the eye in one colour, its edge anti-aliased from the
-// distance field. The particles come in a later step.
+// Black, plus the glow, the rays and the sparks, plus the eye in one colour, its edge anti-aliased from
+// the distance field.
 //
-// In linear light the eye is drawn over the glow and the rays: colour * coverage + (1 - coverage) *
-// glowColour * (G + rays), with G the glow's level, so the eye's own colour is unchanged where it
-// covers the pixel and the light around it, in the glow's colour, shows only where it does not. The
-// pixel centre's position is warped once, and one tap there serves the coverage, the glow and the rays.
+// In linear light the eye is drawn over the glow, the rays and the sparks: colour * coverage +
+// (1 - coverage) * glowColour * (G + rays + sparks), with G the glow's level, so the eye's own colour
+// is unchanged where it covers the pixel and the light around it, in the glow's colour, shows only
+// where it does not. The pixel centre's position is warped once, and one tap there serves the
+// coverage, the glow, the rays and the sparks.
 //
 // The rays are the ray pass's light, read from its half-resolution texture with linear filtering,
 // times their strength. Like the glow they are masked off in the hole, and like the haze they build
 // up over their onset moving away from the eye's edge, so the narrow gaps of the pattern and the eye's
 // outline stay dark and the eye keeps its contrast. Without rays the texture is not read, and the
 // pixel is what it was before there were rays.
+//
+// The sparks are the spark pass's light, read from its full-resolution texture at the pixel's own
+// texel, times their strength, and masked off in the hole like the glow. They are not warped, as they
+// are not part of the eye, but the hole's mask is taken where the eye is read, so the sparks never
+// light the hole however the eye is bent. Without sparks the texture is not read, and the pixel is
+// what it was before there were sparks.
 //
 // The result passes through the soft shoulder, is encoded once, and is dithered by up to half a code
 // value either way (PLAN 4.12, "Banding"): the same offset in all three channels, so the dither adds
@@ -22,6 +29,7 @@ fragment float4 composite_fragment(FullscreenVertexOut in [[stage_in]],
                                    constant SceneUniforms &uniforms [[buffer(0)]],
                                    texture2d<float> field [[texture(0)]],
                                    texture2d<float> rays [[texture(1)]],
+                                   texture2d<float> sparks [[texture(2)]],
                                    sampler fieldSampler [[sampler(0)]]) {
     float2 pixel = in.position.xy;
     float2 p = warp(scene_position(pixel, uniforms), uniforms);
@@ -36,6 +44,10 @@ fragment float4 composite_fragment(FullscreenVertexOut in [[stage_in]],
         float2 at = pixel * (0.5 / float2(rays.get_width(), rays.get_height()));
         float gathered = rays.sample(fieldSampler, at).r;
         light += uniforms.rayStrength * gathered * hole_mask(eye_radius(p, uniforms), uniforms) * rise;
+    }
+    if (uniforms.sparkStrength > 0.0) {
+        float summed = sparks.read(uint2(pixel)).r;
+        light += uniforms.sparkStrength * summed * hole_mask(eye_radius(p, uniforms), uniforms);
     }
     float3 rgb = uniforms.colour.rgb * coverage + (1.0 - coverage) * uniforms.glowColour.rgb * light;
     float3 encoded = encode_colour(shoulder(rgb));

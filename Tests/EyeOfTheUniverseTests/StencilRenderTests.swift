@@ -479,7 +479,7 @@ private func checkBulgingEye(width: Int, height: Int) throws -> StencilFrame {
 @MainActor
 private func checkRays(_ scene: SceneState, width: Int, height: Int) throws -> (uncovered: Double, covered: Double) {
     let rendered = try renderStencil(scene, width: width, height: height)
-    let reference = ReferenceCoverage(field: rendered.field, uniforms: rendered.uniforms)
+    let reference = ReferenceCoverage(field: rendered.field, uniforms: rendered.uniforms, sparks: scene.sparks)
     return rendered.worstBrightnessDifferences(from: reference)
 }
 
@@ -520,4 +520,62 @@ private func checkRays(_ scene: SceneState, width: Int, height: Int) throws -> (
     scene.rayLength = 0.5
     let rendered = try renderStencil(scene, width: 1600, height: 1000)
     try rendered.frame.dumpIfRequested(as: "m4.6-rays-1600x1000.png")
+}
+
+// MARK: - Sparks
+
+/// The eye at rest, rays and all, with the sparks of `ParticleSystem(seed: 1)` after a burst of 400
+/// and 90 steps of 1/60 s at a flow speed of 0.6 and an emission rate of 200.
+private let restWithSparks: SceneState = {
+    var system = ParticleSystem(seed: 1)
+    system.burst(400)
+    for _ in 0 ..< 90 {
+        system.advance(by: 1.0 / 60, flowSpeed: 0.6, emissionRate: 200)
+    }
+    var scene = SceneState.rest
+    scene.sparks = system.sparks()
+    return scene
+}()
+
+@MainActor
+@Test func sparksAroundTheRestingEyeMatchTheReferenceAndLeaveTheCentreBlack() throws {
+    // Within 0.01 where the reference has no coverage at all, and within 0.03 elsewhere.
+    #expect(restWithSparks.sparkStrength == 1.5)
+    let rendered = try renderStencil(restWithSparks, width: 720, height: 450)
+    let reference = ReferenceCoverage(field: rendered.field, uniforms: rendered.uniforms, sparks: restWithSparks.sparks)
+    let worst = rendered.worstBrightnessDifferences(from: reference)
+    #expect(worst.uncovered <= 0.01, "off the reference by up to \(worst.uncovered) where it has no coverage")
+    #expect(worst.covered <= 0.03, "off the reference by up to \(worst.covered) elsewhere")
+
+    // The centre stays black, as checkBlackCentre measures it: every pixel within 0.9 hole radii.
+    let centre = SIMD2(Double(rendered.width), Double(rendered.height)) / 2
+    let reach = 0.9 * Double(EyeArt.holeRadius) * rendered.scale
+    var inHole = 0
+    var notBlackInHole = 0
+    for y in 0 ..< rendered.height {
+        for x in 0 ..< rendered.width {
+            let offset = SIMD2(Double(x) + 0.5, Double(y) + 0.5) - centre
+            guard (offset * offset).sum().squareRoot() <= reach else { continue }
+            inHole += 1
+            if !rendered.frame[x, y].isBlack { notBlackInHole += 1 }
+        }
+    }
+    #expect(inHole > 0)
+    #expect(notBlackInHole == 0, "\(notBlackInHole) of \(inHole) pixels in the hole are not black")
+}
+
+/// The demo animation's last scene after six seconds of frames at 60 a second, for looking at by eye.
+/// Rendered only when frames are being dumped, and not compared with the reference.
+@MainActor
+@Test func dumpTheSparks() throws {
+    guard let path = ProcessInfo.processInfo.environment[RenderedFrame.dumpVariable], !path.isEmpty else { return }
+    let animation = DemoAnimation()
+    var scene = SceneState.rest
+    for frame in 0 ... 360 {
+        scene = animation.scene(at: Double(frame) / 60)
+    }
+    for (width, height) in [(1600, 1000), (3600, 2338)] {
+        let rendered = try renderStencil(scene, width: width, height: height)
+        try rendered.frame.dumpIfRequested(as: "m4.7-sparks-\(width)x\(height).png")
+    }
 }

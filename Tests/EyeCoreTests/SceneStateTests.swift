@@ -80,3 +80,12 @@ import Testing
     #expect(SceneState.rest.rayLength == 0.3)
     #expect(SceneState.rest.rayOnset == 0.03)
 }
+
+@Test func sceneWithoutSparksHasNone() {
+    let scene = SceneState(eyeScale: 0.5, colour: SIMD3(1, 1, 1))
+    #expect(scene.sparks.isEmpty)
+    #expect(scene.sparkStrength == 0)
+    // The rest pose has no particles, and the strength sparks are drawn at when there are some.
+    #expect(SceneState.rest.sparks.isEmpty)
+    #expect(SceneState.rest.sparkStrength == 1.5)
+}

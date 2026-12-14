@@ -117,3 +117,79 @@ import Testing
         #expect(scene.rayOnset == SceneState.rest.rayOnset)
     }
 }
+
+// MARK: - The demo animation
+
+@MainActor
+@Test func demoAnimationKeepsAStreamOfSparks() {
+    let animation = DemoAnimation()
+    var most = 0
+    for frame in 0 ... 300 {
+        _ = animation.scene(at: Double(frame) / 60)
+        most = max(most, animation.particleCount)
+    }
+    #expect(most <= 4096)
+    #expect(animation.particleCount >= 200 && animation.particleCount <= 1040, "\(animation.particleCount) sparks")
+}
+
+@MainActor
+@Test func demoAnimationIsTheDemoSceneWithSparks() {
+    let first = DemoAnimation(seed: 5)
+    let second = DemoAnimation(seed: 5)
+    var unequal = 0
+    var notTheDemo = 0
+    for frame in 0 ... 300 {
+        let seconds = Double(frame) / 60
+        let scene = first.scene(at: seconds)
+        if second.scene(at: seconds) != scene { unequal += 1 }
+        var bare = scene
+        bare.sparks = []
+        if bare != DemoScene.scene(at: seconds) { notTheDemo += 1 }
+    }
+    #expect(unequal == 0, "\(unequal) scenes differ")
+    #expect(notTheDemo == 0, "\(notTheDemo) scenes are not the demo scene with sparks")
+    #expect(DemoScene.scene(at: 1).sparkStrength == SceneState.rest.sparkStrength)
+}
+
+@MainActor
+@Test func demoAnimationNeverStepsBackwardsOrTooFar() {
+    /// An animation called every 1/60 s up to 0.75 s, within the second ring's interval.
+    func history() -> DemoAnimation {
+        let animation = DemoAnimation(seed: 3)
+        for frame in 0 ... 45 {
+            _ = animation.scene(at: Double(frame) / 60)
+        }
+        return animation
+    }
+    let last = 45.0 / 60
+
+    // An earlier time changes no spark.
+    let backwards = history()
+    let before = backwards.scene(at: last).sparks
+    #expect(!before.isEmpty)
+    #expect(backwards.scene(at: last - 0.3).sparks == before)
+
+    // Ten seconds on moves the sparks no further than a tenth of a second on. Both start from the
+    // same sparks, which keep their places in storage: none is near enough the reach to die, and a
+    // burst or emission only adds sparks after them.
+    let short = history()
+    let long = history()
+    let start = short.scene(at: last).sparks
+    #expect(long.scene(at: last).sparks == start)
+    let shortSparks = short.scene(at: last + 0.1).sparks
+    let longSparks = long.scene(at: last + 10).sparks
+    #expect(shortSparks.count >= start.count && longSparks.count >= start.count)
+    var further = 0
+    var longest: Float = 0
+    for index in start.indices {
+        func moved(_ sparks: [Spark]) -> Float {
+            let offset = sparks[index].head - start[index].head
+            return (offset * offset).sum().squareRoot()
+        }
+        longest = max(longest, moved(longSparks))
+        if moved(longSparks) > moved(shortSparks) + 1e-6 { further += 1 }
+    }
+    #expect(further == 0, "\(further) of \(start.count) sparks moved further")
+    // The fastest spark at the fastest flow, for the longest step.
+    #expect(longest <= 1.4 * 0.8 * 0.1 + 1e-5, "a spark moved \(longest)")
+}

@@ -1,0 +1,83 @@
+// The spark pass: the sparks summed into a full-resolution r16Float texture, which the composite pass
+// adds to the light. Joined after Rays.metal, and the files before it, whose uniforms it uses.
+
+// One spark as the CPU hands it over. Must match Spark in EyeCore's Spark.swift: float2 is
+// 8-byte aligned, so the offsets are 0, 8, 16 and 20, and the struct is 24 bytes, a multiple of 8.
+struct Spark {
+    float2 head;        // the streak's leading end, in scene units
+    float2 tail;        // where the streak starts, in scene units
+    float size;         // the distance from the centre line at which the light falls to 1/e, in scene units
+    float brightness;   // 0 to 1
+};
+
+// The smallest a spark is drawn, in pixels: a spark any narrower would fall between pixel centres and
+// flicker as it moves. A shader constant, as it sets how a spark is drawn rather than how it looks.
+constant float sparkSmallestSigma = 0.8;
+
+// How far a spark's quad reaches beyond its segment, in multiples of sigma: its light is taken down to
+// exactly 0 there, so nothing is cut off at the quad's edge.
+constant float sparkReach = 3.0;
+
+struct SparkVertexOut {
+    float4 position [[position]];
+    // Pixels, y down, as in.position.xy has them.
+    float2 head [[flat]];
+    float2 tail [[flat]];
+    float sigma [[flat]];
+    float brightness [[flat]];
+};
+
+// One corner of spark `instanceID`'s quad: the segment from its tail to its head, both mapped to pixels
+// as scene_position's inverse, widened by sparkReach sigma on every side along the segment's direction
+// ((1, 0) when the segment is shorter than 1e-4 pixels). Drawn as a triangle strip of four vertices:
+// the tail's two corners, then the head's.
+//
+// sigma is the spark's size in pixels, but no less than sparkSmallestSigma. A spark drawn wider than it
+// is would gather more light than it has, so its brightness is scaled down by the same factor; a spark
+// with no size is not drawn at all.
+vertex SparkVertexOut spark_vertex(uint vertexID [[vertex_id]],
+                                   uint instanceID [[instance_id]],
+                                   constant SceneUniforms &uniforms [[buffer(0)]],
+                                   const device Spark *sparks [[buffer(1)]]) {
+    Spark spark = sparks[instanceID];
+    float2 centre = 0.5 * uniforms.resolution;
+    float ppu = uniforms.pixelsPerUnit;
+    float2 head = centre + float2(spark.head.x, -spark.head.y) * ppu;
+    float2 tail = centre + float2(spark.tail.x, -spark.tail.y) * ppu;
+    float width = spark.size * ppu;
+    float sigma = max(width, sparkSmallestSigma);
+    float brightness = spark.size > 0.0 ? spark.brightness * min(width / sigma, 1.0) : 0.0;
+
+    float2 segment = head - tail;
+    float span = length(segment);
+    float2 along = span >= 1e-4 ? segment / span : float2(1.0, 0.0);
+    float2 across = float2(-along.y, along.x);
+    float reach = sparkReach * sigma;
+    float2 corner = (vertexID & 2) != 0 ? head + along * reach : tail - along * reach;
+    corner += ((vertexID & 1) != 0 ? reach : -reach) * across;
+
+    SparkVertexOut out;
+    // Pixels to clip space: x from -1 at the left to 1 at the right, y from 1 at the top to -1 at the
+    // bottom.
+    out.position = float4(2.0 * corner.x / uniforms.resolution.x - 1.0, 1.0 - 2.0 * corner.y / uniforms.resolution.y, 0.0, 1.0);
+    out.head = head;
+    out.tail = tail;
+    out.sigma = sigma;
+    out.brightness = brightness;
+    return out;
+}
+
+// A spark's light at a pixel centre P: B max(exp(-(d / sigma)^2) - exp(-9), 0) / (1 - exp(-9)), with d
+// the distance from P to the segment and B the spark's brightness as the vertex stage scaled it. The
+// Gaussian is lowered by its value at sparkReach sigma and rescaled to keep its peak, so it reaches
+// exactly 0 at the quad's edge. Summed over the sparks by additive blending.
+fragment float spark_fragment(SparkVertexOut in [[stage_in]]) {
+    float2 p = in.position.xy;
+    float2 segment = in.head - in.tail;
+    float lengthSquared = dot(segment, segment);
+    float t = lengthSquared > 0.0 ? saturate(dot(p - in.tail, segment) / lengthSquared) : 0.0;
+    float d = length(p - (in.tail + t * segment));
+    float x = d / in.sigma;
+    float edge = exp(-sparkReach * sparkReach);
+    return in.brightness * max(exp(-x * x) - edge, 0.0) / (1.0 - edge);
+}

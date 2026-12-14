@@ -59,3 +59,13 @@ private struct LoaderFailure: Error {}
 private func stencilCoverage(width: Int) -> [UInt8] {
     (0 ..< width * EyeArt.height).map { $0 % width < width / 2 ? 255 : 0 }
 }
+
+@Test func selfTestFailsWhenTheSparkPipelineCannotBeBuilt() throws {
+    // Every file but the spark pass's: the rest compiles and the other pipelines build, so only the
+    // spark pass's pipeline can fail.
+    let directory = try #require(ShaderLibrary.sourceDirectory)
+    let source = try ShaderLibrary.sourceFiles.filter { $0 != "Sparks.metal" }.map { name in
+        try String(contentsOf: directory.appending(path: name, directoryHint: .notDirectory), encoding: .utf8)
+    }.joined(separator: "\n")
+    #expect(SelfTest.run(loadSource: { source }) == 1)
+}
