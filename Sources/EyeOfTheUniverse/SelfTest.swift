@@ -4,7 +4,7 @@ import Foundation
 import Metal
 
 enum SelfTest {
-    /// Compiles the bundled shaders and builds the test pattern pipeline for the drawable format,
+    /// Compiles the bundled shaders and builds the composite pipeline for the drawable format,
     /// then makes the distance field texture from the stencil. Returns the process exit status:
     /// 0 if every step succeeded, 1 if not.
     ///
@@ -29,19 +29,16 @@ enum SelfTest {
                 return fail("the compiled shader library has no functions")
             }
             // Outside the timed section: the printed time is the compilation alone.
-            _ = try TestPatternRenderer.makePipeline(device: device, library: library, pixelFormat: MetalView.pixelFormat)
+            _ = try Renderer.makePipeline(device: device, library: library, pixelFormat: MetalView.pixelFormat)
 
-            let decodeStart = clock.now
-            let mask = try EyeStencil.validate(loadStencil())
-            let transformStart = clock.now
-            let field = DistanceField(mask: mask)
+            // The same build the app runs at launch, which times the decode and the transform itself.
+            let stencil = try EyeStencil.makeField(loadMask: loadStencil)
             let textureStart = clock.now
-            _ = try DistanceFieldTexture.make(from: field, device: device)
-            let end = clock.now
+            _ = try DistanceFieldTexture.make(from: stencil.field, device: device)
+            let texture = textureStart.duration(to: clock.now)
 
-            let decode = decodeStart.duration(to: transformStart)
-            let transform = transformStart.duration(to: textureStart)
-            let texture = textureStart.duration(to: end)
+            let decode = stencil.decode
+            let transform = stencil.transform
             print(
                 "selftest: passed (shaders compiled in \(milliseconds(compiled)) ms; "
                     + "distance field made in \(milliseconds(decode + transform + texture)) ms: "
@@ -52,7 +49,7 @@ enum SelfTest {
         } catch {
             return fail(
                 (error as? ShaderLibraryError)?.description
-                    ?? (error as? TestPatternRendererError)?.description
+                    ?? (error as? RendererError)?.description
                     ?? (error as? AlphaMaskError)?.description
                     ?? (error as? EyeStencilError)?.description
                     ?? (error as? DistanceFieldTextureError)?.description

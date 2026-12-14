@@ -48,3 +48,32 @@ enum EyeStencil {
         return mask
     }
 }
+
+/// The stencil's distance field, with how long the two steps that made it took.
+struct StencilField: Sendable {
+    let field: DistanceField
+    /// Loading and checking the mask.
+    let decode: Duration
+    /// Computing the field from it.
+    let transform: Duration
+}
+
+extension EyeStencil {
+    /// Loads the mask with `loadMask`, checks it with `validate`, and makes its distance field.
+    ///
+    /// Synchronous and safe to call from any thread: the self-test runs it in place and the app runs
+    /// it off the main thread at launch, so both build the field the same way.
+    static func makeField(loadMask: () throws -> AlphaMask = EyeStencil.loadMask) throws -> StencilField {
+        let clock = ContinuousClock()
+        let decodeStart = clock.now
+        let mask = try validate(loadMask())
+        let transformStart = clock.now
+        let field = DistanceField(mask: mask)
+        let end = clock.now
+        return StencilField(
+            field: field,
+            decode: decodeStart.duration(to: transformStart),
+            transform: transformStart.duration(to: end)
+        )
+    }
+}

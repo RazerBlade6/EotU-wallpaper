@@ -15,4 +15,11 @@ public enum EyeArt {
     /// The radius of the central hole, in source pixels: the distance from `centre` to the nearest
     /// part of the eye. Checked by the same test.
     public static let holeRadius: Float = 69
+
+    /// The distance from `centre` to the furthest covered point of the artwork, the tip of the longest
+    /// spike, in source pixels. The eye's scale is measured to it.
+    public static let radius: Float = 930
+
+    /// The stencil's size, centre and radius, as the renderer takes them.
+    public static let geometry = ArtGeometry(width: width, height: height, centre: centre, radius: radius)
 }

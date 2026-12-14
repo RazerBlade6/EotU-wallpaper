@@ -18,8 +18,8 @@ private struct LoaderFailure: Error {}
     #expect(SelfTest.run(loadSource: { throw LoaderFailure() }) == 1)
 }
 
-@Test func selfTestFailsWhenTheTestPatternPipelineCannotBeBuilt() throws {
-    // Compiles, but has no test_pattern_fragment, so only the pipeline step can fail.
+@Test func selfTestFailsWhenTheCompositePipelineCannotBeBuilt() throws {
+    // Compiles, but has no composite_fragment, so only the pipeline step can fail.
     let directory = try #require(ShaderLibrary.sourceDirectory)
     let fullscreenOnly = try String(
         contentsOf: directory.appending(path: "Fullscreen.metal", directoryHint: .notDirectory),

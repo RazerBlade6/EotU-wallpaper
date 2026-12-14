@@ -9,10 +9,10 @@ import Testing
 // The tests down to the suspension section put no view in a window, so they start no display link.
 
 @MainActor
-private func makeView() throws -> (MetalView, TestPatternRenderer) {
+private func makeView() throws -> (MetalView, Renderer) {
     let device = try #require(MTLCreateSystemDefaultDevice())
-    let renderer = try TestPatternRenderer(device: device)
-    return (MetalView(displayID: 7, renderer: renderer), renderer)
+    let renderer = try Renderer(device: device)
+    return (MetalView(displayID: 7, renderer: renderer, scene: { .rest }), renderer)
 }
 
 @MainActor

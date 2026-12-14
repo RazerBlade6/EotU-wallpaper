@@ -5,7 +5,8 @@ import Metal
 import QuartzCore
 import os
 
-/// A desktop window's content: a `CAMetalLayer` drawn once per display-link callback, at 60 fps.
+/// A window's content: a `CAMetalLayer` drawn once per display-link callback, at 60 fps, from the scene
+/// as it is at that moment.
 @MainActor
 final class MetalView: NSView {
     /// The drawable format. Fixed rather than probed: 10-bit keeps dark gradients from banding (PLAN 4.12).
@@ -16,11 +17,9 @@ final class MetalView: NSView {
 
     private static let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "render")
 
-    /// The first callback's timestamp, shared so that every display shows the same instant.
-    private static var startTimestamp: Double?
-
     let displayID: CGDirectDisplayID
-    private let renderer: TestPatternRenderer
+    private let renderer: Renderer
+    private let scene: @MainActor () -> SceneState
     private let printsStats: Bool
 
     private var displayLink: CADisplayLink?
@@ -52,10 +51,16 @@ final class MetalView: NSView {
     /// Whether the display link is paused, or `nil` when there is none. For tests.
     var isDisplayLinkPaused: Bool? { displayLink?.isPaused }
 
-    /// `printsStats` turns on the once-a-second line on standard output.
-    init(displayID: CGDirectDisplayID, renderer: TestPatternRenderer, printsStats: Bool = false) {
+    /// `scene` is read once per frame. `printsStats` turns on the once-a-second line on standard output.
+    init(
+        displayID: CGDirectDisplayID,
+        renderer: Renderer,
+        scene: @escaping @MainActor () -> SceneState,
+        printsStats: Bool = false
+    ) {
         self.displayID = displayID
         self.renderer = renderer
+        self.scene = scene
         self.printsStats = printsStats
         super.init(frame: .zero)
         wantsLayer = true
@@ -172,12 +177,9 @@ final class MetalView: NSView {
         callbacks.record(timestamp)
         defer { printStatsIfDue(at: timestamp) }
 
-        let start = Self.startTimestamp ?? timestamp
-        Self.startTimestamp = start
-
         guard let drawable = metalLayer.nextDrawable() else { return }
         do {
-            let commandBuffer = try renderer.encodeFrame(time: timestamp - start, into: drawable.texture)
+            let commandBuffer = try renderer.encodeFrame(scene: scene(), into: drawable.texture)
             commandBuffer.present(drawable)
             commandBuffer.commit()
             framesDrawn += 1
@@ -185,7 +187,7 @@ final class MetalView: NSView {
             lastDrawable = (drawable.texture.pixelFormat, drawable.texture.width, drawable.texture.height)
             lastFailure = nil
         } catch {
-            let reason = (error as? TestPatternRendererError)?.description ?? error.localizedDescription
+            let reason = (error as? RendererError)?.description ?? error.localizedDescription
             // Logged once per distinct failure, not once per frame.
             if reason != lastFailure {
                 Self.logger.error(

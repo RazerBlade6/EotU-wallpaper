@@ -7,16 +7,18 @@ import Testing
     let directory = try #require(ShaderLibrary.sourceDirectory)
     let files = try FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))
     #expect(files.contains("Fullscreen.metal"))
-    #expect(files.contains("TestPattern.metal"))
-    // Fullscreen.metal holds the include and the vertex output the test pattern relies on.
-    #expect(ShaderLibrary.sourceFiles == ["Fullscreen.metal", "TestPattern.metal"])
+    #expect(files.contains("Scene.metal"))
+    #expect(files.contains("Composite.metal"))
+    // Fullscreen.metal holds the include and the vertex output the others rely on, and Scene.metal
+    // the uniforms and coordinate helpers the composite pass uses.
+    #expect(ShaderLibrary.sourceFiles == ["Fullscreen.metal", "Scene.metal", "Composite.metal"])
 }
 
 @Test func bundledShadersCompile() throws {
     let device = try #require(MTLCreateSystemDefaultDevice())
     let library = try ShaderLibrary.makeLibrary(device: device)
     #expect(library.functionNames.contains("fullscreen_vertex"))
-    #expect(library.functionNames.contains("test_pattern_fragment"))
+    #expect(library.functionNames.contains("composite_fragment"))
 }
 
 @Test func brokenShaderSourceFailsToCompile() throws {

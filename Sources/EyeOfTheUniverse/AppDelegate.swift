@@ -8,13 +8,22 @@ import os
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "render")
 
+    /// The scene every view draws, read once per frame. Hand-set for now; from M5 the Director
+    /// advances it with the music.
+    private let scene: @MainActor () -> SceneState = { SceneState.rest }
+
     private var statusMenu: StatusMenu?
     private var listening: ListeningController?
     private var windowManager: WallpaperWindowManager?
     private var visibility: VisibilityMonitor?
     private var deferredListen: DeferredStart?
+    private var distanceField: DistanceFieldLoader?
+    private var previewWindow: NSWindow?
+    private var previewCloseObserver: (any NSObjectProtocol)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // The distance field's stats line says how far into launch it was ready.
+        let launchStart = ContinuousClock.now
         let arguments = CommandLine.arguments.dropFirst()
         let printsStats = arguments.contains("--stats")
         // `--test-signal` feeds the analysis a synthetic track instead of the system audio, without
@@ -47,29 +56,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.install()
         statusMenu = menu
 
-        let manager = WallpaperWindowManager(makeContentView: Self.makeContentViewFactory(printsStats: printsStats))
-        // `--no-suspend` is for trials: hidden and visible are printed but no display link is paused.
-        // Without a Metal view (the plain black windows) there is nothing to suspend and no frames.
-        let visibility = VisibilityMonitor(
-            displays: { [weak manager] in manager.map { Array($0.windows.keys) } ?? [] },
-            isWindowVisible: { [weak manager] display in
-                manager?.windows[display]?.occlusionState.contains(.visible) ?? false
-            },
-            setSuspended: { [weak manager] display, suspended in
-                (manager?.windows[display]?.contentView as? MetalView)?.isSuspended = suspended
-            },
-            framesDrawn: { [weak manager] display in
-                (manager?.windows[display]?.contentView as? MetalView)?.framesDrawn ?? 0
-            },
-            suspends: !arguments.contains("--no-suspend"),
-            printsStats: printsStats
-        )
-        manager.onWindowsChanged = { [weak visibility] in visibility?.refresh() }
-        manager.start()
-        windowManager = manager
-        visibility.observe()
-        visibility.refresh()
-        self.visibility = visibility
+        // The shaders are compiled here, on the main thread; the distance field is made in the
+        // background, and the views draw black until it arrives.
+        let renderer = Self.makeRenderer()
+        if let renderer {
+            let loader = DistanceFieldLoader(
+                renderer: renderer,
+                device: renderer.device,
+                printsStats: printsStats,
+                launchStart: launchStart
+            )
+            loader.start()
+            distanceField = loader
+        }
+        let scene = scene
+        // Without a renderer the windows are plain black.
+        var makeContentView: WallpaperWindowManager.ContentViewFactory?
+        if let renderer {
+            makeContentView = { display in
+                MetalView(displayID: display, renderer: renderer, scene: scene, printsStats: printsStats)
+            }
+        }
+
+        if arguments.contains("--window") {
+            // One ordinary window instead of the desktop windows, and nothing to watch for visibility.
+            // The display ID only labels the stats lines and logs.
+            showPreviewWindow(contentView: makeContentView?(CGMainDisplayID()))
+        } else {
+            startWallpaper(
+                makeContentView: makeContentView,
+                suspends: !arguments.contains("--no-suspend"),
+                printsStats: printsStats
+            )
+        }
 
         // `--listen` is a development flag, for trials that should need no click. Use it through
         // `open` only: macOS raises the permission prompt against whatever launched the process. The
@@ -78,11 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // has no reason to wait for a click either, and starts the same way.
         if arguments.contains("--listen") || usesTestSignal {
             let deferred = DeferredStart(
-                isReady: { [weak manager] in
-                    manager?.windows.values.contains { window in
-                        ((window.contentView as? MetalView)?.framesDrawn ?? 0) > 0
-                    } ?? false
-                },
+                isReady: { [weak self] in self?.hasDrawnAFrame ?? false },
                 action: { [weak listening] in
                     listening?.start()
                 }
@@ -97,26 +112,83 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         listening?.stop()
     }
 
-    /// One renderer shared by every display's view. `nil`, so the windows stay plain black,
-    /// if Metal is unavailable or the renderer cannot be built.
-    private static func makeContentViewFactory(printsStats: Bool) -> WallpaperWindowManager.ContentViewFactory? {
+    /// Keeps one window behind the desktop icons on every display, and pauses the ones hidden.
+    private func startWallpaper(
+        makeContentView: WallpaperWindowManager.ContentViewFactory?,
+        suspends: Bool,
+        printsStats: Bool
+    ) {
+        let manager = WallpaperWindowManager(makeContentView: makeContentView)
+        // `--no-suspend` is for trials: hidden and visible are printed but no display link is paused.
+        // Without a Metal view (the plain black windows) there is nothing to suspend and no frames.
+        let visibility = VisibilityMonitor(
+            displays: { [weak manager] in manager.map { Array($0.windows.keys) } ?? [] },
+            isWindowVisible: { [weak manager] display in
+                manager?.windows[display]?.occlusionState.contains(.visible) ?? false
+            },
+            setSuspended: { [weak manager] display, suspended in
+                (manager?.windows[display]?.contentView as? MetalView)?.isSuspended = suspended
+            },
+            framesDrawn: { [weak manager] display in
+                (manager?.windows[display]?.contentView as? MetalView)?.framesDrawn ?? 0
+            },
+            suspends: suspends,
+            printsStats: printsStats
+        )
+        manager.onWindowsChanged = { [weak visibility] in visibility?.refresh() }
+        manager.start()
+        windowManager = manager
+        visibility.observe()
+        visibility.refresh()
+        self.visibility = visibility
+    }
+
+    /// Shows the `--window` preview, centred and in front. Closing it quits the app.
+    private func showPreviewWindow(contentView: NSView?) {
+        let window = PreviewWindow.makeWindow()
+        if let contentView {
+            window.contentView = contentView
+        }
+        previewCloseObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: window,
+            queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { NSApp.terminate(nil) }
+        }
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        previewWindow = window
+    }
+
+    /// Whether any view, on the desktop or in the preview, has drawn a frame yet.
+    private var hasDrawnAFrame: Bool {
+        if let view = previewWindow?.contentView as? MetalView, view.framesDrawn > 0 {
+            return true
+        }
+        return windowManager?.windows.values.contains { window in
+            ((window.contentView as? MetalView)?.framesDrawn ?? 0) > 0
+        } ?? false
+    }
+
+    /// One renderer shared by every view, with its pipeline built for the drawable. `nil`, so the
+    /// windows stay plain black, if Metal is unavailable or the renderer cannot be built.
+    private static func makeRenderer() -> Renderer? {
         guard let device = MTLCreateSystemDefaultDevice() else {
             logger.error("No Metal device is available; showing plain black windows.")
             return nil
         }
-        let renderer: TestPatternRenderer
         do {
-            renderer = try TestPatternRenderer(device: device)
+            let renderer = try Renderer(device: device)
             try renderer.preparePipeline(for: MetalView.pixelFormat)
+            return renderer
         } catch {
             let reason = (error as? ShaderLibraryError)?.description
-                ?? (error as? TestPatternRendererError)?.description
+                ?? (error as? RendererError)?.description
                 ?? error.localizedDescription
             logger.error("Could not build the renderer; showing plain black windows: \(reason, privacy: .public)")
             return nil
-        }
-        return { display in
-            MetalView(displayID: display, renderer: renderer, printsStats: printsStats)
         }
     }
 }
