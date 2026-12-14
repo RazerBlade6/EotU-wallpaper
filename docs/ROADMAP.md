@@ -52,7 +52,7 @@ Description: A music-reactive animated wallpaper for macOS that draws the Eye of
   - [x] 5.2. Shockwave ripples, up to four rings at once
   - [x] 5.3. Bulge
 - [x] 6. Rays: light pass and ray pass at half resolution, sharing the warp
-- [ ] 7. Particles: CPU simulation with a cap and seeded tests, drawn as additive sparks
+- [x] 7. Particles: CPU simulation with a cap and seeded tests, drawn as additive sparks
 
 ## M5 — Sound into motion
 
