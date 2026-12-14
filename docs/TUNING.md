@@ -17,9 +17,14 @@ This file tracks the changes to the look that the user asks for: what was asked,
 | Haze reach | 0.15 scene units | Distance beyond the rim radius over which the haze falls to 1/e | `SceneState.rest` |
 | Rim radius | 270 source pixels | Approximate radius of the eye's core, where the dense pattern ends and the spokes run on alone; a look constant, not a measured edge | `EyeArt` |
 | Hole radius | 69 source pixels | Radius of the eye's hole | `EyeArt` |
+| Ray strength | 0.15 | Brightness of the rays, as a multiple of the glow colour in linear light, where the light they carry is 1; the rays' minimum | `SceneState.rest` |
+| Ray length | 0.3 scene units | How far the rays carry light outward, fading linearly on the way | `SceneState.rest` |
+| Ray onset | 0.03 scene units | Distance from the eye's edge over which the rays build up, so the gaps of the pattern and the outline stay dark | `SceneState.rest` |
 | Mask inner and outer | 1.0 and 1.25 hole radii | Nothing within the inner radius, the hole's own, is lit; the glow returns smoothly by the outer one | `glowMaskInner` and `glowMaskOuter`, shader constants in `Eye.metal` |
+| Core light radius | 0.75 rim radii | Radius of the light pass's soft core light, which the rays are made from | `lightCoreShare`, shader constant in `Light.metal` |
+| Emission | 0.5 | The eye's own light where it covers a point, as a share of a ray's full brightness | `lightEmission`, shader constant in `Light.metal` |
 
-The `SceneState` values become tuning values at M5.1. Whether the rim radius and the mask factors become tunable is not decided.
+The `SceneState` values become tuning values at M5.1. Whether the rim radius, the mask factors and the light pass's two constants become tunable is not decided.
 
 ## Changes
 
@@ -38,6 +43,8 @@ Why all were Now: each changes what the shader computes (a mask, a second fallof
 ## Later
 
 - The numbers for the halo, the haze and the glow colour are to be tuned by the user at M7.3, once the rays, the particles and the reaction to music exist. Rays and particles will add light around the eye and the music will drive the glow above its rest level, so values tuned now would be redone. The values above were chosen from three prototype renders on the real stencil.
+- The rays' values (strength, length and onset) are to be tuned by the user at M7.3 with the rest. The rest pose has them at their minimum; the values `--demo` pulses them to are placeholders.
+- The user looked at the warp in motion (M4.5) on 2026-12-14 and accepted it provisionally: "once again, accepted provisionally".
 - The warp's strengths (wobble, rings and bulge) are set by the Director from M5 and tuned by the user at M7.3; the rest pose has no warp, so they are not in the table above. The values `--demo` uses are placeholders.
 - T4 and T5 are to be looked at again once all the effects are in.
 - An open question from M4.1, still unanswered by the user: whether to move the eye-centre constant from (946, 858) to the measured centre of the hole, (944.5, 859.5). It would shift the black centre's mask and the haze's rim by the same amount.
