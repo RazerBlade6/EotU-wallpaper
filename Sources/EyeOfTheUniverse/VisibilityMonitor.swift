@@ -8,7 +8,9 @@ import os
 /// of the ones that cannot, and with `--stats` prints every signal it receives and every change
 /// it makes, so a trial can tell which signal did what (check 6).
 ///
-/// Suspension only: stopping capture while hidden and the playback state come at M6.
+/// It also reports whether any display at all is visible, so listening can stop while none is
+/// (PLAN 4.4). The lock notifications are printed but hide nothing: the occlusion state catches the
+/// lock.
 @MainActor
 final class VisibilityMonitor {
     /// The displays that have a wallpaper window now.
@@ -57,7 +59,7 @@ final class VisibilityMonitor {
         /// The distributed notifications the monitor observes, and what each one is.
         ///
         /// Both names are undocumented: nothing promises they are posted, or keep being posted
-        /// in later releases, so they are treated as hints only (PLAN 4.4).
+        /// in later releases, so they are printed as hints only and hide nothing (PLAN 4.4).
         static let distributedNotifications: [(Notification.Name, Signal)] = [
             (Notification.Name("com.apple.screenIsLocked"), .screenLocked),
             (Notification.Name("com.apple.screenIsUnlocked"), .screenUnlocked),
@@ -89,6 +91,10 @@ final class VisibilityMonitor {
 
     private(set) var conditions = VisibilityConditions()
 
+    /// Called at the end of a refresh when whether at least one current display is visible has
+    /// changed; never when made with `suspends` false, since hidden displays then keep drawing.
+    var onAnyVisibleChanged: (@MainActor (Bool) -> Void)?
+
     private let displays: DisplayList
     private let isWindowVisible: WindowVisibility
     private let setSuspended: Suspender
@@ -100,6 +106,9 @@ final class VisibilityMonitor {
     private let wallClock: WallClock
 
     private var states: [CGDirectDisplayID: DisplayState] = [:]
+    /// The last answer to "is any display visible". It starts true, as displays not yet seen are
+    /// taken to have been visible.
+    private var anyVisible = true
     private var observers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
 
     /// Nothing is observed or suspended until `observe(...)` and `refresh()` are called.
@@ -140,7 +149,8 @@ final class VisibilityMonitor {
     // MARK: - Signals
 
     /// Observes occlusion changes on `windows`, the screens and the session on `workspace`, and
-    /// the lock on `distributed`. The defaults are the app's centres; tests pass private ones.
+    /// the lock on `distributed`, which is only printed. The defaults are the app's centres; tests
+    /// pass private ones.
     func observe(
         windows: NotificationCenter = .default,
         workspace: NotificationCenter = NSWorkspace.shared.notificationCenter,
@@ -189,7 +199,7 @@ final class VisibilityMonitor {
 
     /// The one way in for Mac-wide signals: prints the event, then re-decides every display.
     /// A signal that changes nothing is still printed, since the arrival of signals is what
-    /// check 6 studies.
+    /// check 6 studies. The lock signals are printed and change no condition.
     func handle(_ signal: Signal) {
         emit(.signal(signal, time: ListeningController.clockTime(wallClock())))
         switch signal {
@@ -197,8 +207,7 @@ final class VisibilityMonitor {
         case .screensWoke: conditions.screensAwake = true
         case .sessionResigned: conditions.sessionActive = false
         case .sessionBecameActive: conditions.sessionActive = true
-        case .screenLocked: conditions.screenLocked = true
-        case .screenUnlocked: conditions.screenLocked = false
+        case .screenLocked, .screenUnlocked: break
         }
         refresh()
     }
@@ -207,6 +216,7 @@ final class VisibilityMonitor {
 
     /// Re-decides every current display, and forgets the ones that are gone. A display seen for
     /// the first time is taken to have been visible before, so one that starts hidden is reported.
+    /// Then reports whether any display is visible, if that has changed; with none, none is.
     func refresh() {
         let current = displays().sorted()
         let currentSet = Set(current)
@@ -248,6 +258,13 @@ final class VisibilityMonitor {
             }
             states[display] = state
         }
+
+        guard suspends else { return }
+        let anyVisibleNow = current.contains { states[$0]?.isVisible == true }
+        if anyVisibleNow != anyVisible {
+            anyVisible = anyVisibleNow
+            onAnyVisibleChanged?(anyVisibleNow)
+        }
     }
 
     // MARK: - Stats lines
@@ -274,8 +291,8 @@ final class VisibilityMonitor {
     }
 }
 
-/// Receives the lock notifications through the selector-based API, which is the only one that
-/// takes a suspension behaviour on the distributed centre.
+/// Receives the lock notifications, which are printed as hints only, through the selector-based
+/// API, which is the only one that takes a suspension behaviour on the distributed centre.
 private final class SignalReceiver: NSObject {
     private let signals: [Notification.Name: VisibilityMonitor.Signal]
     private let handler: @MainActor @Sendable (VisibilityMonitor.Signal) -> Void

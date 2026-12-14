@@ -45,9 +45,13 @@ final class MetalView: NSView {
 
     /// True while the wallpaper on this display is hidden: the display link is paused, not
     /// invalidated, and resumes where it left off. A link made while suspended starts paused.
+    /// Ending the suspension forgets the still, so a paused view shows the rest pose afresh.
     var isSuspended = false {
         didSet {
             guard isSuspended != oldValue else { return }
+            if !isSuspended {
+                hasShownStill = false
+            }
             applyLinkRule()
         }
     }
@@ -105,7 +109,7 @@ final class MetalView: NSView {
     }
 
     /// Forgets the still, so a paused view draws one more frame of the rest pose and pauses again.
-    /// Nothing calls it yet: the triggers (a resize, becoming visible, a tuning change) come at M6.4.
+    /// Called on a tuning change; a resize and the end of a suspension forget the still too.
     func redrawStill() {
         hasShownStill = false
         applyLinkRule()
@@ -198,6 +202,8 @@ final class MetalView: NSView {
         let size = Self.drawableSize(for: bounds.size, scale: scale)
         if metalLayer.drawableSize != size {
             metalLayer.drawableSize = size
+            // The old still no longer fills the drawable.
+            redrawStill()
         }
     }
 

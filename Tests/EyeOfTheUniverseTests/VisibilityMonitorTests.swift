@@ -25,6 +25,8 @@ private final class Harness {
     var lines: [String] = []
     var time: Double = 1000
     var date = evening
+    /// Every any-visible report, in order.
+    var anyVisibleReports: [Bool] = []
     private(set) var monitor: VisibilityMonitor!
 
     init(displays: [CGDirectDisplayID] = [1], suspends: Bool = true, printsStats: Bool = true) {
@@ -40,6 +42,7 @@ private final class Harness {
             now: { [unowned self] in self.time },
             wallClock: { [unowned self] in self.date }
         )
+        monitor.onAnyVisibleChanged = { [unowned self] in self.anyVisibleReports.append($0) }
     }
 
     /// Sees the current displays once and forgets what that printed.
@@ -106,24 +109,36 @@ private final class Harness {
 }
 
 @MainActor
-@Test func screenLocksAndUnlocks() {
+@Test func screenLocksAndUnlocksArePrintedAndHideNothing() {
     let harness = Harness()
     harness.frames[1] = 7
     harness.settle()
 
     harness.monitor.handle(.screenLocked)
-    #expect(harness.lines == [
-        "visibility: event 21:07:39: screen locked",
-        "visibility: display 1 hidden 21:07:39 (screen locked), 7 frames drawn",
-    ])
-    #expect(harness.suspends == ["1 suspend"])
+    #expect(harness.lines == ["visibility: event 21:07:39: screen locked"])
+    #expect(harness.suspendCalls.isEmpty)
+    #expect(harness.monitor.isVisible(1) == true)
 
     harness.advance(60)
     harness.monitor.handle(.screenUnlocked)
-    #expect(harness.lines.suffix(2) == [
+    #expect(harness.lines == [
+        "visibility: event 21:07:39: screen locked",
         "visibility: event 21:08:39: screen unlocked",
-        "visibility: display 1 visible 21:08:39 after 60.0 s, 7 frames drawn",
     ])
+    #expect(harness.suspendCalls.isEmpty)
+    #expect(harness.anyVisibleReports.isEmpty)
+}
+
+@MainActor
+@Test func aLockNeverFollowedByAnUnlockLeavesTheDisplayToTheOtherSignals() {
+    let harness = Harness()
+    harness.settle()
+    harness.monitor.handle(.screenLocked)
+    harness.occluded = [1]
+    harness.monitor.refresh()
+    harness.occluded = []
+    harness.monitor.refresh()
+    #expect(harness.monitor.isVisible(1) == true)
     #expect(harness.suspends == ["1 suspend", "1 resume"])
 }
 
@@ -158,12 +173,11 @@ private final class Harness {
 
     harness.monitor.handle(.screenLocked)
     harness.monitor.handle(.screenLocked)
-    #expect(harness.lines.suffix(3) == [
+    #expect(harness.lines.suffix(2) == [
         "visibility: event 21:07:39: screen locked",
-        "visibility: display 1 hidden 21:07:39 (screen locked), 0 frames drawn",
         "visibility: event 21:07:39: screen locked",
     ])
-    #expect(harness.suspends == ["1 suspend"])
+    #expect(harness.suspendCalls.isEmpty)
 }
 
 // MARK: - Occlusion
@@ -223,7 +237,8 @@ private final class Harness {
 
 @MainActor
 @Test func everyReasonAtOnceIsInTheFixedOrder() {
-    // No displays while the Mac-wide reasons arrive, so all four are in force when one appears.
+    // No displays while the Mac-wide reasons arrive, so all three are in force when one appears.
+    // The lock among them is no reason.
     let harness = Harness(displays: [])
     harness.monitor.handle(.screenLocked)
     harness.monitor.handle(.sessionResigned)
@@ -235,8 +250,7 @@ private final class Harness {
     harness.monitor.refresh()
     #expect(harness.lines == [
         "visibility: event 21:07:39: display 1 occlusion hidden",
-        "visibility: display 1 hidden 21:07:39 (occluded + screens asleep + session inactive + screen locked), "
-            + "0 frames drawn",
+        "visibility: display 1 hidden 21:07:39 (occluded + screens asleep + session inactive), 0 frames drawn",
     ])
     #expect(harness.suspends == ["1 suspend"])
 }
@@ -246,13 +260,13 @@ private final class Harness {
     let harness = Harness()
     harness.settle()
 
-    harness.monitor.handle(.screenLocked)
+    harness.monitor.handle(.sessionResigned)
     harness.monitor.handle(.screensSlept)
     harness.occluded = [1]
     harness.monitor.refresh()
     #expect(harness.lines == [
-        "visibility: event 21:07:39: screen locked",
-        "visibility: display 1 hidden 21:07:39 (screen locked), 0 frames drawn",
+        "visibility: event 21:07:39: session resigned",
+        "visibility: display 1 hidden 21:07:39 (session inactive), 0 frames drawn",
         "visibility: event 21:07:39: screens slept",
         "visibility: event 21:07:39: display 1 occlusion hidden",
     ])
@@ -325,7 +339,8 @@ private final class Harness {
     harness.occluded = [1]
     harness.monitor.refresh()
     #expect(harness.lines.isEmpty)
-    #expect(harness.suspends == ["1 suspend", "1 resume", "1 suspend"])
+    // The lock hides nothing; the occlusion does.
+    #expect(harness.suspends == ["1 suspend"])
 }
 
 // MARK: - Displays coming and going
@@ -395,6 +410,124 @@ private final class Harness {
     #expect(harness.suspends == ["4 suspend"])
 }
 
+// MARK: - Any display visible
+
+@MainActor
+@Test func oneDisplayHiddenThenVisibleIsReportedOnceEach() {
+    let harness = Harness()
+    harness.settle()
+
+    harness.occluded = [1]
+    harness.monitor.refresh()
+    #expect(harness.anyVisibleReports == [false])
+
+    // A second reason while hidden reports nothing more, nor does clearing it.
+    harness.monitor.handle(.screensSlept)
+    harness.monitor.handle(.screensWoke)
+    #expect(harness.anyVisibleReports == [false])
+
+    harness.occluded = []
+    harness.monitor.refresh()
+    #expect(harness.anyVisibleReports == [false, true])
+    harness.monitor.refresh()
+    #expect(harness.anyVisibleReports == [false, true])
+}
+
+@MainActor
+@Test func withTwoDisplaysOnlyTheLastOneHiddenIsReported() {
+    let harness = Harness(displays: [1, 2])
+    harness.settle()
+
+    harness.occluded = [1]
+    harness.monitor.refresh()
+    #expect(harness.anyVisibleReports.isEmpty)
+
+    harness.occluded = [1, 2]
+    harness.monitor.refresh()
+    #expect(harness.anyVisibleReports == [false])
+
+    // Showing either one reports true.
+    harness.occluded = [1]
+    harness.monitor.refresh()
+    #expect(harness.anyVisibleReports == [false, true])
+
+    harness.occluded = [1, 2]
+    harness.monitor.refresh()
+    harness.occluded = [2]
+    harness.monitor.refresh()
+    #expect(harness.anyVisibleReports == [false, true, false, true])
+
+    // A Mac-wide reason hides both at once: one report.
+    harness.monitor.handle(.screensSlept)
+    #expect(harness.anyVisibleReports == [false, true, false, true, false])
+    harness.occluded = []
+    harness.monitor.handle(.screensWoke)
+    #expect(harness.anyVisibleReports == [false, true, false, true, false, true])
+}
+
+@MainActor
+@Test func noDisplaysLeftIsNothingVisible() {
+    let harness = Harness(displays: [1, 2])
+    harness.settle()
+    harness.occluded = [2]
+    harness.monitor.refresh()
+    #expect(harness.anyVisibleReports.isEmpty)
+
+    harness.displays = [2]
+    harness.monitor.refresh()
+    #expect(harness.anyVisibleReports == [false])
+
+    harness.displays = []
+    harness.monitor.refresh()
+    #expect(harness.anyVisibleReports == [false])
+
+    harness.displays = [1]
+    harness.monitor.refresh()
+    #expect(harness.anyVisibleReports == [false, true])
+}
+
+@MainActor
+@Test func aFirstRefreshFindingEverythingVisibleReportsNothing() {
+    let harness = Harness(displays: [1, 2])
+    harness.monitor.refresh()
+    #expect(harness.anyVisibleReports.isEmpty)
+}
+
+@MainActor
+@Test func aFirstRefreshFindingNothingVisibleReportsIt() {
+    let harness = Harness()
+    harness.occluded = [1]
+    harness.monitor.refresh()
+    #expect(harness.anyVisibleReports == [false])
+
+    let empty = Harness(displays: [])
+    empty.monitor.refresh()
+    #expect(empty.anyVisibleReports == [false])
+}
+
+@MainActor
+@Test func withoutSuspendingNothingIsReported() {
+    let harness = Harness(displays: [1, 2], suspends: false)
+    harness.occluded = [1, 2]
+    harness.monitor.refresh()
+    harness.monitor.handle(.screensSlept)
+    harness.occluded = []
+    harness.monitor.handle(.screensWoke)
+    harness.displays = []
+    harness.monitor.refresh()
+    #expect(harness.anyVisibleReports.isEmpty)
+}
+
+@MainActor
+@Test func theLockSignalsReportNothing() {
+    let harness = Harness()
+    harness.settle()
+    harness.monitor.handle(.screenLocked)
+    #expect(harness.anyVisibleReports.isEmpty)
+    harness.monitor.handle(.screenUnlocked)
+    #expect(harness.anyVisibleReports.isEmpty)
+}
+
 // MARK: - Observer wiring
 
 @MainActor
@@ -425,9 +558,7 @@ private final class Harness {
         "visibility: event 21:07:39: session active",
         "visibility: display 1 visible 21:07:39 after 0.0 s, 0 frames drawn",
         "visibility: event 21:07:39: screen locked",
-        "visibility: display 1 hidden 21:07:39 (screen locked), 0 frames drawn",
         "visibility: event 21:07:39: screen unlocked",
-        "visibility: display 1 visible 21:07:39 after 0.0 s, 0 frames drawn",
         "visibility: event 21:07:39: display 1 occlusion hidden",
         "visibility: display 1 hidden 21:07:39 (occluded), 0 frames drawn",
     ])
@@ -489,7 +620,7 @@ private final class Harness {
     )) == "visibility: display 1 hidden 21:07:39 (occluded + screens asleep), 5321 frames drawn")
     #expect(Monitor.statsLine(.hidden(
         display: 2, time: time, reasons: HiddenReason.allCases, framesDrawn: 0, suspended: false
-    )) == "visibility: display 2 hidden 21:07:39 (occluded + screens asleep + session inactive + screen locked), "
+    )) == "visibility: display 2 hidden 21:07:39 (occluded + screens asleep + session inactive), "
         + "0 frames drawn, not suspended")
     #expect(Monitor.statsLine(.visible(display: 1, time: "21:07:52", after: 13, framesDrawn: 5321))
         == "visibility: display 1 visible 21:07:52 after 13.0 s, 5321 frames drawn")

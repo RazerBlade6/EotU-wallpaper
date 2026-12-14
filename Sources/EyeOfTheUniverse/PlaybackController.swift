@@ -11,7 +11,13 @@ import os
 /// put at rest at once and listening stops anyway. A resume clears the resting flag, runs the views
 /// and starts listening; during the ease to rest it just turns the ease round.
 ///
-/// With `--stats` it prints the state at launch, every change and every settle.
+/// Listening also follows visibility (PLAN 4.4): once no display has been visible for
+/// `hiddenListeningDelay` it stops, and it starts again as soon as one is, if running. That is a
+/// suspension, not a pause: the state, the scene and the views are left alone. Listening never
+/// starts while nothing is visible.
+///
+/// With `--stats` it prints the state at launch, every change and every settle, and when listening
+/// is suspended or resumed while running.
 @MainActor
 final class PlaybackController {
     /// Where stats lines go; standard output in the app.
@@ -47,10 +53,17 @@ final class PlaybackController {
         /// `after` is the time since the pause began, in seconds. `atDeadline`: the scene had not
         /// arrived at rest by the deadline, and was put there.
         case settled(time: String, after: Double, atDeadline: Bool)
+        /// Listening stopped because no display has been visible for `hiddenListeningDelay`.
+        case listeningSuspended(time: String)
+        /// Listening started again because a display became visible.
+        case listeningResumed(time: String)
     }
 
     /// How long after the ease to rest should have ended the deadline falls, in seconds.
     static let deadlineMargin = 0.5
+
+    /// How long no display must be visible before listening stops, in seconds.
+    static let hiddenListeningDelay = 2.0
 
     private static let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "playback")
 
@@ -73,6 +86,14 @@ final class PlaybackController {
     private var generation = 0
     /// A listening start waiting for the first frame.
     private var deferredListen: DeferredStart?
+
+    /// Whether any display is visible, as the visibility monitor last reported. True until it says
+    /// otherwise; in the `--window` mode nothing ever does.
+    private(set) var anyDisplayVisible = true
+    /// Bumped at every visibility report, so a check scheduled under an older one does nothing.
+    private var visibilityGeneration = 0
+    /// True once listening has been stopped because nothing was visible, until a display is again.
+    private var isListeningSuspended = false
 
     /// Makes the machine with the launch rows for `power`. Nothing is done until `start()`. With
     /// `listens` false listening is never started.
@@ -130,6 +151,45 @@ final class PlaybackController {
     /// The power monitor reported new facts.
     func powerChanged(_ conditions: PowerConditions) {
         apply(.powerChanged(conditions))
+    }
+
+    /// The visibility monitor reported whether any display is visible. Hidden, listening stops once
+    /// nothing has been visible for `hiddenListeningDelay`; visible, it starts at once if running.
+    /// Before `start()` only the fact is kept.
+    func displaysVisibleChanged(_ anyVisible: Bool) {
+        anyDisplayVisible = anyVisible
+        visibilityGeneration += 1
+        guard started else { return }
+        if anyVisible {
+            if isListeningSuspended {
+                isListeningSuspended = false
+                if state == .running {
+                    Self.logger.notice("Listening resumed: a display is visible")
+                    emit(.listeningResumed(time: ListeningController.clockTime(wallClock())))
+                }
+            }
+            if state == .running {
+                beginListening()
+            }
+        } else {
+            let scheduled = visibilityGeneration
+            schedule(Self.hiddenListeningDelay) { [weak self] in
+                guard let self, self.visibilityGeneration == scheduled, !self.anyDisplayVisible else { return }
+                self.suspendListening()
+            }
+        }
+    }
+
+    /// Stops listening while nothing is visible. Always stops, since a pause still settling may be
+    /// listening; prints only when running.
+    private func suspendListening() {
+        collaborators.stopListening()
+        deferredListen?.cancel()
+        deferredListen = nil
+        isListeningSuspended = true
+        guard state == .running else { return }
+        Self.logger.notice("Listening suspended: nothing visible")
+        emit(.listeningSuspended(time: ListeningController.clockTime(wallClock())))
     }
 
     /// The scene has arrived at rest. Does nothing unless a pause is waiting for it.
@@ -191,9 +251,10 @@ final class PlaybackController {
 
     /// Starts listening now if a frame has been drawn, or else once one has, or after the time limit.
     /// The first tap start can block the main thread behind the system permission prompt, so it waits
-    /// for the wallpaper to be on screen.
+    /// for the wallpaper to be on screen. Does nothing while no display is visible: listening then
+    /// starts when one becomes visible.
     private func beginListening() {
-        guard listens else { return }
+        guard listens, anyDisplayVisible else { return }
         deferredListen?.cancel()
         deferredListen = nil
         if collaborators.hasDrawnAFrame() {
@@ -204,7 +265,7 @@ final class PlaybackController {
             isReady: collaborators.hasDrawnAFrame,
             schedule: schedule,
             action: { [weak self] in
-                guard let self, self.state == .running else { return }
+                guard let self, self.state == .running, self.anyDisplayVisible else { return }
                 self.collaborators.startListening()
             }
         )
@@ -229,6 +290,10 @@ final class PlaybackController {
             let seconds = String(format: "%.1f", after)
             let deadline = atDeadline ? " at the deadline" : ""
             return "playback: settled \(time) after \(seconds) s\(deadline), listening stopped"
+        case let .listeningSuspended(time):
+            return "playback: event \(time): listening suspended, nothing visible"
+        case let .listeningResumed(time):
+            return "playback: event \(time): listening resumed, a display is visible"
         }
     }
 

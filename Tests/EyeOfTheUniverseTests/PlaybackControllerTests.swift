@@ -438,6 +438,301 @@ private final class Harness {
     #expect(Array(harness.calls.suffix(2)) == [.setResting(false), .setViewsPaused(false)])
 }
 
+// MARK: - Visibility
+
+@MainActor
+@Test func nothingVisibleStopsListeningOnlyAfterTheDelay() {
+    let harness = Harness()
+    harness.settle()
+    harness.controller.displaysVisibleChanged(false)
+    #expect(!harness.controller.anyDisplayVisible)
+    #expect(harness.calls.isEmpty)
+    #expect(harness.lines.isEmpty)
+    #expect(PlaybackController.hiddenListeningDelay == 2)
+    #expect(harness.scheduler.delays == [PlaybackController.hiddenListeningDelay])
+
+    harness.wait(2)
+    harness.scheduler.fireNext()
+    // A suspension, not a pause: the state, the scene and the views are left alone.
+    #expect(harness.calls == [.stopListening])
+    #expect(harness.lines == ["playback: event 14:02:13: listening suspended, nothing visible"])
+    #expect(harness.controller.state == .running)
+    #expect(harness.scheduler.pendingCount == 0)
+}
+
+@MainActor
+@Test func aDisplayVisibleAgainBeforeTheCheckKeepsListening() {
+    let harness = Harness()
+    harness.settle()
+    harness.controller.displaysVisibleChanged(false)
+    harness.wait(1)
+    harness.controller.displaysVisibleChanged(true)
+    harness.scheduler.fireNext()
+    // Starting again is harmless: the listening controller does nothing if already listening.
+    #expect(!harness.calls.contains(.stopListening))
+    #expect(harness.lines.isEmpty)
+}
+
+@MainActor
+@Test func onlyTheNewestVisibilityCheckCounts() {
+    let harness = Harness()
+    harness.settle()
+    harness.controller.displaysVisibleChanged(false)
+    harness.wait(1)
+    harness.controller.displaysVisibleChanged(true)
+    harness.wait(1)
+    harness.controller.displaysVisibleChanged(false)
+    #expect(harness.scheduler.pendingCount == 2)
+    harness.calls = []
+
+    harness.scheduler.fire(at: 0)
+    #expect(harness.calls.isEmpty)
+    #expect(harness.lines.isEmpty)
+
+    harness.wait(2)
+    harness.scheduler.fireNext()
+    #expect(harness.calls == [.stopListening])
+    #expect(harness.lines == ["playback: event 14:02:15: listening suspended, nothing visible"])
+}
+
+@MainActor
+@Test func aDisplayVisibleAfterASuspensionStartsListeningAgain() {
+    let harness = Harness()
+    harness.settle()
+    harness.controller.displaysVisibleChanged(false)
+    harness.scheduler.fireNext()
+    harness.calls = []
+    harness.lines = []
+
+    harness.wait(5)
+    harness.controller.displaysVisibleChanged(true)
+    #expect(harness.calls == [.startListening])
+    #expect(harness.lines == ["playback: event 14:02:16: listening resumed, a display is visible"])
+    #expect(harness.controller.state == .running)
+
+    // A second suspension and resumption print again.
+    harness.controller.displaysVisibleChanged(false)
+    harness.scheduler.fireNext()
+    harness.controller.displaysVisibleChanged(true)
+    #expect(harness.calls == [.startListening, .stopListening, .startListening])
+    #expect(harness.lines.count == 3)
+}
+
+@MainActor
+@Test func aPauseByPowerWhileSuspendedSettlesAtItsDeadlineAndStartsNothingOnShowing() {
+    let harness = Harness()
+    harness.settle()
+    harness.controller.displaysVisibleChanged(false)
+    harness.scheduler.fireNext()
+    harness.calls = []
+    harness.lines = []
+
+    harness.controller.powerChanged(battery)
+    #expect(harness.controller.state == .pausedByPower)
+    #expect(harness.calls == [.setResting(true), .setViewsPaused(true)])
+    harness.wait(1.5)
+    harness.scheduler.fireNext()
+    #expect(harness.calls == [.setResting(true), .setViewsPaused(true), .settleAtOnce, .stopListening])
+    #expect(harness.lines == [
+        "playback: event 14:02:11: paused by power",
+        "playback: settled 14:02:12 after 1.5 s at the deadline, listening stopped",
+    ])
+
+    harness.calls = []
+    harness.lines = []
+    harness.controller.displaysVisibleChanged(true)
+    #expect(harness.calls.isEmpty)
+    #expect(harness.lines.isEmpty)
+
+    // Plugging in then starts listening, with no resumed line: the suspension is over.
+    harness.controller.powerChanged(mains)
+    #expect(harness.calls == [.setResting(false), .setViewsPaused(false), .startListening])
+    #expect(harness.lines == ["playback: event 14:02:12: running"])
+}
+
+@MainActor
+@Test func nothingVisibleWhilePausedPrintsNothing() {
+    let harness = Harness()
+    harness.settle()
+    harness.sceneAtRest = true
+    harness.controller.pause()
+    harness.calls = []
+    harness.lines = []
+
+    harness.controller.displaysVisibleChanged(false)
+    harness.scheduler.fireNext()
+    // Stopping again is harmless: the listening controller does nothing if not listening.
+    #expect(harness.calls == [.stopListening])
+    #expect(harness.lines.isEmpty)
+
+    harness.controller.displaysVisibleChanged(true)
+    #expect(harness.calls == [.stopListening])
+    #expect(harness.lines.isEmpty)
+
+    harness.controller.resume()
+    #expect(harness.calls == [.stopListening, .setResting(false), .setViewsPaused(false), .startListening])
+    #expect(harness.lines == ["playback: event 14:02:11: running"])
+}
+
+@MainActor
+@Test func aUserResumeWhileNothingIsVisibleListensOnlyOnceADisplayIs() {
+    let harness = Harness()
+    harness.settle()
+    harness.sceneAtRest = true
+    harness.controller.pause()
+    harness.controller.displaysVisibleChanged(false)
+    harness.scheduler.fireNext()
+    harness.calls = []
+    harness.lines = []
+
+    harness.controller.resume()
+    #expect(harness.calls == [.setResting(false), .setViewsPaused(false)])
+    #expect(harness.scheduler.pendingCount == 0)
+
+    harness.controller.displaysVisibleChanged(true)
+    #expect(harness.calls == [.setResting(false), .setViewsPaused(false), .startListening])
+    #expect(harness.lines == [
+        "playback: event 14:02:11: running",
+        "playback: event 14:02:11: listening resumed, a display is visible",
+    ])
+}
+
+@MainActor
+@Test func powerReturningWhileNothingIsVisibleListensOnlyOnceADisplayIs() {
+    let harness = Harness(power: battery)
+    harness.settle()
+    harness.controller.displaysVisibleChanged(false)
+
+    harness.controller.powerChanged(mains)
+    #expect(harness.controller.state == .running)
+    #expect(harness.calls == [.setResting(false), .setViewsPaused(false)])
+
+    harness.controller.displaysVisibleChanged(true)
+    #expect(harness.calls == [.setResting(false), .setViewsPaused(false), .startListening])
+    // The check from while it was hidden does nothing.
+    harness.scheduler.fireNext()
+    #expect(harness.scheduler.pendingCount == 0)
+    #expect(harness.calls == [.setResting(false), .setViewsPaused(false), .startListening])
+    #expect(harness.lines == ["playback: event 14:02:11: running"])
+}
+
+@MainActor
+@Test func aLaunchRunningWithNothingVisibleListensOnlyOnceADisplayIs() {
+    let harness = Harness()
+    harness.drawn = false
+    // The monitor's first refresh comes before `start()`: only the fact is kept.
+    harness.controller.displaysVisibleChanged(false)
+    #expect(harness.scheduler.pendingCount == 0)
+    harness.controller.start()
+    #expect(harness.lines == ["playback: running"])
+
+    // Nothing waits for a frame, so nothing starts at the time limit either.
+    for _ in 0 ..< DeferredStart.maximumPolls {
+        harness.scheduler.fireNext()
+    }
+    harness.drawn = true
+    harness.scheduler.fireNext()
+    #expect(harness.calls.isEmpty)
+    #expect(harness.scheduler.pendingCount == 0)
+
+    harness.drawn = false
+    harness.controller.displaysVisibleChanged(true)
+    #expect(harness.calls.isEmpty)
+    harness.drawn = true
+    harness.scheduler.fireNext()
+    #expect(harness.calls == [.startListening])
+    // Nothing was suspended, so nothing is resumed.
+    #expect(harness.lines == ["playback: running"])
+}
+
+@MainActor
+@Test func aStartWaitingForTheFirstFrameStartsNothingOnceNothingIsVisible() {
+    let harness = Harness()
+    harness.drawn = false
+    harness.controller.start()
+    harness.controller.displaysVisibleChanged(false)
+    #expect(harness.scheduler.delays == [DeferredStart.pollInterval, PlaybackController.hiddenListeningDelay])
+
+    // The waiting start reaches its time limit before the check fires.
+    harness.scheduler.fire(at: 0)
+    for _ in 1 ..< DeferredStart.maximumPolls {
+        harness.scheduler.fire(at: harness.scheduler.pendingCount - 1)
+    }
+    #expect(harness.scheduler.pendingCount == 1)
+    #expect(harness.calls.isEmpty)
+
+    harness.scheduler.fireNext()
+    #expect(harness.calls == [.stopListening])
+    #expect(harness.lines.last == "playback: event 14:02:11: listening suspended, nothing visible")
+}
+
+@MainActor
+@Test func theCheckCancelsAStartWaitingForTheFirstFrame() {
+    let harness = Harness()
+    harness.drawn = false
+    harness.controller.start()
+    harness.controller.displaysVisibleChanged(false)
+    harness.scheduler.fire(at: 1)
+    #expect(harness.calls == [.stopListening])
+
+    harness.drawn = true
+    while harness.scheduler.pendingCount > 0 {
+        harness.scheduler.fireNext()
+    }
+    #expect(harness.calls == [.stopListening])
+}
+
+@MainActor
+@Test func aPauseStillSettlingWhenTheCheckFiresStopsListeningThen() {
+    let harness = Harness()
+    harness.settle()
+    harness.controller.pause()
+    harness.controller.displaysVisibleChanged(false)
+    #expect(harness.scheduler.delays == [1.5, PlaybackController.hiddenListeningDelay])
+
+    harness.scheduler.fire(at: 1)
+    #expect(harness.calls == [.setResting(true), .setViewsPaused(true), .stopListening])
+    #expect(harness.lines == ["playback: event 14:02:11: paused by user"])
+
+    harness.wait(1)
+    harness.controller.sceneSettled()
+    #expect(harness.calls == [.setResting(true), .setViewsPaused(true), .stopListening, .stopListening])
+    #expect(harness.lines.last == "playback: settled 14:02:12 after 1.0 s, listening stopped")
+    harness.scheduler.fireNext()
+    #expect(harness.calls.count == 4)
+}
+
+@MainActor
+@Test func withoutListeningVisibilityNeverStartsIt() {
+    let harness = Harness(listens: false)
+    harness.controller.displaysVisibleChanged(false)
+    harness.controller.start()
+    harness.controller.displaysVisibleChanged(true)
+    harness.controller.displaysVisibleChanged(false)
+    harness.scheduler.fireNext()
+    harness.controller.displaysVisibleChanged(true)
+    harness.sceneAtRest = true
+    harness.controller.pause()
+    harness.controller.displaysVisibleChanged(false)
+    harness.controller.resume()
+    harness.controller.displaysVisibleChanged(true)
+    while harness.scheduler.pendingCount > 0 {
+        harness.scheduler.fireNext()
+    }
+    #expect(!harness.calls.contains(.startListening))
+}
+
+@Test func playbackListeningLinesHaveTheAgreedShapes() {
+    #expect(
+        PlaybackController.statsLine(.listeningSuspended(time: "14:02:13"))
+            == "playback: event 14:02:13: listening suspended, nothing visible"
+    )
+    #expect(
+        PlaybackController.statsLine(.listeningResumed(time: "14:05:00"))
+            == "playback: event 14:05:00: listening resumed, a display is visible"
+    )
+}
+
 // MARK: - Stats lines
 
 @Test func playbackStatsLinesHaveTheAgreedShapes() {

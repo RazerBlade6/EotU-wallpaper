@@ -243,7 +243,10 @@ private func giveDistanceField(to renderer: Renderer) throws {
     #expect(!view.isDrawing)
     view.isPlaybackPaused = true
     view.frameDrawn(sceneAtRest: true)
+    // Ending the suspension forgets the still, so the view draws until it has shown it again.
     view.isSuspended = false
+    #expect(view.isDrawing)
+    view.frameDrawn(sceneAtRest: true)
     #expect(!view.isDrawing)
     view.isPlaybackPaused = false
     #expect(view.isDrawing)
@@ -262,9 +265,12 @@ private func giveDistanceField(to renderer: Renderer) throws {
     view.frameDrawn(sceneAtRest: true)
     #expect(view.isDisplayLinkPaused == true)
 
-    // Ending the suspension leaves a paused view paused.
+    // Ending a suspension forgets the still: the link runs until it has been shown again.
     view.isSuspended = true
+    #expect(view.isDisplayLinkPaused == true)
     view.isSuspended = false
+    #expect(view.isDisplayLinkPaused == false)
+    view.frameDrawn(sceneAtRest: true)
     #expect(view.isDisplayLinkPaused == true)
 
     view.redrawStill()
@@ -277,16 +283,19 @@ private func giveDistanceField(to renderer: Renderer) throws {
 }
 
 @MainActor
-@Test func aLinkMadeWithTheStillShownStartsPaused() throws {
+@Test func aViewPutInAWindowWithTheStillShownDrawsItAgain() throws {
     let (view, renderer) = try makeView()
     try giveDistanceField(to: renderer)
     view.isPlaybackPaused = true
     view.frameDrawn(sceneAtRest: true)
     #expect(view.isDisplayLinkPaused == nil)
 
+    // The window gives the view its size, and a new drawable size forgets the still.
     let window = makeWindow()
     defer { window.close() }
     window.contentView = view
+    #expect(view.isDisplayLinkPaused == false)
+    view.frameDrawn(sceneAtRest: true)
     #expect(view.isDisplayLinkPaused == true)
 
     view.isPlaybackPaused = false
@@ -302,6 +311,69 @@ private func giveDistanceField(to renderer: Renderer) throws {
     let window = makeWindow()
     defer { window.close() }
     window.contentView = view
+    #expect(view.isDisplayLinkPaused == false)
+    view.frameDrawn(sceneAtRest: true)
+    #expect(view.isDisplayLinkPaused == true)
+}
+
+// MARK: - Redrawing the still
+
+@MainActor
+@Test func endingASuspensionForgetsTheStill() throws {
+    let (view, renderer) = try makeView()
+    try giveDistanceField(to: renderer)
+    view.isPlaybackPaused = true
+    view.frameDrawn(sceneAtRest: true)
+    #expect(view.hasShownStill)
+
+    // Beginning a suspension, or setting it to what it already is, keeps the still.
+    view.isSuspended = true
+    view.isSuspended = true
+    #expect(view.hasShownStill)
+
+    view.isSuspended = false
+    #expect(!view.hasShownStill)
+    #expect(view.isDrawing)
+
+    view.frameDrawn(sceneAtRest: true)
+    view.isSuspended = false
+    #expect(view.hasShownStill)
+}
+
+@MainActor
+@Test func resizingTheDrawableForgetsTheStill() throws {
+    let (view, renderer) = try makeView()
+    try giveDistanceField(to: renderer)
+    view.setFrameSize(NSSize(width: 320, height: 200))
+    view.isPlaybackPaused = true
+    view.frameDrawn(sceneAtRest: true)
+    #expect(view.hasShownStill)
+
+    // The same size again leaves the drawable, and the still, as they are.
+    view.setFrameSize(NSSize(width: 320, height: 200))
+    #expect(view.hasShownStill)
+    // So does a size that rounds to the same drawable.
+    view.setFrameSize(NSSize(width: 320.2, height: 200))
+    #expect(view.hasShownStill)
+
+    view.setFrameSize(NSSize(width: 640, height: 400))
+    #expect(view.metalLayer.drawableSize == CGSize(width: 640, height: 400))
+    #expect(!view.hasShownStill)
+    #expect(view.isDrawing)
+}
+
+@MainActor
+@Test func resizingTheWindowRunsAPausedLinkForOneMoreStill() throws {
+    let (view, renderer) = try makeView()
+    try giveDistanceField(to: renderer)
+    let window = makeWindow()
+    defer { window.close() }
+    window.contentView = view
+    view.isPlaybackPaused = true
+    view.frameDrawn(sceneAtRest: true)
+    #expect(view.isDisplayLinkPaused == true)
+
+    window.setContentSize(NSSize(width: 128, height: 96))
     #expect(view.isDisplayLinkPaused == false)
     view.frameDrawn(sceneAtRest: true)
     #expect(view.isDisplayLinkPaused == true)

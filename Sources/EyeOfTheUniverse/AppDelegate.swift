@@ -40,10 +40,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let listens = !arguments.contains("--no-listen")
 
         // The tuning comes first: the scene and the analysis start from it. Its changes reach them
-        // through the delegate, since they are made after it.
+        // through the delegate, since they are made after it. A paused view redraws its still so
+        // the change shows.
         let store = TuningStore(
             fileURL: TuningStore.defaultURL,
-            apply: { [weak self] tuning in self?.sceneDriver?.tuning = tuning },
+            apply: { [weak self] tuning in
+                self?.sceneDriver?.tuning = tuning
+                for view in self?.metalViews ?? [] {
+                    view.redrawStill()
+                }
+            },
             applyAnalysis: { [weak self] analysis in self?.listening?.analysis = analysis }
         )
         tuningStore = store
@@ -163,6 +169,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             showPreviewWindow(contentView: makeContentView?(CGMainDisplayID()))
         } else {
             startWallpaper(
+                playback: playback,
                 makeContentView: makeContentView,
                 suspends: !arguments.contains("--no-suspend"),
                 printsStats: printsStats
@@ -215,7 +222,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Keeps one window behind the desktop icons on every display, and pauses the ones hidden.
+    /// Listening follows whether any display is visible.
     private func startWallpaper(
+        playback: PlaybackController,
         makeContentView: WallpaperWindowManager.ContentViewFactory?,
         suspends: Bool,
         printsStats: Bool
@@ -237,6 +246,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             suspends: suspends,
             printsStats: printsStats
         )
+        // Set before the first refresh, so a launch with nothing visible is reported.
+        visibility.onAnyVisibleChanged = { [weak playback] anyVisible in
+            playback?.displaysVisibleChanged(anyVisible)
+        }
         // The windows follow the displays, and the sparks' reach follows them too.
         manager.onWindowsChanged = { [weak visibility, weak self] in
             visibility?.refresh()
