@@ -2,7 +2,7 @@
 
 A music-reactive animated wallpaper for macOS that draws the Eye of the Universe behind the desktop icons. It is a small native app, written in Swift and Metal, that lives in the menu bar.
 
-Status: the first three milestones are done, and the outcomes of the platform checks, including what is carried forward, are in `docs/CHECKS.md`. The app is a signed menu-bar shell with a self-test. It draws the eye as a flat violet silhouette on black at 60 fps on each display, behind the desktop icons. It can listen to the Mac's audio through a temporary Start Listening menu item and report its level, and rebuild the listener when the output device changes or the Mac wakes. Drawing pauses on a display whose wallpaper is hidden: under an app in full screen, on the lock screen, and while the display sleeps. The menu has a Start at Login item, which works when the app is in the Applications folder and is off until turned on. The app does not yet react to the audio, and the eye is still a crude flat shape. The design is in `docs/PLAN.md` and the steps are in `docs/ROADMAP.md`.
+Status: the first three milestones are done, and the outcomes of the platform checks, including what is carried forward, are in `docs/CHECKS.md`. The app is a signed menu-bar shell with a self-test. It draws the eye in violet on black at 60 fps on each display, behind the desktop icons. It can listen to the Mac's audio through a temporary Start Listening menu item and report its level, and rebuild the listener when the output device changes or the Mac wakes. Drawing pauses on a display whose wallpaper is hidden: under an app in full screen, on the lock screen, and while the display sleeps. The menu has a Start at Login item, which works when the app is in the Applications folder and is off until turned on. The eye is drawn sharp and in its violet, at rest; the glow, the movement and the reaction to the audio are still to come. The design is in `docs/PLAN.md` and the steps are in `docs/ROADMAP.md`.
 
 ## Requirements
 
@@ -77,7 +77,7 @@ The version number is edited directly in `support/Info.plist` (`CFBundleShortVer
 open "build/Eye of the Universe.app"
 ```
 
-There is no Dock icon and no ordinary window. Each display's desktop shows the eye behind the icons, in place of plain black: a flat violet silhouette on black, a crude stage until the following steps add edge smoothing, glow and movement. Clicks still reach Finder. An eye icon appears in the menu bar (a placeholder system symbol for now); its menu has a temporary "Start Listening" / "Stop Listening" item, a "Start at Login" item, and "Quit Eye of the Universe", which brings the normal wallpaper back. The lock screen, Mission Control and the widget adding and moving mode show the real macOS wallpaper.
+There is no Dock icon and no ordinary window. Each display's desktop shows the eye behind the icons, in place of plain black: the eye sharp and in its violet on black, at rest, until the following steps add glow, movement and the reaction to audio. Clicks still reach Finder. An eye icon appears in the menu bar (a placeholder system symbol for now); its menu has a temporary "Start Listening" / "Stop Listening" item, a "Start at Login" item, and "Quit Eye of the Universe", which brings the normal wallpaper back. The lock screen, Mission Control and the widget adding and moving mode show the real macOS wallpaper.
 
 To see the frame rate, run the bundled binary in a terminal with the development flag `--stats`:
 
