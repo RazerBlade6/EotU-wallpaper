@@ -122,7 +122,8 @@ final class ListeningController {
         var stage: Stage
     }
 
-    private let tap: any AudioTapping
+    /// The tap listened to. Changed only by `replaceTap(_:)`.
+    private(set) var tap: any AudioTapping
     private let printsStats: Bool
     private let rebuildsOnTriggers: Bool
     private let output: Output
@@ -130,8 +131,8 @@ final class ListeningController {
     private let wallClock: WallClock
     private let schedule: Scheduler
 
-    /// Reads the tap's ring into the analysis.
-    let feed: AudioFeed
+    /// Reads the tap's ring into the analysis. A new one is made for each new tap.
+    private(set) var feed: AudioFeed
     /// The latest read, by `readFeatures()`; silent while not listening.
     private(set) var features: AudioFeatures = .silent
 
@@ -162,6 +163,7 @@ final class ListeningController {
         tap: any AudioTapping,
         printsStats: Bool,
         rebuildsOnTriggers: Bool = true,
+        analysis: FeatureExtractor.Configuration = .init(),
         output: @escaping Output = ListeningController.writeToStandardOutput,
         now: @escaping Clock = { ProcessInfo.processInfo.systemUptime },
         wallClock: @escaping WallClock = { Date() },
@@ -174,10 +176,8 @@ final class ListeningController {
         self.now = now
         self.wallClock = wallClock
         self.schedule = schedule
-        feed = AudioFeed(ring: tap.ring)
-        tap.onTrigger = { [weak self] trigger in
-            self?.handle(Trigger(trigger))
-        }
+        feed = AudioFeed(ring: tap.ring, configuration: analysis)
+        observeTriggers(of: tap)
     }
 
     isolated deinit {
@@ -194,6 +194,41 @@ final class ListeningController {
     /// Shown as the menu's warning line from M6.5.2. A denied audio permission looks like this:
     /// macOS reports it as silence, or as a tap that cannot be started.
     var cannotHearAudio: Bool { tapFailed || watchdog.isRaised }
+
+    /// The analysis's configuration: the feed's. A new one takes effect at once, and the analysis
+    /// starts over with it if a stream has started.
+    var analysis: FeatureExtractor.Configuration {
+        get { feed.configuration }
+        set { feed.reconfigure(newValue) }
+    }
+
+    /// Listens to `newTap` from now on, with a new feed on its ring and the same analysis
+    /// configuration. Nothing happens if it is the tap already listened to.
+    ///
+    /// While listening, the old tap is stopped and the new one started by the ordinary `stop()` and
+    /// `start()`, so the stats lines and the state follow them; while not listening, nothing is
+    /// started.
+    func replaceTap(_ newTap: any AudioTapping) {
+        guard newTap !== tap else { return }
+        let wasListening = isListening
+        if wasListening {
+            stop()
+        }
+        tap.onTrigger = nil
+        tap = newTap
+        feed = AudioFeed(ring: newTap.ring, configuration: feed.configuration)
+        observeTriggers(of: newTap)
+        if wasListening {
+            start()
+        }
+    }
+
+    /// Sends `tap`'s triggers to `handle(_:)`.
+    private func observeTriggers(of tap: any AudioTapping) {
+        tap.onTrigger = { [weak self] trigger in
+            self?.handle(Trigger(trigger))
+        }
+    }
 
     func toggle() {
         if isListening {

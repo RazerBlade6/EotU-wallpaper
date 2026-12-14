@@ -18,6 +18,10 @@ final class SceneDriver {
     private let output: Output
     /// The timestamp of the last stats line, or of the first frame before there is one.
     private var lastStatsTimestamp: Double?
+    /// The features read when the scene last moved on; silent before it first has.
+    private(set) var lastFeatures: AudioFeatures = .silent
+    /// The strongest beat read since the last meter reading, 0 if none.
+    private var strongestBeatSinceReading: Float = 0
 
     /// `readFeatures` is called once for each step the scene moves on by. `printsStats` turns on the
     /// once-a-second line, written to `output`.
@@ -39,13 +43,38 @@ final class SceneDriver {
         set { live.director.sparkReach = newValue }
     }
 
+    /// The tuning the scene is made from: the Director's. A new one takes effect at the next frame.
+    var tuning: Tuning {
+        get { live.director.tuning }
+        set { live.director.tuning = newValue }
+    }
+
     /// The scene at `timestamp`, in seconds: the live scene moved on to it, which reads the features
     /// only if it moves on. Prints the stats line if one is due.
     func scene(at timestamp: Double) -> SceneState {
         let readFeatures = readFeatures
-        let scene = live.advance(to: timestamp) { readFeatures() }
+        var read: AudioFeatures?
+        let scene = live.advance(to: timestamp) {
+            let features = readFeatures()
+            read = features
+            return features
+        }
+        if let read {
+            lastFeatures = read
+            strongestBeatSinceReading = max(strongestBeatSinceReading, read.beat)
+        }
         printStatsIfDue(at: timestamp)
         return scene
+    }
+
+    /// The features for a meter: the last ones read, with the strongest beat read since the previous
+    /// call in place of the last read's, so a beat between two readings is not missed. Silent before
+    /// anything has been read.
+    func takeMeterReading() -> AudioFeatures {
+        var reading = lastFeatures
+        reading.beat = strongestBeatSinceReading
+        strongestBeatSinceReading = 0
+        return reading
     }
 
     // MARK: - Stats

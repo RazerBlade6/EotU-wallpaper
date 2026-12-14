@@ -10,7 +10,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var statusMenu: StatusMenu?
     private var listening: ListeningController?
-    private var sceneDriver: SceneDriver?
+    /// The tuning the user has set, applied to the scene and the analysis and kept on disk.
+    private(set) var tuningStore: TuningStore?
+    /// Swaps the real tap and the test signal under the listening controller.
+    private(set) var testSignalSwitch: TestSignalSwitch?
+    private(set) var sceneDriver: SceneDriver?
     private var windowManager: WallpaperWindowManager?
     private var visibility: VisibilityMonitor?
     private var deferredListen: DeferredStart?
@@ -27,19 +31,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // making a sound or touching Core Audio.
         let usesTestSignal = arguments.contains("--test-signal")
 
+        // The tuning comes first: the scene and the analysis start from it. Its changes reach them
+        // through the delegate, since they are made after it.
+        let store = TuningStore(
+            fileURL: TuningStore.defaultURL,
+            apply: { [weak self] tuning in self?.sceneDriver?.tuning = tuning },
+            applyAnalysis: { [weak self] analysis in self?.listening?.analysis = analysis }
+        )
+        tuningStore = store
+
         // Listening never starts by itself; only the menu item, `--listen` or `--test-signal` starts it.
         // `--no-rebuild` is for trials: triggers are printed but the tap is left as it is.
         let tap: any AudioTapping = usesTestSignal ? TestSignalTap() : AudioTap()
         let listening = ListeningController(
             tap: tap,
             printsStats: printsStats,
-            rebuildsOnTriggers: !arguments.contains("--no-rebuild")
+            rebuildsOnTriggers: !arguments.contains("--no-rebuild"),
+            analysis: store.tuning.analysis
         )
         if usesTestSignal && printsStats {
             ListeningController.writeToStandardOutput("audio: test signal in place of the tap")
         }
         listening.observeWorkspace()
         self.listening = listening
+        // The other tap is made only when the switch first needs it, so with `--test-signal` no
+        // `AudioTap` is made unless the test signal is turned off.
+        testSignalSwitch = TestSignalSwitch(
+            listening: listening,
+            isOn: usesTestSignal,
+            currentTap: tap,
+            makeRealTap: { AudioTap() },
+            makeTestTap: { TestSignalTap() }
+        )
         // Only reads the status at launch: registering by itself on first launch comes at M6.5.3.
         let loginItem = LoginItemController(
             service: MainAppLoginItem(),
@@ -68,7 +91,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // One scene for every display, moved on by whichever view draws next, which reads the audio
         // as it does so.
-        let driver = SceneDriver(printsStats: printsStats) { [weak listening] in
+        let driver = SceneDriver(
+            live: LiveScene(director: Director(tuning: store.tuning, atRest: true)),
+            printsStats: printsStats
+        ) { [weak listening] in
             listening?.readFeatures() ?? .silent
         }
         driver.sparkReach = Self.sparkReach(covering: WallpaperWindowManager.currentDisplays())
@@ -117,8 +143,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Releases the tap, the aggregate device and the IOProc rather than leaving them to process exit.
+    /// Also saves a tuning change still waiting for its save.
     func applicationWillTerminate(_ notification: Notification) {
+        tuningStore?.flush()
         listening?.stop()
+    }
+
+    /// The slowest of the views that are drawing: the desktop windows' that are not suspended, and
+    /// the preview window's.
+    func performanceReading() -> PerformanceReading {
+        var views = windowManager?.windows.values.compactMap { $0.contentView as? MetalView } ?? []
+        if let preview = previewWindow?.contentView as? MetalView {
+            views.append(preview)
+        }
+        return PerformanceReading.slowest(of: views.filter { !$0.isSuspended }.map(\.performance))
     }
 
     /// Keeps one window behind the desktop icons on every display, and pauses the ones hidden.

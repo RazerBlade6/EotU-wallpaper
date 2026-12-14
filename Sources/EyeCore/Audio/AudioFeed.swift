@@ -15,7 +15,7 @@ public final class AudioFeed {
     private static let scratchSize = 4096
 
     public let ring: RingBuffer
-    public let configuration: FeatureExtractor.Configuration
+    public private(set) var configuration: FeatureExtractor.Configuration
     /// The running stream's sample rate; nil before the first start.
     public private(set) var sampleRate: Double?
     /// Hops analysed by the current extractor; 0 before the first start.
@@ -63,6 +63,19 @@ public final class AudioFeed {
         self.sampleRate = sampleRate
         lastSampleTime = time
         accountedTime = time
+    }
+
+    /// Changes the analysis's configuration. Nothing happens if it is the same as the current one.
+    ///
+    /// Once a stream has started, the analysis starts over with the new configuration at the same
+    /// rate, and has to learn the level again; the ring and the feed's times are left as they are.
+    /// Before that, the configuration is only kept for the first start.
+    public func reconfigure(_ configuration: FeatureExtractor.Configuration) {
+        guard configuration != self.configuration else { return }
+        self.configuration = configuration
+        if let sampleRate {
+            extractor = FeatureExtractor(sampleRate: sampleRate, configuration: configuration)
+        }
     }
 
     /// Drains the ring into the analysis and returns the features; call once per frame.

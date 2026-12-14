@@ -26,6 +26,10 @@ final class MetalView: NSView {
     private var closeObserver: (any NSObjectProtocol)?
     private var callbacks = FrameRateMeter()
     private var frames = FrameRateMeter()
+    /// The time from the start of each drawn frame's callback to just after its commit.
+    private var cpuTimes = FrameTimeMeter()
+    /// The time the GPU spent on each drawn frame, recorded when its command buffer completes.
+    private var gpuTimes = FrameTimeMeter()
     private var lastStatsTimestamp: Double?
     private var lastDrawable: (format: MTLPixelFormat, width: Int, height: Int)?
     private var lastFailure: String?
@@ -43,9 +47,16 @@ final class MetalView: NSView {
                 // Fresh measurements, so the hidden gap is not reported as one long interval.
                 callbacks = FrameRateMeter()
                 frames = FrameRateMeter()
+                cpuTimes = FrameTimeMeter()
+                gpuTimes = FrameTimeMeter()
                 lastStatsTimestamp = nil
             }
         }
+    }
+
+    /// The frame rate and the mean CPU and GPU times of the frames drawn over the last second.
+    var performance: PerformanceReading {
+        PerformanceReading(framesPerSecond: frames.rate, cpuTime: cpuTimes.average, gpuTime: gpuTimes.average)
     }
 
     /// Whether the display link is paused, or `nil` when there is none. For tests.
@@ -174,6 +185,7 @@ final class MetalView: NSView {
     }
 
     @objc private func step(_ link: CADisplayLink) {
+        let callbackStart = CACurrentMediaTime()
         let timestamp = link.targetTimestamp
         callbacks.record(timestamp)
         defer { printStatsIfDue(at: timestamp) }
@@ -182,7 +194,18 @@ final class MetalView: NSView {
         do {
             let commandBuffer = try renderer.encodeFrame(scene: scene(timestamp), into: drawable.texture)
             commandBuffer.present(drawable)
+            // Runs on a Metal thread: only the GPU time crosses to the main actor.
+            commandBuffer.addCompletedHandler { [weak self] buffer in
+                guard buffer.status == .completed else { return }
+                let gpuTime = buffer.gpuEndTime - buffer.gpuStartTime
+                DispatchQueue.main.async { [weak self] in
+                    MainActor.assumeIsolated {
+                        self?.gpuTimes.record(gpuTime, at: timestamp)
+                    }
+                }
+            }
             commandBuffer.commit()
+            cpuTimes.record(CACurrentMediaTime() - callbackStart, at: timestamp)
             framesDrawn += 1
             frames.record(timestamp)
             lastDrawable = (drawable.texture.pixelFormat, drawable.texture.width, drawable.texture.height)
