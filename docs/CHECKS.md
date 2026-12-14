@@ -465,37 +465,37 @@ M4.1 measurements, on the development Mac (M5 Pro, macOS 26.7.3):
 
 ## M6.5.1 live check: the menu bar icon and the status line
 
-**Outcome: partly seen.** On 2026-12-14, at M6.5.1, on the development Mac (M5 Pro, macOS 26.7.3), the app was bundled by `scripts/bundle.sh` (the bundle's self-test passed) and the bundled binary run directly, `--window --test-signal --stats`, for about 8 seconds, on mains power.
+**Outcome: passed.** On 2026-12-14, at M6.5.1, on the development Mac (M5 Pro, macOS 26.7.3), the app was bundled by `scripts/bundle.sh` (the bundle's self-test passed) and the bundled binary run directly, `--window --test-signal --stats`, for about 8 seconds, on mains power.
 
 - `swift test`: all tests pass (75, 359 and 325 in the three targets).
 - The run launched and printed as before (`power: on mains power, Low Power Mode off`, `playback: running`, `audio: listening started, 48000 Hz 1 ch`), drew at 60 frames a second throughout, and logged no error.
 - The glyph was looked at only as rendered off screen from the same path, at 18 points at 2x and enlarged, on a light and a dark background and dimmed: the core, the hole and the ten spikes read at that size.
-- Not checked, and the user's to check: the icon in the real menu bar, on a light and a dark menu bar; that it dims on Pause and on unplugging, and brightens on Resume and on plugging in, without the menu being opened; and the status line, "Paused: on battery power" after unplugging and "Paused: Low Power Mode" after turning Low Power Mode on while on mains power, absent while running and after a pause by hand. Capturing the screen was not permitted to this session, so none of this was seen.
+- The user's check, on 2026-12-14, after M6.5.4, with the app relaunched from the fresh bundle: passed, with no issue reported. The user had already seen the icon in the menu bar after M6.5.1 and found its shape fine. The icon dims on Pause and on unplugging and brightens on Resume and on plugging in, without the menu being opened; the status line reads as designed on battery and in Low Power Mode, and is absent while running and after a pause by hand. Capturing the screen was not permitted to this session, so none of this was seen by it.
 
 ## M6.5.2 live check: Audio Access… and the warning line
 
-**Outcome: partly seen.** On 2026-12-14, at M6.5.2, on the development Mac (M5 Pro, macOS 26.7.3).
+**Outcome: passed.** On 2026-12-14, at M6.5.2, on the development Mac (M5 Pro, macOS 26.7.3).
 
 - `swift test`: all tests pass (75, 361 and 325 in the three targets). `scripts/bundle.sh` built the app and its self-test passed.
 - The link: `open "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"` started System Settings, which then reported its current pane as `com.apple.settings.PrivacySecurity.extension` ("Privacy & Security") and its window's title as "Screen & System Audio Recording". That is the page with the app's audio access.
 - The new build was not launched: a copy of the app started by the user was already running, and the app allows only one.
-- Not checked, and the user's to check: that choosing Audio Access… in the menu opens that page; and the warning line in the real menu. The line can be raised without touching the permission, by the false alarm recorded at M3.5.2: with the app running and nothing else playing, another process plays digital silence, and about 13 s later the menu's first line should read "Can't hear audio: check Audio Access"; the first real sound clears it.
+- The user's check, on 2026-12-14, after M6.5.4, with the app relaunched from the fresh bundle: passed, with no issue reported. Audio Access… opens the Screen & System Audio Recording page. The warning line was raised by the false alarm recorded at M3.5.2 (another process playing 30 s of digital silence with nothing else playing): the menu's first line read "Can't hear audio: check Audio Access", and real sound cleared it. The warning with the permission actually denied was not run at this step; the condition itself was seen that way at M3.5.2.
 
 ## M6.5.3 live check: Start at Login on by default
 
-**Outcome: partly seen.** On 2026-12-14, at M6.5.3, on the development Mac (M5 Pro, macOS 26.7.3), the app was bundled by `scripts/bundle.sh` (the bundle's self-test passed) and the bundled binary run from the build folder, `--window --test-signal --stats`, for 7 seconds.
+**Outcome: passed.** On 2026-12-14, at M6.5.3, on the development Mac (M5 Pro, macOS 26.7.3), the app was bundled by `scripts/bundle.sh` (the bundle's self-test passed) and the bundled binary run from the build folder, `--window --test-signal --stats`, for 7 seconds.
 
 - `swift test`: all tests pass (75, 367 and 325 in the three targets). The tests use a fake login item and a record kept in memory; one test writes the record to a preferences suite of its own and removes it.
 - From the build folder nothing was registered and nothing stored: the run printed `login item: status not found, location not eligible` and no `first launch` line, and afterwards `defaults read local.eotu.wallpaper` reported that the domain does not exist. The rest of the launch was as before, at 60 frames a second.
-- Not checked, and the user's to check, with the app copied to the Applications folder (no copy was there at the time of this check): the first launch from there turns Start at Login on by itself (the menu item is ticked, the app is listed under Login Items in System Settings, and with `--stats` the line `login item: first launch, registered, status enabled` is printed); a second launch prints no `first launch` line; and after the item is turned off in the menu, the next launch leaves it off.
+- The user's check, on 2026-12-14, after M6.5.4, with the app relaunched from the fresh bundle: passed, with no issue reported. With the app copied to the Applications folder, the first launch from there turned Start at Login on by itself; turned off in the menu, it stayed off at the next launch.
 
 ## M6.5.4 live check: the Option-only items
 
-**Outcome: partly seen.** On 2026-12-14, at M6.5.4, on the development Mac (M5 Pro, macOS 26.7.3), the app was bundled by `scripts/bundle.sh` (the bundle's self-test passed) and the bundled binary run from the build folder, `--window --test-signal --stats`, for 7 seconds.
+**Outcome: passed.** On 2026-12-14, at M6.5.4, on the development Mac (M5 Pro, macOS 26.7.3), the app was bundled by `scripts/bundle.sh` (the bundle's self-test passed) and the bundled binary run from the build folder, `--window --test-signal --stats`, for 7 seconds.
 
 - `swift test`: all tests pass (75, 370 and 325 in the three targets).
 - The run launched, listened and drew at 60 frames a second as before, with no error. The bundle's `Info.plist` carries version 0.1.0 and build 1, so the version line should read "Version 0.1.0 (1)".
-- Not checked, and the user's to check: a plain click on the icon shows no Tuning… item and no version; holding Option and clicking shows Tuning… and "Version 0.1.0 (1)" above Quit, with a separator under them; Tuning… opens the panel; and the version line is grey and does nothing.
+- The user's check, on 2026-12-14, after M6.5.4, with the app relaunched from the fresh bundle: passed, with no issue reported. A plain click shows neither Tuning… nor the version; a click with Option held shows both, and Tuning… opens the panel.
 
 ## Carried forward from M2
 
