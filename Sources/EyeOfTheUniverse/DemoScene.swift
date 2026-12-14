@@ -2,7 +2,7 @@ import EyeCore
 import Foundation
 
 /// A moving scene for development, drawn in place of the rest pose with `--demo`, so that the warp's
-/// wobble and rings can be seen in motion before the Director exists. Temporary: the Director replaces it at M5.4.
+/// wobble and rings, and the rays, can be seen in motion before the Director exists. Temporary: the Director replaces it at M5.4.
 enum DemoScene {
     /// The wobble's strength, in scene units.
     static let wobbleStrength: Float = 0.012
@@ -27,10 +27,20 @@ enum DemoScene {
     static let bulgeDecay = 0.25
     /// The bulge's radius, in scene units.
     static let bulgeRadius: Float = 0.3
+    /// The rays' strength and length between launches, the rest pose's, in `Double` so that the
+    /// sums below are worked out before they are narrowed; a test checks them against the rest pose.
+    static let rayStrengthBase = 0.15
+    static let rayLengthBase = 0.3
+    /// How much each launch adds to the rays' strength and length, and how fast each addition decays
+    /// by 1/e, in seconds.
+    static let rayStrengthPeak = 0.3
+    static let rayStrengthDecay = 0.4
+    static let rayLengthPeak = 0.25
+    static let rayLengthDecay = 0.6
 
     /// The scene `seconds` after launch: the rest pose with a wobble whose phases advance at
-    /// `wobbleRates`, a ring launched every `ringInterval`, and a bulge that pulses with each launch.
-    /// A pure function of the time.
+    /// `wobbleRates`, a ring launched every `ringInterval`, and a bulge and the rays that pulse with
+    /// each launch. A pure function of the time.
     static func scene(at seconds: Double) -> SceneState {
         var scene = SceneState.rest
         scene.wobbleStrength = wobbleStrength
@@ -61,6 +71,10 @@ enum DemoScene {
         let sinceLaunch = max(seconds - ringInterval * (seconds / ringInterval).rounded(.down), 0)
         scene.bulge = Float(bulgePeak * exp(-sinceLaunch / bulgeDecay))
         scene.bulgeRadius = bulgeRadius
+        // The rays flare from the rest pose's with each launch and settle back; their onset stays
+        // the rest pose's.
+        scene.rayStrength = Float(rayStrengthBase + rayStrengthPeak * exp(-sinceLaunch / rayStrengthDecay))
+        scene.rayLength = Float(rayLengthBase + rayLengthPeak * exp(-sinceLaunch / rayLengthDecay))
         return scene
     }
 

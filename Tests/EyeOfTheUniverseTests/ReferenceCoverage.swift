@@ -63,6 +63,52 @@ struct StoredField {
     }
 }
 
+/// A half-resolution texture as the reference works it out, one value per half-resolution pixel, in
+/// `Double`: the light pass's or the ray pass's, without the 16-bit float storage.
+struct HalfResolution: Sendable {
+    let width: Int
+    let height: Int
+    let values: [Double]
+
+    /// The texture read at drawable position (x, y), as a GPU filters it: half-resolution texel i's
+    /// centre at i + 0.5 stands for drawable position 2 i + 1, bilinear between texel centres, and
+    /// texels beyond the border clamped to it.
+    func sample(x: Double, y: Double) -> Double {
+        let u = 0.5 * x - 0.5
+        let v = 0.5 * y - 0.5
+        let x0 = u.rounded(.down)
+        let y0 = v.rounded(.down)
+        let fx = u - x0
+        let fy = v - y0
+        let i = Int(x0)
+        let j = Int(y0)
+        let left = min(max(i, 0), width - 1)
+        let right = min(max(i + 1, 0), width - 1)
+        let top = min(max(j, 0), height - 1)
+        let bottom = min(max(j + 1, 0), height - 1)
+        let upper = values[top * width + left] * (1 - fx) + values[top * width + right] * fx
+        let lower = values[bottom * width + left] * (1 - fx) + values[bottom * width + right] * fx
+        return upper * (1 - fy) + lower * fy
+    }
+}
+
+/// The lowbias32 integer hash, as `Scene.metal` has it, with the same wrapping arithmetic.
+func referenceLowbias32(_ value: UInt32) -> UInt32 {
+    var x = value
+    x ^= x >> 16
+    x = x &* 0x7feb_352d
+    x ^= x >> 15
+    x = x &* 0x846c_a68b
+    x ^= x >> 16
+    return x
+}
+
+/// The noise of a pixel's integer coordinates, in [0, 1), as `dither_noise` in `Scene.metal` has it:
+/// the hash's top 24 bits, which a float holds exactly.
+func referenceNoise(x: UInt32, y: UInt32) -> Float {
+    Float(referenceLowbias32(x &+ referenceLowbias32(y)) >> 8) * (1.0 / 16_777_216.0)
+}
+
 /// The warp, as the formula has it, applied to a scene position p, with r = |p|. First the bulge, of
 /// strength b and radius B, and the rings, up to four, each with a radius R_i and a strength A_i,
 /// sharing a width w:
@@ -190,14 +236,34 @@ struct ReferenceWarp: Sendable {
 /// haze = hazeStrength (1 - exp(-d / hazeOnset)) exp(-d / hazeRadius) exp(-max(r - rimRadius, 0) / hazeReach),
 /// without the second factor when there is no onset,
 /// mask = smoothstep(holeRadius, 1.25 holeRadius, r), or 1 without a hole, and
-/// G = (halo + haze) mask. The brightness, k, as a fraction of the eye's in the blue channel, is
-/// coverage + (1 - coverage) G glowBlue / colourBlue, with both blues in linear light. None of them
-/// has the shoulder or the dither.
+/// G = (halo + haze) mask.
+///
+/// With rays (a ray strength and a ray length above 0), the light pass at every half-resolution pixel,
+/// whose drawable position P is twice its own, with q the warped position P reads the eye at, d the
+/// distance there, r q's distance from the eye's centre, both in source pixels, and s as above:
+/// cover = clamp(0.5 - d s / 2, 0, 1),
+/// core = exp(-(r / (0.75 rimRadius))^2) mask, or 0 when rimRadius is 0 or less, and
+/// L = core (1 - cover) + 0.5 cover.
+/// Then the ray pass at every half-resolution pixel, with C the target's centre, v = P - C and
+/// r = |v| / pixelsPerUnit in scene units, and the jitter the noise of the half-resolution pixel's
+/// integer coordinates:
+/// R = (2 / 32) sum over k = 0 ..< 32 of L(C + v (1 - l_k / r)) (1 - l_k / rayLength),
+/// l_k = (k + jitter) / 32 rayLength, stopping at the first l_k at or beyond r, and R = 0 when r is 0.
+/// r and l_k are worked out in `Float` as the shader does, so that the two stop at the same step; the
+/// rest is in `Double`. L and R are read bilinearly, clamped to the edge, as `HalfResolution` reads
+/// them. Each pixel's rays, from the pixel centre's d and r as the glow takes them, are
+/// rays = rayStrength R(pixel centre) mask (1 - exp(-d / rayOnset)),
+/// without the last factor when there is no onset, and 0 without rays.
+///
+/// The brightness, k, as a fraction of the eye's in the blue channel, is
+/// coverage + (1 - coverage) (G + rays) glowBlue / colourBlue, with both blues in linear light. None of
+/// them has the shoulder or the dither.
 struct ReferenceCoverage {
     let width: Int
     let height: Int
     let values: [Double]
     let glowValues: [Double]
+    let rayValues: [Double]
     let brightnessValues: [Double]
 
     /// The coverage of pixel (x, y).
@@ -208,6 +274,11 @@ struct ReferenceCoverage {
     /// The glow's level at pixel (x, y), G, as a multiple of the glow colour.
     func glow(x: Int, y: Int) -> Double {
         glowValues[y * width + x]
+    }
+
+    /// The rays' level at pixel (x, y), as a multiple of the glow colour.
+    func rays(x: Int, y: Int) -> Double {
+        rayValues[y * width + x]
     }
 
     /// The brightness of pixel (x, y), k, as a fraction of the eye's.
@@ -234,6 +305,9 @@ struct ReferenceCoverage {
         let hazeOnset = Double(uniforms.hazeOnset)
         let rimRadius = Double(uniforms.rimRadius)
         let holeRadius = Double(uniforms.holeRadius)
+        let rayStrength = Double(uniforms.rayStrength)
+        let rayOnset = Double(uniforms.rayOnset)
+        let hasRays = uniforms.rayStrength > 0 && uniforms.rayLength > 0
         let glowToColour = Double(uniforms.glowColour.z) / Double(uniforms.colour.z)
         let warp = ReferenceWarp(uniforms: uniforms)
 
@@ -257,46 +331,113 @@ struct ReferenceCoverage {
             return t * t * (3 - 2 * t)
         }
 
+        @Sendable func mask(_ r: Double) -> Double {
+            holeRadius > 0 ? smoothstep(holeRadius, 1.25 * holeRadius, r) : 1
+        }
+
+        // The two half-resolution passes, when there are rays.
+        let rayTexture: HalfResolution? = hasRays ? {
+            let halfWidth = (width + 1) / 2
+            let halfHeight = (height + 1) / 2
+            let light = HalfResolution(
+                width: halfWidth,
+                height: halfHeight,
+                values: Self.perPixel(width: halfWidth, height: halfHeight) { i, j in
+                    let position = source(pixelX: Double(2 * i + 1), pixelY: Double(2 * j + 1))
+                    let d = field.distance(x: position.x, y: position.y)
+                    let cover = min(max(0.5 - d * s * 0.5, 0), 1)
+                    var core = 0.0
+                    if rimRadius > 0 {
+                        let dx = position.x - centreX
+                        let dy = position.y - centreY
+                        let r = (dx * dx + dy * dy).squareRoot()
+                        let u = r / (0.75 * rimRadius)
+                        core = exp(-u * u) * mask(r)
+                    }
+                    return core * (1 - cover) + 0.5 * cover
+                }
+            )
+            let rayLength = uniforms.rayLength
+            let pixelsPerUnitFloat = uniforms.pixelsPerUnit
+            let centre = 0.5 * uniforms.resolution
+            return HalfResolution(
+                width: halfWidth,
+                height: halfHeight,
+                values: Self.perPixel(width: halfWidth, height: halfHeight) { i, j in
+                    // In Float, as the shader works them out, so that both stop at the same step.
+                    let vx = Float(2 * i + 1) - centre.x
+                    let vy = Float(2 * j + 1) - centre.y
+                    let r = (vx * vx + vy * vy).squareRoot() / pixelsPerUnitFloat
+                    guard r > 0 else { return 0 }
+                    let jitter = referenceNoise(x: UInt32(i), y: UInt32(j))
+                    var total = 0.0
+                    for k in 0 ..< 32 {
+                        let l = (Float(k) + jitter) / 32 * rayLength
+                        if l >= r { break }
+                        let along = 1 - Double(l) / Double(r)
+                        let lit = light.sample(
+                            x: Double(centre.x) + Double(vx) * along,
+                            y: Double(centre.y) + Double(vy) * along
+                        )
+                        total += lit * (1 - Double(l) / Double(rayLength))
+                    }
+                    return total * (2.0 / 32)
+                }
+            )
+        }() : nil
+
         var values = [Double](repeating: 0, count: width * height)
         var glowValues = [Double](repeating: 0, count: width * height)
+        var rayValues = [Double](repeating: 0, count: width * height)
         var brightnessValues = [Double](repeating: 0, count: width * height)
         values.withUnsafeMutableBufferPointer { values in
             glowValues.withUnsafeMutableBufferPointer { glowValues in
-                brightnessValues.withUnsafeMutableBufferPointer { brightnessValues in
-                    // Each row writes only its own values, so the rows can run at once.
-                    nonisolated(unsafe) let values = values
-                    nonisolated(unsafe) let glowValues = glowValues
-                    nonisolated(unsafe) let brightnessValues = brightnessValues
-                    DispatchQueue.concurrentPerform(iterations: height) { y in
-                        for x in 0 ..< width {
-                            var total = 0.0
-                            for j in 0 ..< n {
-                                for i in 0 ..< n {
-                                    let d = distance(
-                                        pixelX: Double(x) + 0.5 + (Double(i) + 0.5) / Double(n) - 0.5,
-                                        pixelY: Double(y) + 0.5 + (Double(j) + 0.5) / Double(n) - 0.5
-                                    )
-                                    total += min(max(0.5 - d * s * Double(n), 0), 1)
+                rayValues.withUnsafeMutableBufferPointer { rayValues in
+                    brightnessValues.withUnsafeMutableBufferPointer { brightnessValues in
+                        // Each row writes only its own values, so the rows can run at once.
+                        nonisolated(unsafe) let values = values
+                        nonisolated(unsafe) let glowValues = glowValues
+                        nonisolated(unsafe) let rayValues = rayValues
+                        nonisolated(unsafe) let brightnessValues = brightnessValues
+                        DispatchQueue.concurrentPerform(iterations: height) { y in
+                            for x in 0 ..< width {
+                                var total = 0.0
+                                for j in 0 ..< n {
+                                    for i in 0 ..< n {
+                                        let d = distance(
+                                            pixelX: Double(x) + 0.5 + (Double(i) + 0.5) / Double(n) - 0.5,
+                                            pixelY: Double(y) + 0.5 + (Double(j) + 0.5) / Double(n) - 0.5
+                                        )
+                                        total += min(max(0.5 - d * s * Double(n), 0), 1)
+                                    }
                                 }
+                                let coverage = total / Double(n * n)
+                                var glow = 0.0
+                                var rays = 0.0
+                                if haloStrength > 0 || hazeStrength > 0 || rayTexture != nil {
+                                    let position = source(pixelX: Double(x) + 0.5, pixelY: Double(y) + 0.5)
+                                    let outside = max(field.distance(x: position.x, y: position.y), 0)
+                                    let dx = position.x - centreX
+                                    let dy = position.y - centreY
+                                    let r = (dx * dx + dy * dy).squareRoot()
+                                    if haloStrength > 0 || hazeStrength > 0 {
+                                        let halo = haloStrength * exp(-outside / haloRadius)
+                                        let rise = hazeOnset > 0 ? 1 - exp(-outside / hazeOnset) : 1
+                                        let haze = hazeStrength * rise * exp(-outside / hazeRadius)
+                                            * exp(-max(r - rimRadius, 0) / hazeReach)
+                                        glow = (halo + haze) * mask(r)
+                                    }
+                                    if let rayTexture {
+                                        let gathered = rayTexture.sample(x: Double(x) + 0.5, y: Double(y) + 0.5)
+                                        let rise = rayOnset > 0 ? 1 - exp(-outside / rayOnset) : 1
+                                        rays = rayStrength * gathered * mask(r) * rise
+                                    }
+                                }
+                                values[y * width + x] = coverage
+                                glowValues[y * width + x] = glow
+                                rayValues[y * width + x] = rays
+                                brightnessValues[y * width + x] = coverage + (1 - coverage) * (glow + rays) * glowToColour
                             }
-                            let coverage = total / Double(n * n)
-                            var glow = 0.0
-                            if haloStrength > 0 || hazeStrength > 0 {
-                                let position = source(pixelX: Double(x) + 0.5, pixelY: Double(y) + 0.5)
-                                let outside = max(field.distance(x: position.x, y: position.y), 0)
-                                let dx = position.x - centreX
-                                let dy = position.y - centreY
-                                let r = (dx * dx + dy * dy).squareRoot()
-                                let halo = haloStrength * exp(-outside / haloRadius)
-                                let rise = hazeOnset > 0 ? 1 - exp(-outside / hazeOnset) : 1
-                                let haze = hazeStrength * rise * exp(-outside / hazeRadius)
-                                    * exp(-max(r - rimRadius, 0) / hazeReach)
-                                let mask = holeRadius > 0 ? smoothstep(holeRadius, 1.25 * holeRadius, r) : 1
-                                glow = (halo + haze) * mask
-                            }
-                            values[y * width + x] = coverage
-                            glowValues[y * width + x] = glow
-                            brightnessValues[y * width + x] = coverage + (1 - coverage) * glow * glowToColour
                         }
                     }
                 }
@@ -306,6 +447,26 @@ struct ReferenceCoverage {
         self.height = height
         self.values = values
         self.glowValues = glowValues
+        self.rayValues = rayValues
         self.brightnessValues = brightnessValues
+    }
+
+    /// `value` at every pixel of a `width` x `height` grid, row by row, the rows worked out at once.
+    private static func perPixel(
+        width: Int,
+        height: Int,
+        _ value: @Sendable (_ x: Int, _ y: Int) -> Double
+    ) -> [Double] {
+        var values = [Double](repeating: 0, count: width * height)
+        values.withUnsafeMutableBufferPointer { values in
+            // Each row writes only its own values.
+            nonisolated(unsafe) let values = values
+            DispatchQueue.concurrentPerform(iterations: height) { y in
+                for x in 0 ..< width {
+                    values[y * width + x] = value(x, y)
+                }
+            }
+        }
+        return values
     }
 }

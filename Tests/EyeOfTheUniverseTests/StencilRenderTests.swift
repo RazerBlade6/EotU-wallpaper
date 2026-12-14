@@ -16,11 +16,21 @@ private let stencil = Result<Stencil, any Error> {
     return Stencil(mask: mask, field: DistanceField(mask: mask))
 }
 
-/// The eye at rest without its glow, so that every pixel's brightness is the eye's coverage alone.
+/// The eye at rest without its glow or its rays, so that every pixel's brightness is the eye's
+/// coverage alone.
 private let restWithoutGlow: SceneState = {
     var scene = SceneState.rest
     scene.haloStrength = 0
     scene.hazeStrength = 0
+    scene.rayStrength = 0
+    return scene
+}()
+
+/// The eye at rest, glow and all, without its rays, for the checks against the reference under its
+/// bounds for the glow.
+private let restWithoutRays: SceneState = {
+    var scene = SceneState.rest
+    scene.rayStrength = 0
     return scene
 }()
 
@@ -219,12 +229,13 @@ private func checkRestingEye(width: Int, height: Int, edgeSamples: UInt32) throw
     }
 }
 
-/// Renders the eye at rest, glow and all, and checks every pixel's brightness against the reference:
-/// within 0.005 where the reference has no coverage at all, and within 0.03 elsewhere.
+/// Renders the eye at rest, glow and all but without its rays, and checks every pixel's brightness
+/// against the reference: within 0.005 where the reference has no coverage at all, and within 0.03
+/// elsewhere.
 @MainActor
 @discardableResult
 private func checkGlowingEye(width: Int, height: Int) throws -> (rendered: StencilFrame, reference: ReferenceCoverage) {
-    let rendered = try renderStencil(.rest, width: width, height: height)
+    let rendered = try renderStencil(restWithoutRays, width: width, height: height)
     try rendered.frame.dumpIfRequested(as: "m4.4-\(width)x\(height).png")
     #expect(rendered.uniforms.haloStrength == SceneState.rest.haloStrength)
     #expect(rendered.uniforms.hazeStrength == SceneState.rest.hazeStrength)
@@ -275,9 +286,10 @@ private func checkBlackCentre(width: Int, height: Int) throws {
 @Test func glowingEyeOnALargeTarget() throws {
     let (rendered, reference) = try checkGlowingEye(width: 1600, height: 1000)
 
-    // The corners are far enough from the eye for the glow to have died away.
+    // The corners are far enough from the eye for the glow, and the rays, to have died away.
+    let rest = try renderStencil(.rest, width: 1600, height: 1000)
     for (x, y) in [(0, 0), (1599, 0), (0, 999), (1599, 999)] {
-        #expect(rendered.frame[x, y].isBlack, "(\(x), \(y)): \(rendered.frame[x, y])")
+        #expect(rest.frame[x, y].isBlack, "(\(x), \(y)): \(rest.frame[x, y])")
     }
 
     // Just beyond the rim of the eye's core, between the spokes, the haze still shows. In each eighth
@@ -313,9 +325,9 @@ private func checkBlackCentre(width: Int, height: Int) throws {
     try rendered.frame.dumpIfRequested(as: "m4.4-3600x2338.png")
 }
 
-/// The eye at rest, glow and all, with the demo's wobble at fixed phases.
+/// The eye at rest, glow and all but without its rays, with the demo's wobble at fixed phases.
 private let restWithAWobble: SceneState = {
-    var scene = SceneState.rest
+    var scene = restWithoutRays
     scene.wobbleStrength = 0.012
     scene.wobblePhases = SIMD3(0.4, 2.1, 4.0)
     return scene
@@ -363,9 +375,9 @@ private func checkWobblingEye(width: Int, height: Int) throws -> StencilFrame {
     #expect(notBlack == 0, "\(notBlack) of \(inHole) pixels within 0.6 hole radii are not black")
 }
 
-/// The eye at rest, glow and all, with four rings.
+/// The eye at rest, glow and all but without its rays, with four rings.
 private let restWithRings: SceneState = {
-    var scene = SceneState.rest
+    var scene = restWithoutRays
     scene.ringRadii = SIMD4(0.2, 0.45, 0.7, 0.95)
     scene.ringStrengths = SIMD4(0.035, 0.03, 0.02, 0.01)
     scene.ringWidth = 0.07
@@ -397,9 +409,9 @@ private func checkRingedEye(width: Int, height: Int) throws -> StencilFrame {
     try rendered.frame.dumpIfRequested(as: "m4.5.2-rings-1600x1000.png")
 }
 
-/// The eye at rest, glow and all, with a bulge.
+/// The eye at rest, glow and all but without its rays, with a bulge.
 private let restWithABulge: SceneState = {
-    var scene = SceneState.rest
+    var scene = restWithoutRays
     scene.bulge = 0.25
     scene.bulgeRadius = 0.3
     return scene
@@ -458,4 +470,54 @@ private func checkBulgingEye(width: Int, height: Int) throws -> StencilFrame {
     guard let path = ProcessInfo.processInfo.environment[RenderedFrame.dumpVariable], !path.isEmpty else { return }
     let rendered = try renderStencil(DemoScene.scene(at: 3.0), width: 1600, height: 1000)
     try rendered.frame.dumpIfRequested(as: "m4.5-demo-1600x1000.png")
+}
+
+// MARK: - Rays
+
+/// The largest differences between the rendered and the reference brightness, over the pixels the
+/// reference has no coverage of at all and over the rest, for the real stencil drawn with `scene`.
+@MainActor
+private func checkRays(_ scene: SceneState, width: Int, height: Int) throws -> (uncovered: Double, covered: Double) {
+    let rendered = try renderStencil(scene, width: width, height: height)
+    let reference = ReferenceCoverage(field: rendered.field, uniforms: rendered.uniforms)
+    return rendered.worstBrightnessDifferences(from: reference)
+}
+
+@MainActor
+@Test func raysOfTheRestingEyeMatchTheReference() throws {
+    // The rest pose, rays and all: within 0.01 where the reference has no coverage at all, and within
+    // 0.03 elsewhere.
+    #expect(SceneState.rest.rayStrength > 0 && SceneState.rest.rayLength > 0)
+    let worst = try checkRays(.rest, width: 720, height: 450)
+    #expect(worst.uncovered <= 0.01, "off the reference by up to \(worst.uncovered) where it has no coverage")
+    #expect(worst.covered <= 0.03, "off the reference by up to \(worst.covered) elsewhere")
+}
+
+@MainActor
+@Test func raysBrightenTheRestingEyesSurroundings() throws {
+    let rays = try renderStencil(.rest, width: 1600, height: 1000)
+    let plain = try renderStencil(restWithoutRays, width: 1600, height: 1000)
+    var brighter = 0
+    var darkest = 0
+    for y in 0 ..< rays.height {
+        for x in 0 ..< rays.width {
+            let difference = rays.frame[x, y].blue - plain.frame[x, y].blue
+            if difference > 4 { brighter += 1 }
+            darkest = min(darkest, difference)
+        }
+    }
+    #expect(brighter >= 1000, "only \(brighter) pixels are brighter in blue by more than 4 code values")
+    #expect(darkest >= -1, "a pixel is darker in blue by \(-darkest) code values with the rays")
+}
+
+/// The eye at rest with stronger, longer rays, for looking at by eye. Rendered only when frames are
+/// being dumped, and not compared with the reference.
+@MainActor
+@Test func dumpTheRays() throws {
+    guard let path = ProcessInfo.processInfo.environment[RenderedFrame.dumpVariable], !path.isEmpty else { return }
+    var scene = SceneState.rest
+    scene.rayStrength = 0.5
+    scene.rayLength = 0.5
+    let rendered = try renderStencil(scene, width: 1600, height: 1000)
+    try rendered.frame.dumpIfRequested(as: "m4.6-rays-1600x1000.png")
 }

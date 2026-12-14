@@ -63,12 +63,27 @@ static float eye_coverage(float2 pixel,
     return total / (taps * taps);
 }
 
+// The distance from the eye's centre to where scene position p reads the eye, in source pixels. p is
+// already warped, so whatever is masked or shaped by this distance moves with the eye.
+static float eye_radius(float2 p, constant SceneUniforms &uniforms) {
+    return length(scene_to_source(p, uniforms) - uniforms.artCentre);
+}
+
 // Where the glow comes back around the hole, as multiples of the hole's radius: nothing within the
 // inner radius of the eye's centre is lit, and the glow returns smoothly by the outer one. The inner
 // radius is the hole's own, so the hole stays fully black and the pattern around it keeps its glow;
 // the outer one takes in the corners where the hole's outline bulges beyond its circle.
 constant float glowMaskInner = 1.0;
 constant float glowMaskOuter = 1.25;
+
+// The hole's mask at distance r from the eye's centre, in source pixels: 0 within the hole, rising
+// smoothly to 1 between glowMaskInner and glowMaskOuter hole radii, and 1 everywhere without a hole.
+// The glow, the light the rays are made from and the rays themselves all take it, so none of them
+// lights the hole.
+static float hole_mask(float r, constant SceneUniforms &uniforms) {
+    float hole = uniforms.holeRadius;
+    return hole > 0.0 ? smoothstep(glowMaskInner * hole, glowMaskOuter * hole, r) : 1.0;
+}
 
 // The glow at scene position p, `d` source pixels from the eye's edge (eye_distance at p), as a
 // multiple of the glow colour in linear light. Two parts: a tight halo that hugs the whole outline,
@@ -87,13 +102,11 @@ static float eye_glow(float2 p, float d, constant SceneUniforms &uniforms) {
         return 0.0;
     }
     float outside = max(d, 0.0);
-    float r = length(scene_to_source(p, uniforms) - uniforms.artCentre);
+    float r = eye_radius(p, uniforms);
     float halo = uniforms.haloStrength * exp(-outside / uniforms.haloRadius);
     float onset = uniforms.hazeOnset;
     float rise = onset > 0.0 ? 1.0 - exp(-outside / onset) : 1.0;
     float haze = uniforms.hazeStrength * rise * exp(-outside / uniforms.hazeRadius)
         * exp(-max(r - uniforms.rimRadius, 0.0) / uniforms.hazeReach);
-    float hole = uniforms.holeRadius;
-    float mask = hole > 0.0 ? smoothstep(glowMaskInner * hole, glowMaskOuter * hole, r) : 1.0;
-    return (halo + haze) * mask;
+    return (halo + haze) * hole_mask(r, uniforms);
 }

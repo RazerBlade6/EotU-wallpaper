@@ -205,8 +205,8 @@ private func expectDisc(
 // MARK: - Uniforms
 
 @Test func uniformLayoutMatchesTheShader() throws {
-    #expect(MemoryLayout<SceneUniforms>.size == 176)
-    #expect(MemoryLayout<SceneUniforms>.stride == 176)
+    #expect(MemoryLayout<SceneUniforms>.size == 192)
+    #expect(MemoryLayout<SceneUniforms>.stride == 192)
     #expect(MemoryLayout<SceneUniforms>.alignment == 16)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.resolution) == 0)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.artCentre) == 8)
@@ -232,6 +232,9 @@ private func expectDisc(
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.ringStrengths) == 144)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.ringWidth) == 160)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.bulgeRadius) == 164)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.rayStrength) == 168)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.rayLength) == 172)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.rayOnset) == 176)
 
     // Ask Metal for the shader's own layout of the struct.
     let device = try #require(MTLCreateSystemDefaultDevice())
@@ -256,6 +259,7 @@ private func expectDisc(
         "hazeRadius": 52, "hazeReach": 56, "rimRadius": 60, "holeRadius": 64, "hazeOnset": 68,
         "wobbleStrength": 72, "bulge": 76, "colour": 80, "glowColour": 96, "wobblePhases": 112,
         "ringRadii": 128, "ringStrengths": 144, "ringWidth": 160, "bulgeRadius": 164,
+        "rayStrength": 168, "rayLength": 172, "rayOnset": 176,
     ])
 }
 
@@ -293,7 +297,10 @@ private func expectDisc(
             ringRadii: .zero,
             ringStrengths: .zero,
             ringWidth: 0.07,
-            bulgeRadius: 0.3
+            bulgeRadius: 0.3,
+            rayStrength: 0,
+            rayLength: 0.3,
+            rayOnset: 0
         ), "\(width) x \(height)")
     }
 }
@@ -1626,4 +1633,243 @@ private func discRenderer() throws -> Renderer {
     let coverage = stillFrame.coverage(x: x, y: y, of: still.colour)
     #expect(coverage >= 0.99, "without the bulge: coverage \(coverage)")
     #expect(frame[x, y].isBlack, "with the bulge: \(frame[x, y])")
+}
+
+// MARK: - Rays
+
+@Test func uniformsCarryTheRays() {
+    var scene = SceneState(
+        eyeScale: 0.5, colour: SIMD3(0.2, 0.5, 0.9), rayStrength: 0.4, rayLength: 0.5, rayOnset: 0.05
+    )
+    func uniforms() -> SceneUniforms { SceneUniforms(scene: scene, geometry: geometry, width: 128, height: 96) }
+    // The strength as it is, the length in scene units, the unit the ray pass steps in on the screen,
+    // and the onset in source pixels of 0.0125 units, to within a float's rounding.
+    #expect(uniforms().unitsPerSourcePixel == 0.0125)
+    #expect(uniforms().rayStrength == 0.4)
+    #expect(uniforms().rayLength == 0.5)
+    #expect(abs(uniforms().rayOnset - 4) <= 1e-6 * 4, "\(uniforms().rayOnset)")
+    // A negative value of each is none.
+    scene.rayStrength = -0.4
+    scene.rayLength = -0.5
+    scene.rayOnset = -0.05
+    #expect(uniforms().rayStrength == 0)
+    #expect(uniforms().rayLength == 0)
+    #expect(uniforms().rayOnset == 0)
+}
+
+/// The scene of spokedGlowScene with rays of `rayStrength`, `rayLength` and `rayOnset`.
+private func spokedRayScene(eyeScale: Float, rayStrength: Float, rayLength: Float, rayOnset: Float = 0) -> SceneState {
+    var scene = spokedGlowScene(eyeScale: eyeScale, wobbleStrength: 0, wobblePhases: .zero)
+    scene.rayStrength = rayStrength
+    scene.rayLength = rayLength
+    scene.rayOnset = rayOnset
+    return scene
+}
+
+/// The largest differences between the rendered and the reference brightness, as worstDifferences
+/// measures them, for `scene` drawn at `width` x `height`, with the bounds for rays checked: within
+/// 0.01 where the reference has no coverage at all, and within 0.03 elsewhere.
+@MainActor
+@discardableResult
+private func expectRayBounds(
+    _ renderer: Renderer,
+    field: StoredField,
+    scene: SceneState,
+    width: Int,
+    height: Int,
+    sourceLocation: SourceLocation = #_sourceLocation
+) throws -> (frame: Frame, reference: ReferenceCoverage) {
+    let uniforms = SceneUniforms(scene: scene, geometry: renderer.geometry, width: width, height: height)
+    let s = uniforms.pixelsPerUnit * uniforms.unitsPerSourcePixel
+    let frame = try render(renderer, scene: scene, width: width, height: height)
+    let reference = ReferenceCoverage(field: field, uniforms: uniforms)
+    let worst = worstDifferences(frame, from: reference, colour: scene.colour)
+    #expect(
+        worst.uncovered <= 0.01,
+        "s = \(s): off the reference by up to \(worst.uncovered) where it has no coverage",
+        sourceLocation: sourceLocation
+    )
+    #expect(
+        worst.covered <= 0.03,
+        "s = \(s): off the reference by up to \(worst.covered) elsewhere",
+        sourceLocation: sourceLocation
+    )
+    return (frame, reference)
+}
+
+@MainActor
+@Test func withoutARayStrengthOrLengthThereAreNoRays() throws {
+    let renderer = try makeRenderer(mask: spokedMask(), geometry: spokedGlowGeometry)
+    // The scales of glowMatchesTheReferenceOnThinShapes: s = 0.22, 0.6, 1.13 and 2.7.
+    let cases: [(eyeScale: Float, width: Int, height: Int)] = [
+        (0.66, 80, 60), (0.9, 160, 120), (1.017, 240, 200), (1.8984, 300, 256),
+    ]
+    for (eyeScale, width, height) in cases {
+        let plain = spokedGlowScene(eyeScale: eyeScale, wobbleStrength: 0, wobblePhases: .zero)
+        let plainFrame = try render(renderer, scene: plain, width: width, height: height)
+        let noStrength = spokedRayScene(eyeScale: eyeScale, rayStrength: 0, rayLength: 0.5)
+        #expect(try render(renderer, scene: noStrength, width: width, height: height) == plainFrame, "eye scale \(eyeScale)")
+        let noLength = spokedRayScene(eyeScale: eyeScale, rayStrength: 0.5, rayLength: 0)
+        #expect(try render(renderer, scene: noLength, width: width, height: height) == plainFrame, "eye scale \(eyeScale)")
+    }
+    // Neither pass was drawn, so no textures were made for them.
+    #expect(renderer.rayTargetSizeCount == 0)
+}
+
+@MainActor
+@Test func raysMatchTheReferenceOnThinShapes() throws {
+    let mask = spokedMask()
+    let renderer = try makeRenderer(mask: mask, geometry: spokedGlowGeometry)
+    let field = try storedField(of: mask, device: renderer.device)
+    // s = 0.6, 1.13 and 2.7, as in glowMatchesTheReferenceOnThinShapes.
+    let cases: [(eyeScale: Float, width: Int, height: Int)] = [
+        (0.9, 160, 120), (1.017, 240, 200), (1.8984, 300, 256),
+    ]
+    for (eyeScale, width, height) in cases {
+        // The rays over the glow.
+        let rays = spokedRayScene(eyeScale: eyeScale, rayStrength: 0.5, rayLength: 0.4, rayOnset: 0.02)
+        try expectRayBounds(renderer, field: field, scene: rays, width: width, height: height)
+
+        // With the warp of bulgeMatchesTheReferenceOnThinShapes as well: the bulge, the rings and the
+        // wobble.
+        var warped = rays
+        warped.bulge = 0.2
+        warped.bulgeRadius = 0.3
+        warped.ringRadii = SIMD4(0.15, 0.35, 0.6, 0.85)
+        warped.ringStrengths = SIMD4(0.03, 0.025, 0.02, 0.015)
+        warped.ringWidth = 0.07
+        warped.wobbleStrength = 0.02
+        warped.wobblePhases = SIMD3(0.4, 2.1, 4.0)
+        try expectRayBounds(renderer, field: field, scene: warped, width: width, height: height)
+    }
+}
+
+@MainActor
+@Test func aBeamBeyondABarFollowsTheFormula() throws {
+    // A hard-edged bar of source pixels whose centres lie 10 to 110 right of the centre (150, 32) and
+    // within 4 of it vertically, so it covers source x from 160 to 260 and y from 28 to 36, in a
+    // 320 x 64 field. A 400 x 64 target makes a scene unit 32 pixels, and an eye scale of 1 over a
+    // radius of 32 makes s = 1 exactly, with 1 / 32 scene units per source pixel; drawable positions
+    // are source positions moved 50 right, so the bar ends at drawable x = 310. No hole and no core,
+    // so the only light is the bar's own, and no glow.
+    let mask = hardMask(width: 320, height: 64) { x, y in
+        let dx = Double(x) + 0.5 - 150
+        let dy = Double(y) + 0.5 - 32
+        return dx > 10 && dx < 110 && abs(dy) < 4
+    }
+    let geometry = ArtGeometry(width: 320, height: 64, centre: SIMD2(150, 32), radius: 32, holeRadius: 0, rimRadius: 0)
+    let renderer = try makeRenderer(mask: mask, geometry: geometry)
+    // A length of 40 source pixels.
+    var scene = SceneState(eyeScale: 1, colour: SIMD3(0.2, 0.5, 0.9), rayStrength: 1, rayLength: 40.0 / 32)
+    let uniforms = SceneUniforms(scene: scene, geometry: geometry, width: 400, height: 64)
+    #expect(uniforms.pixelsPerUnit * uniforms.unitsPerSourcePixel == 1)
+    #expect(uniforms.rayLength / uniforms.unitsPerSourcePixel == 40)
+    let frame = try render(renderer, scene: scene, width: 400, height: 64)
+
+    // Along row 32, just below the centre line: pixel x's centre is t = x + 0.5 - 310 beyond the end.
+    // Light of 0.5 all along the line from t - 40 to the end, fading over 40, gathers
+    // (2 / 40) * the integral of 0.5 (1 - l / 40) for l from t to 40, which is (40 - t)^2 / (2 * 40^2).
+    let y = 32
+    func level(_ x: Int) -> Double { frame.glowLevel(x: x, y: y, of: scene.glowColour) }
+    func beam(_ t: Double) -> Double { (40 - t) * (40 - t) / (2 * 40 * 40) }
+    for t in [2, 10, 20, 30] {
+        let x = 310 + t
+        let along = Double(x) + 0.5 - 310
+        #expect(abs(level(x) - beam(along)) <= 0.03, "\(along) px beyond the end: \(level(x)) against \(beam(along))")
+    }
+    var worstRise = 0.0
+    for x in 310 ..< frame.width - 1 {
+        worstRise = max(worstRise, level(x + 1) - level(x))
+    }
+    #expect(worstRise <= 0.01, "the beam rises by up to \(worstRise) moving away from the end")
+    // More than 44 pixels beyond the end, beyond the beam's length and the filtering's reach, black.
+    let beyond = (354 ..< frame.width).filter { !frame[$0, y].isBlack }
+    #expect(beyond.isEmpty, "pixels \(beyond) more than 44 px beyond the end are not black")
+    // 20 pixels beyond the end and 12 rows down, the line to the centre misses the bar.
+    #expect(frame[330, 44].isBlack, "\(frame[330, 44])")
+
+    // With an onset of 10 source pixels, the beam builds up away from the bar's end.
+    scene.rayOnset = 10.0 / 32
+    #expect(SceneUniforms(scene: scene, geometry: geometry, width: 400, height: 64).rayOnset == 10)
+    let onsetFrame = try render(renderer, scene: scene, width: 400, height: 64)
+    let along = 10.5
+    let measured = onsetFrame.glowLevel(x: 320, y: y, of: scene.glowColour)
+    let expected = beam(along) * (1 - exp(-along / 10))
+    #expect(abs(measured - expected) <= 0.03, "with the onset, \(along) px beyond the end: \(measured) against \(expected)")
+}
+
+@MainActor
+@Test func theHoleStaysBlackUnderTheRays() throws {
+    // The ring with a hole and a gap of noGlowWithinTheHole, with a core of 40 source pixels, its halo
+    // and haze, and rays: s = 1 on a 128 x 128 target and 2.5 on a 320 x 320 one.
+    let mask = hardMask(width: 128, height: 128) { x, y in
+        let dx = Double(x) + 0.5 - 64
+        let dy = Double(y) + 0.5 - 64
+        let distance = (dx * dx + dy * dy).squareRoot()
+        let inGap = dx > 0 && abs(dy) < 3
+        return distance > 20 && distance < 45 && !inGap
+    }
+    let geometry = ArtGeometry(
+        width: 128, height: 128, centre: SIMD2(64, 64), radius: 64, holeRadius: 20, rimRadius: 40
+    )
+    let renderer = try makeRenderer(mask: mask, geometry: geometry)
+    let field = try storedField(of: mask, device: renderer.device)
+    let scene = SceneState(
+        eyeScale: 1, colour: SIMD3(0.2, 0.5, 0.9),
+        haloStrength: 0.3, haloRadius: 4.0 / 64, hazeStrength: 0.4, hazeRadius: 30.0 / 64,
+        rayStrength: 0.5, rayLength: 0.5
+    )
+    for (s, size) in [(1.0, 128), (2.5, 320)] {
+        let uniforms = SceneUniforms(scene: scene, geometry: geometry, width: size, height: size)
+        #expect(Double(uniforms.pixelsPerUnit * uniforms.unitsPerSourcePixel) == s)
+        let (frame, _) = try expectRayBounds(renderer, field: field, scene: scene, width: size, height: size)
+
+        let centre = Double(size) / 2
+        var inHole = 0
+        var notBlack = 0
+        for y in 0 ..< size {
+            for x in 0 ..< size {
+                let dx = Double(x) + 0.5 - centre
+                let dy = Double(y) + 0.5 - centre
+                guard (dx * dx + dy * dy).squareRoot() <= 18 * s else { continue }
+                inHole += 1
+                if !frame[x, y].isBlack { notBlack += 1 }
+            }
+        }
+        #expect(inHole > 0)
+        #expect(notBlack == 0, "s = \(s): \(notBlack) of \(inHole) pixels within 18 source pixels are not black")
+    }
+}
+
+@MainActor
+@Test func aStillSceneWithRaysIsStill() throws {
+    let renderer = try makeRenderer(mask: spokedMask(), geometry: spokedGlowGeometry)
+    // s = 1.13: the jitter is fixed per pixel, so the same scene gives the same frame.
+    let scene = spokedRayScene(eyeScale: 1.017, rayStrength: 0.5, rayLength: 0.4, rayOnset: 0.02)
+    let first = try render(renderer, scene: scene, width: 240, height: 200)
+    let second = try render(renderer, scene: scene, width: 240, height: 200)
+    #expect(first == second)
+}
+
+@MainActor
+@Test func rayTexturesAreKeptPerTargetSize() throws {
+    let renderer = try makeRenderer(mask: spokedMask(), geometry: spokedGlowGeometry)
+    let scene = spokedRayScene(eyeScale: 1.017, rayStrength: 0.5, rayLength: 0.4, rayOnset: 0.02)
+    // Six sizes, odd and even: the first two are dropped as the last two arrive.
+    let sizes = [(240, 200), (161, 121), (300, 256), (200, 240), (99, 77), (128, 96)]
+    var frames: [Frame] = []
+    for (width, height) in sizes {
+        frames.append(try render(renderer, scene: scene, width: width, height: height))
+    }
+    #expect(renderer.rayTargetSizeCount == 4)
+
+    // Each size drawn again, held or remade, gives what a fresh renderer draws, and what the first
+    // drawing gave.
+    let fresh = try makeRenderer(mask: spokedMask(), geometry: spokedGlowGeometry)
+    for (index, (width, height)) in sizes.enumerated().reversed() {
+        let again = try render(renderer, scene: scene, width: width, height: height)
+        #expect(again == frames[index], "\(width) x \(height) drawn again")
+        #expect(try render(fresh, scene: scene, width: width, height: height) == again, "\(width) x \(height)")
+    }
+    #expect(renderer.rayTargetSizeCount == 4)
 }

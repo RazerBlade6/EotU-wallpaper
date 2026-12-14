@@ -32,6 +32,8 @@ import Testing
         others.ringWidth = SceneState.rest.ringWidth
         others.bulge = SceneState.rest.bulge
         others.bulgeRadius = SceneState.rest.bulgeRadius
+        others.rayStrength = SceneState.rest.rayStrength
+        others.rayLength = SceneState.rest.rayLength
         #expect(others == SceneState.rest, "\(seconds) s")
     }
 }
@@ -87,5 +89,31 @@ import Testing
         let scene = DemoScene.scene(at: seconds)
         #expect(scene.bulge >= 0 && scene.bulge <= 0.18, "\(seconds) s: bulge \(scene.bulge)")
         #expect(scene.bulgeRadius == 0.3)
+    }
+}
+
+@Test func demoScenesRaysPulseWithEachLaunch() {
+    /// The rays' formulas: 0.15 + 0.3 exp(-a / 0.4) and 0.3 + 0.25 exp(-a / 0.6), a the time since
+    /// the newest launch.
+    func expected(at seconds: Double) -> (strength: Float, length: Float) {
+        let since = seconds - 0.7 * (seconds / 0.7).rounded(.down)
+        return (Float(0.15 + 0.3 * exp(-since / 0.4)), Float(0.3 + 0.25 * exp(-since / 0.6)))
+    }
+    // Between launches they settle on the rest pose's.
+    #expect(Float(DemoScene.rayStrengthBase) == SceneState.rest.rayStrength)
+    #expect(Float(DemoScene.rayLengthBase) == SceneState.rest.rayLength)
+
+    let start = DemoScene.scene(at: 0)
+    #expect(start.rayStrength == 0.45)
+    #expect(start.rayLength == 0.55)
+    for seconds in [0.35, 3.0] {
+        let scene = DemoScene.scene(at: seconds)
+        let ideal = expected(at: seconds)
+        #expect(abs(scene.rayStrength - ideal.strength) <= 1e-5, "\(seconds) s: strength \(scene.rayStrength) against \(ideal.strength)")
+        #expect(abs(scene.rayLength - ideal.length) <= 1e-5, "\(seconds) s: length \(scene.rayLength) against \(ideal.length)")
+    }
+    for step in 0 ... 200 {
+        let scene = DemoScene.scene(at: Double(step) * 0.1)
+        #expect(scene.rayOnset == SceneState.rest.rayOnset)
     }
 }

@@ -9,8 +9,9 @@ import Metal
 /// `hazeRadius` at 52, `hazeReach` at 56, `rimRadius` at 60, `holeRadius` at 64, `hazeOnset` at 68,
 /// `wobbleStrength` at 72, `bulge` at 76, then `colour` at 80, `glowColour` at 96, `wobblePhases` at
 /// 112, `ringRadii` at 128 and `ringStrengths` at 144 (`SIMD4<Float>`, like `float4`, is 16-byte
-/// aligned), then `ringWidth` at 160 and `bulgeRadius` at 164, padded to 176 bytes in all, a
-/// multiple of the alignment, as Metal pads the struct.
+/// aligned), then `ringWidth` at 160, `bulgeRadius` at 164, `rayStrength` at 168, `rayLength` at 172
+/// and `rayOnset` at 176, padded to 192 bytes in all, a multiple of the alignment, as Metal pads the
+/// struct.
 public struct SceneUniforms: Equatable, Sendable {
     /// The drawable's size in pixels.
     public var resolution: SIMD2<Float>
@@ -71,11 +72,21 @@ public struct SceneUniforms: Equatable, Sendable {
     /// The distance from the centre, in scene units, at which the bulge's extra magnification has
     /// fallen to 1/e; never below 1e-6.
     public var bulgeRadius: Float
+    /// The rays' brightness, as a multiple of the glow colour, for light of 1; never negative, and 0
+    /// is no rays.
+    public var rayStrength: Float
+    /// How far the rays carry light, in scene units, the unit the ray pass steps in; never negative,
+    /// and 0 is no rays.
+    public var rayLength: Float
+    /// The distance over which the rays build up moving away from the eye's edge, in source pixels;
+    /// 0 is no onset.
+    public var rayOnset: Float
     // Swift's size stops at the last member, where Metal's runs on to a multiple of the struct's
-    // alignment, 16: two floats of padding make the two agree, so the bytes passed cover the whole
+    // alignment, 16: three floats of padding make the two agree, so the bytes passed cover the whole
     // struct the shader reads.
     private var tailPadding0: Float = 0
     private var tailPadding1: Float = 0
+    private var tailPadding2: Float = 0
 
     public init(
         resolution: SIMD2<Float>,
@@ -101,7 +112,10 @@ public struct SceneUniforms: Equatable, Sendable {
         ringRadii: SIMD4<Float>,
         ringStrengths: SIMD4<Float>,
         ringWidth: Float,
-        bulgeRadius: Float
+        bulgeRadius: Float,
+        rayStrength: Float,
+        rayLength: Float,
+        rayOnset: Float
     ) {
         self.resolution = resolution
         self.artCentre = artCentre
@@ -127,6 +141,9 @@ public struct SceneUniforms: Equatable, Sendable {
         self.ringStrengths = ringStrengths
         self.ringWidth = ringWidth
         self.bulgeRadius = bulgeRadius
+        self.rayStrength = rayStrength
+        self.rayLength = rayLength
+        self.rayOnset = rayOnset
     }
 
     /// The uniforms for drawing `scene` from a field laid out as `geometry`, on a target of `width` x
@@ -147,7 +164,9 @@ public struct SceneUniforms: Equatable, Sendable {
     /// never folds the picture over itself. The bulge is held between 0 and 1 and its radius is no
     /// less than 1e-6: with the bulge at most 1 the radius read at grows at least half as fast as the
     /// radius drawn at, which is more than a ring's steepest pull of 0.43, so a bulge and a ring
-    /// together still do not fold the picture.
+    /// together still do not fold the picture. The rays' strength and length are no less than 0, and
+    /// the length stays in scene units, which the ray pass steps in on the screen; either at 0 means
+    /// no rays. Their onset is carried in source pixels, like the haze's, with 0 meaning none.
     public init(scene: SceneState, geometry: ArtGeometry, width: Int, height: Int, ditherStep: Float = 0) {
         let pixelsPerUnit = 0.5 * Float(min(width, height))
         let unitsPerSourcePixel = scene.eyeScale / geometry.radius
@@ -182,7 +201,10 @@ public struct SceneUniforms: Equatable, Sendable {
                 lowerBound: .zero, upperBound: SIMD4(repeating: 0.5 * ringWidth)
             ),
             ringWidth: ringWidth,
-            bulgeRadius: max(scene.bulgeRadius, 1e-6)
+            bulgeRadius: max(scene.bulgeRadius, 1e-6),
+            rayStrength: max(scene.rayStrength, 0),
+            rayLength: max(scene.rayLength, 0),
+            rayOnset: max(scene.rayOnset, 0) / unitsPerSourcePixel
         )
     }
 
@@ -228,6 +250,7 @@ public enum RendererError: Error, CustomStringConvertible {
     case wrongDistanceFieldSize(width: Int, height: Int, expectedWidth: Int, expectedHeight: Int)
     case noCommandBuffer
     case noRenderEncoder
+    case noRayTexture(width: Int, height: Int)
 
     public var description: String {
         switch self {
@@ -245,20 +268,42 @@ public enum RendererError: Error, CustomStringConvertible {
             "could not create a Metal command buffer"
         case .noRenderEncoder:
             "could not create a Metal render command encoder"
+        case .noRayTexture(let width, let height):
+            "could not create a \(width) x \(height) texture for the rays"
         }
     }
 }
 
-/// Draws the scene: one composite pass into the target, reading the eye's distance field for the eye
-/// and its glow.
+/// Draws the scene: a light pass and a ray pass at half resolution when the scene has rays, then a
+/// composite pass into the target, reading the eye's distance field for the eye and its glow and the
+/// ray pass's texture for the rays.
 ///
-/// One instance serves every display: pipelines are cached per pixel format, and the field and its
-/// sampler are shared. The field is made in the background and arrives after the renderer; until it
-/// does, every frame is black.
+/// One instance serves every display: composite pipelines are cached per pixel format, the two
+/// half-resolution passes' pipelines are built once, and the field and its sampler are shared. The
+/// field is made in the background and arrives after the renderer; until it does, every frame is
+/// black.
 @MainActor
 public final class Renderer {
     public nonisolated static let vertexFunctionName = "fullscreen_vertex"
     public nonisolated static let fragmentFunctionName = "composite_fragment"
+    public nonisolated static let lightFragmentFunctionName = "light_fragment"
+    public nonisolated static let rayFragmentFunctionName = "rays_fragment"
+
+    /// The format of the light pass's and the ray pass's textures: one channel, and enough precision
+    /// that the light summed along a ray does not band.
+    public nonisolated static let rayPixelFormat: MTLPixelFormat = .r16Float
+
+    /// How many target sizes the half-resolution textures are kept for: one for each display, with
+    /// room for the preview window being resized. Beyond it the least recently drawn size is dropped.
+    public nonisolated static let rayTargetSizeLimit = 4
+
+    /// The light pass's and the ray pass's textures for one target size.
+    private struct RayTargets {
+        let width: Int
+        let height: Int
+        let light: any MTLTexture
+        let rays: any MTLTexture
+    }
 
     public let device: any MTLDevice
     /// Where the eye sits in the distance field, and how big it is.
@@ -266,11 +311,19 @@ public final class Renderer {
     private let library: any MTLLibrary
     private let commandQueue: any MTLCommandQueue
     private let sampler: any MTLSamplerState
+    private let lightPipeline: any MTLRenderPipelineState
+    private let rayPipeline: any MTLRenderPipelineState
     private var pipelines: [MTLPixelFormat: any MTLRenderPipelineState] = [:]
     private var distanceField: (any MTLTexture)?
+    /// The half-resolution textures, the most recently drawn size last.
+    private var rayTargets: [RayTargets] = []
 
     /// Whether the distance field has arrived; until it has, frames are black.
     public var hasDistanceField: Bool { distanceField != nil }
+
+    /// How many target sizes the renderer holds half-resolution textures for, at most
+    /// `rayTargetSizeLimit`.
+    public var rayTargetSizeCount: Int { rayTargets.count }
 
     /// Uses an already compiled library, so callers that compile it themselves do not compile twice.
     public init(device: any MTLDevice, library: any MTLLibrary, geometry: ArtGeometry = EyeArt.geometry) throws {
@@ -279,13 +332,14 @@ public final class Renderer {
         }
         // Linear filtering places the edge between texels. The shader reads no further out than the
         // outermost texels' centres and adds the distance beyond them itself; clamping makes sure
-        // the filter never wraps the opposite edge round.
+        // the filter never wraps the opposite edge round. The half-resolution textures are read with
+        // the same filtering and clamping.
         let samplerDescriptor = MTLSamplerDescriptor()
         samplerDescriptor.minFilter = .linear
         samplerDescriptor.magFilter = .linear
         samplerDescriptor.sAddressMode = .clampToEdge
         samplerDescriptor.tAddressMode = .clampToEdge
-        samplerDescriptor.label = "Distance field"
+        samplerDescriptor.label = "Linear, clamped"
         guard let sampler = device.makeSamplerState(descriptor: samplerDescriptor) else {
             throw RendererError.noSamplerState
         }
@@ -294,6 +348,8 @@ public final class Renderer {
         self.geometry = geometry
         commandQueue = queue
         self.sampler = sampler
+        lightPipeline = try Self.makeLightPipeline(device: device, library: library)
+        rayPipeline = try Self.makeRayPipeline(device: device, library: library)
     }
 
     /// Compiles the bundled shader sources.
@@ -350,30 +406,144 @@ public final class Renderer {
         library: any MTLLibrary,
         pixelFormat: MTLPixelFormat
     ) throws -> any MTLRenderPipelineState {
+        try makePipeline(
+            device: device, library: library, fragment: fragmentFunctionName, label: "Composite", pixelFormat: pixelFormat
+        )
+    }
+
+    /// Builds the light pass's pipeline without a renderer, for callers off the main actor.
+    public nonisolated static func makeLightPipeline(
+        device: any MTLDevice,
+        library: any MTLLibrary
+    ) throws -> any MTLRenderPipelineState {
+        try makePipeline(
+            device: device, library: library, fragment: lightFragmentFunctionName, label: "Light", pixelFormat: rayPixelFormat
+        )
+    }
+
+    /// Builds the ray pass's pipeline without a renderer, for callers off the main actor.
+    public nonisolated static func makeRayPipeline(
+        device: any MTLDevice,
+        library: any MTLLibrary
+    ) throws -> any MTLRenderPipelineState {
+        try makePipeline(
+            device: device, library: library, fragment: rayFragmentFunctionName, label: "Rays", pixelFormat: rayPixelFormat
+        )
+    }
+
+    /// A pipeline of the full-screen vertex stage and the fragment function named `fragment`,
+    /// drawing into `pixelFormat`.
+    private nonisolated static func makePipeline(
+        device: any MTLDevice,
+        library: any MTLLibrary,
+        fragment fragmentName: String,
+        label: String,
+        pixelFormat: MTLPixelFormat
+    ) throws -> any MTLRenderPipelineState {
         guard let vertex = library.makeFunction(name: vertexFunctionName) else {
             throw RendererError.missingFunction(vertexFunctionName)
         }
-        guard let fragment = library.makeFunction(name: fragmentFunctionName) else {
-            throw RendererError.missingFunction(fragmentFunctionName)
+        guard let fragment = library.makeFunction(name: fragmentName) else {
+            throw RendererError.missingFunction(fragmentName)
         }
         let descriptor = MTLRenderPipelineDescriptor()
-        descriptor.label = "Composite"
+        descriptor.label = label
         descriptor.vertexFunction = vertex
         descriptor.fragmentFunction = fragment
         descriptor.colorAttachments[0].pixelFormat = pixelFormat
         return try device.makeRenderPipelineState(descriptor: descriptor)
     }
 
+    /// The half-resolution textures for a target of `width` x `height`, made on first use and kept,
+    /// marked as the most recently drawn size. Half resolution rounds up, so every drawable pixel
+    /// has a texel to read. The textures stay on the GPU: only the passes write and read them.
+    private func halfResolutionTargets(width: Int, height: Int) throws -> RayTargets {
+        if let index = rayTargets.firstIndex(where: { $0.width == width && $0.height == height }) {
+            let targets = rayTargets.remove(at: index)
+            rayTargets.append(targets)
+            return targets
+        }
+        let halfWidth = (width + 1) / 2
+        let halfHeight = (height + 1) / 2
+        func makeTexture(_ label: String) throws -> any MTLTexture {
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: Self.rayPixelFormat, width: halfWidth, height: halfHeight, mipmapped: false
+            )
+            descriptor.usage = [.renderTarget, .shaderRead]
+            descriptor.storageMode = .private
+            guard let texture = device.makeTexture(descriptor: descriptor) else {
+                throw RendererError.noRayTexture(width: halfWidth, height: halfHeight)
+            }
+            texture.label = "\(label) \(halfWidth) x \(halfHeight)"
+            return texture
+        }
+        let targets = try RayTargets(width: width, height: height, light: makeTexture("Light"), rays: makeTexture("Rays"))
+        if rayTargets.count >= Self.rayTargetSizeLimit {
+            rayTargets.removeFirst(rayTargets.count - Self.rayTargetSizeLimit + 1)
+        }
+        rayTargets.append(targets)
+        return targets
+    }
+
+    /// Encodes a full-screen pass of `pipeline` into `target`, reading `source` at texture 0. Every
+    /// pixel is drawn, so the target's old contents are not loaded.
+    private func encodeHalfResolutionPass(
+        _ label: String,
+        pipeline: any MTLRenderPipelineState,
+        uniforms: inout SceneUniforms,
+        source: any MTLTexture,
+        into target: any MTLTexture,
+        commandBuffer: any MTLCommandBuffer
+    ) throws {
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = target
+        pass.colorAttachments[0].loadAction = .dontCare
+        pass.colorAttachments[0].storeAction = .store
+        guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else {
+            throw RendererError.noRenderEncoder
+        }
+        encoder.label = label
+        encoder.setRenderPipelineState(pipeline)
+        encoder.setFragmentBytes(&uniforms, length: MemoryLayout<SceneUniforms>.stride, index: 0)
+        encoder.setFragmentTexture(source, index: 0)
+        encoder.setFragmentSamplerState(sampler, index: 0)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        encoder.endEncoding()
+    }
+
     /// Encodes one frame of `scene` into `texture`.
     ///
-    /// The pass clears to opaque black, so a frame without the distance field is black. Returns the
-    /// command buffer uncommitted, so the caller can present a drawable and commit.
+    /// With rays, and the distance field, the light pass and the ray pass go first, into the
+    /// half-resolution textures kept for the target's size; without, only the composite pass is
+    /// encoded. The composite pass clears to opaque black, so a frame without the distance field is
+    /// black. Returns the command buffer uncommitted, so the caller can present a drawable and commit.
     public func encodeFrame(scene: SceneState, into texture: any MTLTexture) throws -> any MTLCommandBuffer {
         let pipeline = try preparePipeline(for: texture.pixelFormat)
         guard let commandBuffer = commandQueue.makeCommandBuffer() else {
             throw RendererError.noCommandBuffer
         }
         commandBuffer.label = "Scene frame"
+
+        var uniforms = SceneUniforms(
+            scene: scene,
+            geometry: geometry,
+            width: texture.width,
+            height: texture.height,
+            ditherStep: Self.ditherStep(for: texture.pixelFormat)
+        )
+        var rays: (any MTLTexture)?
+        if let distanceField, uniforms.rayStrength > 0, uniforms.rayLength > 0 {
+            let targets = try halfResolutionTargets(width: texture.width, height: texture.height)
+            try encodeHalfResolutionPass(
+                "Light", pipeline: lightPipeline, uniforms: &uniforms,
+                source: distanceField, into: targets.light, commandBuffer: commandBuffer
+            )
+            try encodeHalfResolutionPass(
+                "Rays", pipeline: rayPipeline, uniforms: &uniforms,
+                source: targets.light, into: targets.rays, commandBuffer: commandBuffer
+            )
+            rays = targets.rays
+        }
 
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = texture
@@ -386,16 +556,12 @@ public final class Renderer {
         encoder.label = "Composite"
 
         if let distanceField {
-            var uniforms = SceneUniforms(
-                scene: scene,
-                geometry: geometry,
-                width: texture.width,
-                height: texture.height,
-                ditherStep: Self.ditherStep(for: texture.pixelFormat)
-            )
             encoder.setRenderPipelineState(pipeline)
             encoder.setFragmentBytes(&uniforms, length: MemoryLayout<SceneUniforms>.stride, index: 0)
             encoder.setFragmentTexture(distanceField, index: 0)
+            // Without rays the shader does not read texture 1; the field stands in for it, so that
+            // every texture the function declares is bound.
+            encoder.setFragmentTexture(rays ?? distanceField, index: 1)
             encoder.setFragmentSamplerState(sampler, index: 0)
             // One triangle covering the viewport, generated in the vertex shader.
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)

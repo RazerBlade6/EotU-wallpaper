@@ -11,8 +11,10 @@ import Testing
     }
     // Fullscreen.metal holds the include and the vertex output the others rely on, Scene.metal the
     // uniforms and helpers every pass shares, Warp.metal the warp that Eye.metal reads the eye
-    // through, and Composite.metal the pass that draws it.
-    #expect(ShaderLibrary.sourceFiles == ["Fullscreen.metal", "Scene.metal", "Warp.metal", "Eye.metal", "Composite.metal"])
+    // through, and Light.metal, Rays.metal and Composite.metal the three passes that draw it.
+    #expect(ShaderLibrary.sourceFiles == [
+        "Fullscreen.metal", "Scene.metal", "Warp.metal", "Eye.metal", "Light.metal", "Rays.metal", "Composite.metal",
+    ])
 }
 
 @Test func bundledShadersCompile() throws {
@@ -20,6 +22,8 @@ import Testing
     let library = try ShaderLibrary.makeLibrary(device: device)
     #expect(library.functionNames.contains("fullscreen_vertex"))
     #expect(library.functionNames.contains("composite_fragment"))
+    #expect(library.functionNames.contains("light_fragment"))
+    #expect(library.functionNames.contains("rays_fragment"))
 }
 
 @Test func brokenShaderSourceFailsToCompile() throws {

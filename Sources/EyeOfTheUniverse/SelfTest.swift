@@ -4,8 +4,9 @@ import Foundation
 import Metal
 
 enum SelfTest {
-    /// Compiles the bundled shaders and builds the composite pipeline for the drawable format,
-    /// then makes the distance field texture from the stencil. Returns the process exit status:
+    /// Compiles the bundled shaders and builds the pipelines of all three passes, the composite
+    /// pipeline for the drawable format and the light and ray passes' own, then makes the distance
+    /// field texture from the stencil. Returns the process exit status:
     /// 0 if every step succeeded, 1 if not.
     ///
     /// The source and stencil loaders are parameters so that tests can feed in failing or wrong
@@ -30,6 +31,8 @@ enum SelfTest {
             }
             // Outside the timed section: the printed time is the compilation alone.
             _ = try Renderer.makePipeline(device: device, library: library, pixelFormat: MetalView.pixelFormat)
+            _ = try Renderer.makeLightPipeline(device: device, library: library)
+            _ = try Renderer.makeRayPipeline(device: device, library: library)
 
             // The same build the app runs at launch, which times the decode and the transform itself.
             let stencil = try EyeStencil.makeField(loadMask: loadStencil)

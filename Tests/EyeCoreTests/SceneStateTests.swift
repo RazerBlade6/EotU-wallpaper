@@ -69,3 +69,14 @@ import Testing
     #expect(SceneState.rest.bulge == 0)
     #expect(SceneState.rest.bulgeRadius == 0.3)
 }
+
+@Test func sceneWithoutARayStrengthHasNoRays() {
+    let scene = SceneState(eyeScale: 0.5, colour: SIMD3(1, 1, 1))
+    #expect(scene.rayStrength == 0)
+    #expect(scene.rayLength == 0.3)
+    #expect(scene.rayOnset == 0)
+    // The rest pose has its rays at their minimum.
+    #expect(SceneState.rest.rayStrength == 0.15)
+    #expect(SceneState.rest.rayLength == 0.3)
+    #expect(SceneState.rest.rayOnset == 0.03)
+}

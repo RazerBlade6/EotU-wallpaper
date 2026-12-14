@@ -4,8 +4,8 @@
 /// display; 1.0 is half the display's shorter side; x points right and y up. Each display maps them
 /// to its own pixels, so the eye is the same relative size on every display.
 ///
-/// Only what the renderer draws so far is here. The other fields PLAN 4.10 lists (the phases, the
-/// rays and particles) are added as the renderer comes to use them.
+/// Only what the renderer draws so far is here. The other fields PLAN 4.10 lists (the phases and the
+/// particles) are added as the renderer comes to use them.
 public struct SceneState: Sendable, Equatable {
     /// The eye's size: the distance from its centre to its furthest tip, in scene units.
     public var eyeScale: Float
@@ -60,13 +60,25 @@ public struct SceneState: Sendable, Equatable {
     /// The distance from the eye's centre, in scene units, at which the bulge's extra magnification
     /// has fallen to 1/e.
     public var bulgeRadius: Float
+    /// The rays' brightness, as a multiple of the glow colour in linear light, where the light they
+    /// carry is 1. The rays are shafts of light that leave the eye along lines from its centre, made
+    /// from the eye's own light. 0 is no rays.
+    public var rayStrength: Float
+    /// How far the rays carry light outward, in scene units: light reaches no further than this from
+    /// where it leaves, fading on the way. 0 is no rays.
+    public var rayLength: Float
+    /// The distance, in scene units, over which the rays build up moving away from the eye's edge,
+    /// reaching 1 - 1/e of their brightness, as the haze's onset does, so that the narrow gaps of the
+    /// eye's pattern and its outline stay dark. 0 is no onset.
+    public var rayOnset: Float
 
     /// The glow's colour at rest: the reference shade, sRGB #9C92FF, converted to Display P3. It is
     /// lighter than the eye's own colour, so the eye stands out against its glow as a wallpaper.
     public static let restGlowColour = SIMD3<Float>(0.605, 0.574, 0.972)
 
-    /// Without a halo or haze strength there is no glow, and without a wobble, ring strength or bulge
-    /// no warp, so callers that give only a scale and a colour draw the bare, undistorted eye.
+    /// Without a halo or haze strength there is no glow, without a wobble, ring strength or bulge no
+    /// warp, and without a ray strength no rays, so callers that give only a scale and a colour draw
+    /// the bare, undistorted eye.
     public init(
         eyeScale: Float,
         colour: SIMD3<Float>,
@@ -83,7 +95,10 @@ public struct SceneState: Sendable, Equatable {
         ringStrengths: SIMD4<Float> = .zero,
         ringWidth: Float = 0.07,
         bulge: Float = 0,
-        bulgeRadius: Float = 0.3
+        bulgeRadius: Float = 0.3,
+        rayStrength: Float = 0,
+        rayLength: Float = 0.3,
+        rayOnset: Float = 0
     ) {
         self.eyeScale = eyeScale
         self.colour = colour
@@ -101,13 +116,17 @@ public struct SceneState: Sendable, Equatable {
         self.ringWidth = ringWidth
         self.bulge = bulge
         self.bulgeRadius = bulgeRadius
+        self.rayStrength = rayStrength
+        self.rayLength = rayLength
+        self.rayOnset = rayOnset
     }
 
-    /// The eye at rest, with the static soft glow of the rest pose and no wobble, rings or bulge: the
-    /// rest pose is undistorted. The colour is the artwork's #6644AA taken as Display P3 components, which is more
-    /// vivid than the sRGB original; it is deliberately darker than the glow, so that the eye stands
-    /// out as a wallpaper. The scale and the glow's colour, strengths and lengths are defaults; they
-    /// become tuning values at M5.1 and are tuned by the user at M7.3.
+    /// The eye at rest, with the static soft glow of the rest pose, its rays at their minimum, and no
+    /// wobble, rings or bulge: the rest pose is undistorted. The colour is the artwork's #6644AA taken
+    /// as Display P3 components, which is more vivid than the sRGB original; it is deliberately darker
+    /// than the glow, so that the eye stands out as a wallpaper. The scale, the glow's colour,
+    /// strengths and lengths, and the rays' strength, length and onset are defaults; they become
+    /// tuning values at M5.1 and are tuned by the user at M7.3.
     public static let rest = SceneState(
         eyeScale: 0.9,
         colour: SIMD3(0.4, 4.0 / 15.0, 2.0 / 3.0),
@@ -117,6 +136,9 @@ public struct SceneState: Sendable, Equatable {
         hazeStrength: 0.17,
         hazeRadius: 0.10,
         hazeOnset: 0.03,
-        hazeReach: 0.15
+        hazeReach: 0.15,
+        rayStrength: 0.15,
+        rayLength: 0.3,
+        rayOnset: 0.03
     )
 }

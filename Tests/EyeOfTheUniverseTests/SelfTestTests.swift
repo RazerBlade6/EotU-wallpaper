@@ -28,6 +28,18 @@ private struct LoaderFailure: Error {}
     #expect(SelfTest.run(loadSource: { fullscreenOnly }) == 1)
 }
 
+@Test func selfTestFailsWhenTheLightOrRayPipelineCannotBeBuilt() throws {
+    // Every file but one of the two half-resolution passes': the rest compiles and the composite
+    // pipeline builds, so only the missing pass's pipeline can fail.
+    let directory = try #require(ShaderLibrary.sourceDirectory)
+    for missing in ["Light.metal", "Rays.metal"] {
+        let source = try ShaderLibrary.sourceFiles.filter { $0 != missing }.map { name in
+            try String(contentsOf: directory.appending(path: name, directoryHint: .notDirectory), encoding: .utf8)
+        }.joined(separator: "\n")
+        #expect(SelfTest.run(loadSource: { source }) == 1, "without \(missing)")
+    }
+}
+
 @Test func selfTestFailsWhenTheStencilCannotBeLoaded() {
     #expect(SelfTest.run(loadStencil: { throw LoaderFailure() }) == 1)
 }
