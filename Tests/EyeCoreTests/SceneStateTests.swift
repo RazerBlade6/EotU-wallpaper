@@ -49,3 +49,14 @@ import Testing
     #expect(SceneState.rest.wobbleStrength == 0)
     #expect(SceneState.rest.wobblePhases == .zero)
 }
+
+@Test func sceneWithoutRingsHasNone() {
+    let scene = SceneState(eyeScale: 0.5, colour: SIMD3(1, 1, 1))
+    #expect(scene.ringRadii == .zero)
+    #expect(scene.ringStrengths == .zero)
+    #expect(scene.ringWidth == 0.07)
+    // The rest pose has no rings either.
+    #expect(SceneState.rest.ringRadii == .zero)
+    #expect(SceneState.rest.ringStrengths == .zero)
+    #expect(SceneState.rest.ringWidth == 0.07)
+}

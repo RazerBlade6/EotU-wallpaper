@@ -7,8 +7,10 @@ import Metal
 /// `float2`, is 8-byte aligned), `pixelsPerUnit` at 24, `unitsPerSourcePixel` at 28, `edgeSamples`
 /// at 32, `ditherStep` at 36, `haloStrength` at 40, `haloRadius` at 44, `hazeStrength` at 48,
 /// `hazeRadius` at 52, `hazeReach` at 56, `rimRadius` at 60, `holeRadius` at 64, `hazeOnset` at 68,
-/// `wobbleStrength` at 72, then `colour` at 80, `glowColour` at 96 and `wobblePhases` at 112
-/// (`SIMD4<Float>`, like `float4`, is 16-byte aligned), 128 bytes in all.
+/// `wobbleStrength` at 72, then `colour` at 80, `glowColour` at 96, `wobblePhases` at 112,
+/// `ringRadii` at 128 and `ringStrengths` at 144 (`SIMD4<Float>`, like `float4`, is 16-byte
+/// aligned), then `ringWidth` at 160, padded to 176 bytes in all, a multiple of the alignment, as
+/// Metal pads the struct.
 public struct SceneUniforms: Equatable, Sendable {
     /// The drawable's size in pixels.
     public var resolution: SIMD2<Float>
@@ -56,6 +58,19 @@ public struct SceneUniforms: Equatable, Sendable {
     /// The phases of the wobble's three layers, in radians, in the first three values; the fourth is
     /// unused and 0.
     public var wobblePhases: SIMD4<Float>
+    /// The radii of the four rings, in scene units.
+    public var ringRadii: SIMD4<Float>
+    /// How far each ring pushes the picture at its crest, in scene units; between 0 and half the
+    /// width, and 0 is no ring.
+    public var ringStrengths: SIMD4<Float>
+    /// The rings' width, in scene units; never below 1e-6.
+    public var ringWidth: Float
+    // Swift's size stops at the last member, where Metal's runs on to a multiple of the struct's
+    // alignment, 16: three floats of padding make the two agree, so the bytes passed cover the
+    // whole struct the shader reads.
+    private var tailPadding0: Float = 0
+    private var tailPadding1: Float = 0
+    private var tailPadding2: Float = 0
 
     public init(
         resolution: SIMD2<Float>,
@@ -76,7 +91,10 @@ public struct SceneUniforms: Equatable, Sendable {
         wobbleStrength: Float,
         colour: SIMD4<Float>,
         glowColour: SIMD4<Float>,
-        wobblePhases: SIMD4<Float>
+        wobblePhases: SIMD4<Float>,
+        ringRadii: SIMD4<Float>,
+        ringStrengths: SIMD4<Float>,
+        ringWidth: Float
     ) {
         self.resolution = resolution
         self.artCentre = artCentre
@@ -97,6 +115,9 @@ public struct SceneUniforms: Equatable, Sendable {
         self.colour = colour
         self.glowColour = glowColour
         self.wobblePhases = wobblePhases
+        self.ringRadii = ringRadii
+        self.ringStrengths = ringStrengths
+        self.ringWidth = ringWidth
     }
 
     /// The uniforms for drawing `scene` from a field laid out as `geometry`, on a target of `width` x
@@ -109,11 +130,17 @@ public struct SceneUniforms: Equatable, Sendable {
     /// read in; a length of zero or less is taken as a tiny one, so the shader never divides by zero.
     /// The haze's onset is the exception: 0 means none, and the shader checks for it. The hole's and
     /// the core's radii are the geometry's, already in source pixels. The warp works in scene units,
-    /// so the wobble's strength is carried as it is, no less than 0, and its phases unchanged.
+    /// so the wobble's strength is carried as it is, no less than 0, and its phases unchanged; so are
+    /// the rings' radii. The rings' width is no less than 1e-6, so the shader never divides by zero,
+    /// and each ring's strength is held between 0 and half the width: a ring's push is steepest
+    /// 0.71 widths from its radius, with a slope of 0.86 times its strength over the width, so at
+    /// most 0.43 there: the radius read at keeps growing with the radius drawn at, so a ring's push
+    /// never folds the picture over itself.
     public init(scene: SceneState, geometry: ArtGeometry, width: Int, height: Int, ditherStep: Float = 0) {
         let pixelsPerUnit = 0.5 * Float(min(width, height))
         let unitsPerSourcePixel = scene.eyeScale / geometry.radius
         func sourcePixels(_ length: Float) -> Float { max(length, 1e-6) / unitsPerSourcePixel }
+        let ringWidth = max(scene.ringWidth, 1e-6)
         func linear(_ colour: SIMD3<Float>) -> SIMD4<Float> {
             SIMD4(Self.decode(colour.x), Self.decode(colour.y), Self.decode(colour.z), 1)
         }
@@ -136,7 +163,12 @@ public struct SceneUniforms: Equatable, Sendable {
             wobbleStrength: max(scene.wobbleStrength, 0),
             colour: linear(scene.colour),
             glowColour: linear(scene.glowColour),
-            wobblePhases: SIMD4(scene.wobblePhases, 0)
+            wobblePhases: SIMD4(scene.wobblePhases, 0),
+            ringRadii: scene.ringRadii,
+            ringStrengths: scene.ringStrengths.clamped(
+                lowerBound: .zero, upperBound: SIMD4(repeating: 0.5 * ringWidth)
+            ),
+            ringWidth: ringWidth
         )
     }
 

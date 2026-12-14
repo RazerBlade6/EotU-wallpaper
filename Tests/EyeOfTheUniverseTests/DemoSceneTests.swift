@@ -27,6 +27,44 @@ import Testing
         var others = scene
         others.wobbleStrength = SceneState.rest.wobbleStrength
         others.wobblePhases = SceneState.rest.wobblePhases
+        others.ringRadii = SceneState.rest.ringRadii
+        others.ringStrengths = SceneState.rest.ringStrengths
+        others.ringWidth = SceneState.rest.ringWidth
         #expect(others == SceneState.rest, "\(seconds) s")
+    }
+}
+
+@Test func demoSceneLaunchesARingEveryInterval() {
+    /// Ring j's radius and strength at `seconds`, from its age.
+    func expected(ring: Int, at seconds: Double) -> (radius: Float, strength: Float) {
+        let age = seconds - 0.7 * Double(ring)
+        return (Float(0.07 + 0.55 * age), Float(0.03 * (1 - age / 2.8) * (1 - age / 2.8)))
+    }
+
+    let start = DemoScene.scene(at: 0)
+    #expect(start.ringRadii[0] == 0.07)
+    #expect(start.ringStrengths[0] == 0.03)
+    #expect(start.ringStrengths[1] == 0 && start.ringStrengths[2] == 0 && start.ringStrengths[3] == 0)
+
+    // At 3 seconds rings 1 to 4 are alive, aged 2.3, 1.6, 0.9 and 0.2, in slots 1, 2, 3 and 0.
+    let later = DemoScene.scene(at: 3)
+    for (slot, ring) in [(0, 4), (3, 3), (2, 2), (1, 1)] {
+        let ideal = expected(ring: ring, at: 3)
+        #expect(abs(later.ringRadii[slot] - ideal.radius) <= 1e-5, "slot \(slot): radius \(later.ringRadii[slot]) against \(ideal.radius)")
+        #expect(
+            abs(later.ringStrengths[slot] - ideal.strength) <= 1e-5,
+            "slot \(slot): strength \(later.ringStrengths[slot]) against \(ideal.strength)"
+        )
+        #expect(later.ringStrengths[slot] > 0, "slot \(slot) holds no ring")
+    }
+
+    for step in 0 ... 200 {
+        let seconds = Double(step) * 0.1
+        let scene = DemoScene.scene(at: seconds)
+        #expect(scene.ringWidth == 0.07)
+        for slot in 0 ..< 4 {
+            #expect(scene.ringStrengths[slot] >= 0 && scene.ringStrengths[slot] <= 0.03, "\(seconds) s, slot \(slot): \(scene.ringStrengths)")
+            #expect(scene.ringRadii[slot] >= 0.07, "\(seconds) s, slot \(slot): \(scene.ringRadii)")
+        }
     }
 }

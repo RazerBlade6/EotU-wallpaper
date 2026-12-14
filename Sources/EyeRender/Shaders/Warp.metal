@@ -26,13 +26,40 @@ static float2 wobble(float2 p, float3 phases) {
     return displacement;
 }
 
+// How far the rings push the picture outward at distance r from the eye's centre, in scene units:
+// the sum of each ring's A_i exp(-((r - R_i) / w)^2), for the rings with a strength.
+static float ring_push(float r, constant SceneUniforms &uniforms) {
+    float push = 0.0;
+    for (int i = 0; i < 4; i++) {
+        float strength = uniforms.ringStrengths[i];
+        if (strength > 0.0) {
+            float x = (r - uniforms.ringRadii[i]) / uniforms.ringWidth;
+            push += strength * exp(-x * x);
+        }
+    }
+    return push;
+}
+
 // The scene position at which the eye is read for scene position p (scene units, origin at the eye's
 // centre, y up, as scene_position gives it). Everything that reads the eye goes through it, so the
 // eye, its edge's anti-aliasing, its glow and its hole all move together. Each ingredient is skipped
-// when its strength is zero, so with none set this is p itself, bit for bit, at no cost. The
-// ingredients are each evaluated at p and their displacements added; the wobble is the first.
+// when its strength is zero, so with none set this is p itself, bit for bit, at no cost. Every
+// ingredient is evaluated at p.
+//
+// The radial ingredients come first and set how far from the centre p is read: a ring reads the
+// picture from nearer the centre than p, so near its radius the picture is pushed outward. The
+// radius read at is held at 0 or more, so a ring near the centre cannot fold the picture through
+// it: such points read the eye's centre, which is the hole. The wobble's displacement is added to
+// their result.
 static float2 warp(float2 p, constant SceneUniforms &uniforms) {
     float2 q = p;
+    if (any(uniforms.ringStrengths > 0.0)) {
+        float r = length(p);
+        float radial = r - ring_push(r, uniforms);
+        if (r > 0.0) {
+            q = p * (max(radial, 0.0) / r);
+        }
+    }
     if (uniforms.wobbleStrength > 0.0) {
         q += uniforms.wobbleStrength * wobble(p, uniforms.wobblePhases.xyz);
     }

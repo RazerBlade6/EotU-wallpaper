@@ -205,8 +205,8 @@ private func expectDisc(
 // MARK: - Uniforms
 
 @Test func uniformLayoutMatchesTheShader() throws {
-    #expect(MemoryLayout<SceneUniforms>.size == 128)
-    #expect(MemoryLayout<SceneUniforms>.stride == 128)
+    #expect(MemoryLayout<SceneUniforms>.size == 176)
+    #expect(MemoryLayout<SceneUniforms>.stride == 176)
     #expect(MemoryLayout<SceneUniforms>.alignment == 16)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.resolution) == 0)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.artCentre) == 8)
@@ -227,6 +227,9 @@ private func expectDisc(
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.colour) == 80)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.glowColour) == 96)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.wobblePhases) == 112)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.ringRadii) == 128)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.ringStrengths) == 144)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.ringWidth) == 160)
 
     // Ask Metal for the shader's own layout of the struct.
     let device = try #require(MTLCreateSystemDefaultDevice())
@@ -250,6 +253,7 @@ private func expectDisc(
         "ditherStep": 36, "haloStrength": 40, "haloRadius": 44, "hazeStrength": 48,
         "hazeRadius": 52, "hazeReach": 56, "rimRadius": 60, "holeRadius": 64, "hazeOnset": 68,
         "wobbleStrength": 72, "colour": 80, "glowColour": 96, "wobblePhases": 112,
+        "ringRadii": 128, "ringStrengths": 144, "ringWidth": 160,
     ])
 }
 
@@ -282,7 +286,10 @@ private func expectDisc(
             wobbleStrength: 0,
             colour: linear,
             glowColour: linearGlow,
-            wobblePhases: .zero
+            wobblePhases: .zero,
+            ringRadii: .zero,
+            ringStrengths: .zero,
+            ringWidth: 0.07
         ), "\(width) x \(height)")
     }
 }
@@ -1289,5 +1296,189 @@ private func spokedGlowScene(eyeScale: Float, wobbleStrength: Float, wobblePhase
         let uniforms = SceneUniforms(scene: scene, geometry: geometry, width: size, height: size)
         #expect(Double(uniforms.pixelsPerUnit * uniforms.unitsPerSourcePixel) == s)
         try expectReferenceBounds(renderer, field: field, scene: scene, width: size, height: size)
+    }
+}
+
+// MARK: - Rings
+
+@Test func uniformsCarryTheRings() {
+    var scene = SceneState(
+        eyeScale: 0.5, colour: SIMD3(0.2, 0.5, 0.9),
+        ringRadii: SIMD4(0.1, 0.2, 0.3, 0.4), ringStrengths: SIMD4(0.01, -0.02, 0.04, 0.2), ringWidth: 0.08
+    )
+    let uniforms = SceneUniforms(scene: scene, geometry: geometry, width: 128, height: 96)
+    // In scene units, as the warp works in them. A negative strength is none, and none is above half
+    // the width.
+    #expect(uniforms.ringRadii == SIMD4(0.1, 0.2, 0.3, 0.4))
+    #expect(uniforms.ringWidth == 0.08)
+    #expect(uniforms.ringStrengths == SIMD4(0.01, 0, 0.04, 0.04))
+
+    scene.ringWidth = 0
+    let thin = SceneUniforms(scene: scene, geometry: geometry, width: 128, height: 96)
+    #expect(thin.ringWidth == 1e-6)
+    #expect((0 ..< 4).allSatisfy { thin.ringStrengths[$0] <= 0.5e-6 }, "\(thin.ringStrengths)")
+}
+
+/// The scene of spokedGlowScene with rings at `radii` of `strengths`, `width` wide.
+private func spokedRingScene(
+    eyeScale: Float,
+    radii: SIMD4<Float>,
+    strengths: SIMD4<Float>,
+    width: Float = 0.07,
+    wobbleStrength: Float = 0,
+    wobblePhases: SIMD3<Float> = .zero
+) -> SceneState {
+    var scene = spokedGlowScene(eyeScale: eyeScale, wobbleStrength: wobbleStrength, wobblePhases: wobblePhases)
+    scene.ringRadii = radii
+    scene.ringStrengths = strengths
+    scene.ringWidth = width
+    return scene
+}
+
+@MainActor
+@Test func withoutRingStrengthsTheRadiiChangeNothing() throws {
+    let renderer = try makeRenderer(mask: spokedMask(), geometry: spokedGlowGeometry)
+    // The scales of glowMatchesTheReferenceOnThinShapes: s = 0.22, 0.6, 1.13 and 2.7.
+    let cases: [(eyeScale: Float, width: Int, height: Int)] = [
+        (0.66, 80, 60), (0.9, 160, 120), (1.017, 240, 200), (1.8984, 300, 256),
+    ]
+    for (eyeScale, width, height) in cases {
+        let still = spokedRingScene(eyeScale: eyeScale, radii: .zero, strengths: .zero)
+        let placed = spokedRingScene(eyeScale: eyeScale, radii: SIMD4(0.2, 0.4, 0.6, 0.8), strengths: .zero)
+        let stillFrame = try render(renderer, scene: still, width: width, height: height)
+        let placedFrame = try render(renderer, scene: placed, width: width, height: height)
+        #expect(placedFrame == stillFrame, "eye scale \(eyeScale): the radii moved the picture")
+    }
+}
+
+@MainActor
+@Test func ringsMatchTheReferenceOnThinShapes() throws {
+    let mask = spokedMask()
+    let renderer = try makeRenderer(mask: mask, geometry: spokedGlowGeometry)
+    let field = try storedField(of: mask, device: renderer.device)
+    // s = 0.6, 1.13 and 2.7, as in glowMatchesTheReferenceOnThinShapes.
+    let cases: [(eyeScale: Float, width: Int, height: Int)] = [
+        (0.9, 160, 120), (1.017, 240, 200), (1.8984, 300, 256),
+    ]
+    let radii = SIMD4<Float>(0.15, 0.35, 0.6, 0.85)
+    let strengths = SIMD4<Float>(0.03, 0.025, 0.02, 0.015)
+    // The rings alone, then with the wobble as well.
+    for wobbleStrength: Float in [0, 0.02] {
+        for (eyeScale, width, height) in cases {
+            let scene = spokedRingScene(
+                eyeScale: eyeScale, radii: radii, strengths: strengths,
+                wobbleStrength: wobbleStrength, wobblePhases: SIMD3(0.4, 2.1, 4.0)
+            )
+            try expectReferenceBounds(renderer, field: field, scene: scene, width: width, height: height)
+        }
+    }
+}
+
+/// The disc of wobbleKeepsTheArea: radius 30 source pixels about the centre of a 256 x 256 field,
+/// drawn at s = 1 exactly with 1 / 128 scene units per source pixel on a 256 x 256 target.
+@MainActor
+private func discRenderer() throws -> Renderer {
+    let mask = hardMask(width: 256, height: 256) { x, y in
+        let dx = Double(x) + 0.5 - 128
+        let dy = Double(y) + 0.5 - 128
+        return dx * dx + dy * dy <= 30 * 30
+    }
+    let geometry = ArtGeometry(
+        width: 256, height: 256, centre: SIMD2(128, 128), radius: 32, holeRadius: 0, rimRadius: 30
+    )
+    return try makeRenderer(mask: mask, geometry: geometry)
+}
+
+@MainActor
+@Test func ringMovesADiscsEdgeAsTheFormulaSays() throws {
+    let renderer = try discRenderer()
+    let colour = SIMD3<Float>(0.2, 0.5, 0.9)
+    let still = SceneState(eyeScale: 0.25, colour: colour)
+    var ringed = still
+    ringed.ringRadii = SIMD4(0.25, 0, 0, 0)
+    ringed.ringStrengths = SIMD4(0.03, 0, 0, 0)
+    ringed.ringWidth = 0.07
+    let uniforms = SceneUniforms(scene: ringed, geometry: renderer.geometry, width: 256, height: 256)
+    #expect(uniforms.pixelsPerUnit * uniforms.unitsPerSourcePixel == 1)
+
+    /// The radius of the eye's coverage, as a disc of the same area, in pixels.
+    func radius(_ frame: Frame) -> Double {
+        var area = 0.0
+        for y in 0 ..< frame.height {
+            for x in 0 ..< frame.width {
+                area += frame.coverage(x: x, y: y, of: colour)
+            }
+        }
+        return (area / .pi).squareRoot()
+    }
+    let measured = try radius(render(renderer, scene: ringed, width: 256, height: 256))
+        - radius(render(renderer, scene: still, width: 256, height: 256))
+
+    // The edge is drawn where the radius read at is the disc's, 30 / 128 scene units: bisect for the r
+    // with r - 0.03 exp(-((r - 0.25) / 0.07)^2) = 30 / 128, which grows with r.
+    func read(_ r: Double) -> Double {
+        let x = (r - 0.25) / 0.07
+        return r - 0.03 * exp(-x * x)
+    }
+    var low = 30.0 / 128
+    var high = 30.0 / 128 + 0.05
+    for _ in 0 ..< 60 {
+        let middle = (low + high) / 2
+        if read(middle) < 30.0 / 128 { low = middle } else { high = middle }
+    }
+    let predicted = 128 * (low + high) / 2 - 30
+    #expect(abs(measured - predicted) <= 0.1, "grew by \(measured) px against \(predicted)")
+    #expect(measured >= 3, "grew by only \(measured) px")
+}
+
+@MainActor
+@Test func farFromARingNothingMoves() throws {
+    let renderer = try discRenderer()
+    let colour = SIMD3<Float>(0.2, 0.5, 0.9)
+    let still = SceneState(eyeScale: 0.25, colour: colour)
+    var ringed = still
+    ringed.ringRadii = SIMD4(0.7, 0, 0, 0)
+    ringed.ringStrengths = SIMD4(0.03, 0, 0, 0)
+    ringed.ringWidth = 0.07
+    let stillFrame = try render(renderer, scene: still, width: 256, height: 256)
+    let ringedFrame = try render(renderer, scene: ringed, width: 256, height: 256)
+    var worst = 0
+    for y in 0 ..< 256 {
+        for x in 0 ..< 256 {
+            let a = stillFrame[x, y]
+            let b = ringedFrame[x, y]
+            worst = max(worst, abs(a.red - b.red), abs(a.green - b.green), abs(a.blue - b.blue), abs(a.alpha - b.alpha))
+        }
+    }
+    #expect(worst <= 1, "a ring at 0.7 changed a channel by \(worst) code values")
+}
+
+@MainActor
+@Test func aRingAtTheCentreIsSafe() throws {
+    // The ring with a hole and a gap of noGlowWithinTheHole, with its halo and haze, at s = 1 exactly.
+    let mask = hardMask(width: 128, height: 128) { x, y in
+        let dx = Double(x) + 0.5 - 64
+        let dy = Double(y) + 0.5 - 64
+        let distance = (dx * dx + dy * dy).squareRoot()
+        let inGap = dx > 0 && abs(dy) < 3
+        return distance > 20 && distance < 45 && !inGap
+    }
+    let geometry = ArtGeometry(
+        width: 128, height: 128, centre: SIMD2(64, 64), radius: 64, holeRadius: 20, rimRadius: 1e6
+    )
+    let renderer = try makeRenderer(mask: mask, geometry: geometry)
+    let field = try storedField(of: mask, device: renderer.device)
+    // One ring at the centre: near it the radius read at would go below 0, and is held at 0.
+    let scene = SceneState(
+        eyeScale: 1, colour: SIMD3(0.2, 0.5, 0.9),
+        haloStrength: 0.3, haloRadius: 4.0 / 64, hazeStrength: 0.4, hazeRadius: 30.0 / 64,
+        ringRadii: .zero, ringStrengths: SIMD4(0.035, 0, 0, 0), ringWidth: 0.07
+    )
+    let uniforms = SceneUniforms(scene: scene, geometry: geometry, width: 128, height: 128)
+    #expect(uniforms.pixelsPerUnit * uniforms.unitsPerSourcePixel == 1)
+    #expect(uniforms.ringStrengths.x == 0.035)
+    let (frame, _) = try expectReferenceBounds(renderer, field: field, scene: scene, width: 128, height: 128)
+    for (x, y) in [(63, 63), (64, 63), (63, 64), (64, 64)] {
+        #expect(frame[x, y].isBlack, "(\(x), \(y)): \(frame[x, y])")
     }
 }

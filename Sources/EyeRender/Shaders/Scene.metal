@@ -3,7 +3,8 @@
 
 // Must match SceneUniforms in Renderer.swift: float2 is 8-byte aligned, uint and float 4-byte aligned
 // and float4 16-byte aligned, so the offsets are 0, 8, 16, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 64,
-// 68 and 72, then 80, 96 and 112 after padding to the float4s, and the struct is 128 bytes in all.
+// 68 and 72, then 80, 96, 112, 128 and 144 after padding to the float4s, and 160, and the struct is
+// padded to 176 bytes in all, a multiple of its alignment of 16.
 struct SceneUniforms {
     float2 resolution;           // drawable size in pixels
     float2 artCentre;            // the eye's centre in source pixels
@@ -24,6 +25,9 @@ struct SceneUniforms {
     float4 colour;               // the eye's rgb in linear light; a unused
     float4 glowColour;           // the glow's rgb in linear light; a unused
     float4 wobblePhases;         // the wobble's three layers' phases in radians, in x, y and z; w unused
+    float4 ringRadii;            // the four rings' radii, in scene units
+    float4 ringStrengths;        // each ring's push at its crest, in scene units; 0 is no ring
+    float ringWidth;             // a ring's push falls to 1/e this far from its radius, in scene units
 };
 
 // A drawable position (in.position.xy: pixel centres, top-left origin, y down) in scene units: the

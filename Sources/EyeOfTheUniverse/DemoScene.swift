@@ -1,7 +1,7 @@
 import EyeCore
 
-/// A moving scene for development, drawn in place of the rest pose with `--demo`, so that the warp
-/// can be seen in motion before the Director exists. Temporary: the Director replaces it at M5.4.
+/// A moving scene for development, drawn in place of the rest pose with `--demo`, so that the warp's
+/// wobble and rings can be seen in motion before the Director exists. Temporary: the Director replaces it at M5.4.
 enum DemoScene {
     /// The wobble's strength, in scene units.
     static let wobbleStrength: Float = 0.012
@@ -9,8 +9,21 @@ enum DemoScene {
     /// How fast each of the wobble's three layers advances its phase, in radians per second.
     static let wobbleRates = SIMD3<Double>(0.9, -1.3, 1.7)
 
+    /// A ring is launched this often, in seconds.
+    static let ringInterval = 0.7
+    /// How long each ring lives, in seconds: four intervals, so four rings are alive at once and the
+    /// four slots are reused in turn.
+    static let ringLifetime = 2.8
+    /// A ring's radius at launch, in scene units, and how fast it grows, in scene units per second.
+    static let ringStartRadius = 0.07
+    static let ringSpeed = 0.55
+    /// A ring's strength at launch, in scene units; it fades with the square of the life it has left.
+    static let ringStartStrength = 0.03
+    /// The rings' width, in scene units.
+    static let ringWidth: Float = 0.07
+
     /// The scene `seconds` after launch: the rest pose with a wobble whose phases advance at
-    /// `wobbleRates`. A pure function of the time.
+    /// `wobbleRates`, and a ring launched every `ringInterval`. A pure function of the time.
     static func scene(at seconds: Double) -> SceneState {
         var scene = SceneState.rest
         scene.wobbleStrength = wobbleStrength
@@ -19,6 +32,24 @@ enum DemoScene {
             phase(seconds * wobbleRates.y),
             phase(seconds * wobbleRates.z)
         )
+        // Rings n, n - 1, n - 2 and n - 3 are alive, those that have been launched; ring j sits in
+        // slot j mod 4. A slot with no ring has no strength, and sits at the launch radius. Worked out
+        // in Double, then narrowed.
+        var radii = SIMD4<Double>(repeating: ringStartRadius)
+        var strengths = SIMD4<Double>.zero
+        let newest = Int((seconds / ringInterval).rounded(.down))
+        if newest >= 0 {
+            for ring in max(newest - 3, 0) ... newest {
+                // Held at 0 or more, against the division rounding up across a launch.
+                let age = max(seconds - ringInterval * Double(ring), 0)
+                let life = 1 - age / ringLifetime
+                radii[ring % 4] = ringStartRadius + ringSpeed * age
+                strengths[ring % 4] = ringStartStrength * life * life
+            }
+        }
+        scene.ringRadii = SIMD4<Float>(radii)
+        scene.ringStrengths = SIMD4<Float>(strengths)
+        scene.ringWidth = ringWidth
         return scene
     }
 

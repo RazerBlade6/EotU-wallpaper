@@ -63,12 +63,15 @@ struct StoredField {
     }
 }
 
-/// The warp, as the formula has it, applied to a scene position: the wobble's three layers of
-/// transverse waves, all evaluated at p,
-/// q = p + strength * sum over i of share_i n_i sin(2 pi frequency_i k_i . p + phase_i),
+/// The warp, as the formula has it, applied to a scene position p, with r = |p|. First the rings,
+/// up to four, each with a radius R_i and a strength A_i, sharing a width w:
+/// radial = r - sum over the rings with A_i > 0 of A_i exp(-((r - R_i) / w)^2),
+/// p' = p max(radial, 0) / r, or p itself when r is 0, and none of this without a ring strength.
+/// Then the wobble's three layers of transverse waves, also evaluated at p, added to p':
+/// q = p' + strength * sum over i of share_i n_i sin(2 pi frequency_i k_i . p + phase_i),
 /// with k_i = (cos angle_i, sin angle_i) and n_i = (-sin angle_i, cos angle_i), and the layers'
 /// angles 25, 140 and 265 degrees, frequencies 0.9, 1.7 and 2.9 cycles per scene unit and shares
-/// 0.5, 0.3 and 0.2. Worked out in `Double`. Without a strength it is the identity.
+/// 0.5, 0.3 and 0.2. Worked out in `Double`. Without any strength it is the identity.
 struct ReferenceWarp: Sendable {
     private struct Layer: Sendable {
         let kx: Double
@@ -96,37 +99,67 @@ struct ReferenceWarp: Sendable {
         }
     }
 
-    let strength: Double
-    // Three layers in a tuple rather than an array, which is slow in a debug build.
-    private let layers: (Layer, Layer, Layer)
+    private struct Ring: Sendable {
+        let radius: Double
+        let strength: Double
 
-    /// A wobble of `strength` scene units, at the three phases, in radians.
-    init(wobbleStrength strength: Double, phases: (Double, Double, Double)) {
-        self.strength = strength
-        layers = (
-            Layer(degrees: 25, frequency: 0.9, share: 0.5, strength: strength, phase: phases.0),
-            Layer(degrees: 140, frequency: 1.7, share: 0.3, strength: strength, phase: phases.1),
-            Layer(degrees: 265, frequency: 2.9, share: 0.2, strength: strength, phase: phases.2)
-        )
+        /// The ring's push at distance r from the centre, for a width w.
+        func push(r: Double, width: Double) -> Double {
+            guard strength > 0 else { return 0 }
+            let x = (r - radius) / width
+            return strength * exp(-x * x)
+        }
     }
 
-    /// The warp the uniforms ask for.
+    let strength: Double
+    // Three layers and four rings in tuples rather than arrays, which are slow in a debug build.
+    private let layers: (Layer, Layer, Layer)
+    private let rings: (Ring, Ring, Ring, Ring)
+    private let ringWidth: Double
+    private let hasRings: Bool
+
+    /// The warp the uniforms ask for: a wobble of `wobbleStrength` scene units at the three phases,
+    /// in radians, and the four rings.
     init(uniforms: SceneUniforms) {
         let phases = uniforms.wobblePhases
-        self.init(
-            wobbleStrength: Double(uniforms.wobbleStrength),
-            phases: (Double(phases.x), Double(phases.y), Double(phases.z))
+        let strength = Double(uniforms.wobbleStrength)
+        self.strength = strength
+        layers = (
+            Layer(degrees: 25, frequency: 0.9, share: 0.5, strength: strength, phase: Double(phases.x)),
+            Layer(degrees: 140, frequency: 1.7, share: 0.3, strength: strength, phase: Double(phases.y)),
+            Layer(degrees: 265, frequency: 2.9, share: 0.2, strength: strength, phase: Double(phases.z))
         )
+        let radii = uniforms.ringRadii
+        let strengths = uniforms.ringStrengths
+        rings = (
+            Ring(radius: Double(radii.x), strength: Double(strengths.x)),
+            Ring(radius: Double(radii.y), strength: Double(strengths.y)),
+            Ring(radius: Double(radii.z), strength: Double(strengths.z)),
+            Ring(radius: Double(radii.w), strength: Double(strengths.w))
+        )
+        ringWidth = Double(uniforms.ringWidth)
+        hasRings = (0 ..< 4).contains { strengths[$0] > 0 }
     }
 
     /// The scene position at which the eye is read for scene position (x, y).
     func callAsFunction(x: Double, y: Double) -> (x: Double, y: Double) {
-        guard strength > 0 else { return (x, y) }
         var qx = x
         var qy = y
-        layers.0.add(x: x, y: y, to: &qx, &qy)
-        layers.1.add(x: x, y: y, to: &qx, &qy)
-        layers.2.add(x: x, y: y, to: &qx, &qy)
+        if hasRings {
+            let r = (x * x + y * y).squareRoot()
+            let push = rings.0.push(r: r, width: ringWidth) + rings.1.push(r: r, width: ringWidth)
+                + rings.2.push(r: r, width: ringWidth) + rings.3.push(r: r, width: ringWidth)
+            if r > 0 {
+                let scale = max(r - push, 0) / r
+                qx = x * scale
+                qy = y * scale
+            }
+        }
+        if strength > 0 {
+            layers.0.add(x: x, y: y, to: &qx, &qy)
+            layers.1.add(x: x, y: y, to: &qx, &qy)
+            layers.2.add(x: x, y: y, to: &qx, &qy)
+        }
         return (qx, qy)
     }
 }

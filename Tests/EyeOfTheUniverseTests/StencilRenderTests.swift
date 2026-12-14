@@ -362,3 +362,37 @@ private func checkWobblingEye(width: Int, height: Int) throws -> StencilFrame {
     #expect(inHole > 0)
     #expect(notBlack == 0, "\(notBlack) of \(inHole) pixels within 0.6 hole radii are not black")
 }
+
+/// The eye at rest, glow and all, with four rings.
+private let restWithRings: SceneState = {
+    var scene = SceneState.rest
+    scene.ringRadii = SIMD4(0.2, 0.45, 0.7, 0.95)
+    scene.ringStrengths = SIMD4(0.035, 0.03, 0.02, 0.01)
+    scene.ringWidth = 0.07
+    return scene
+}()
+
+/// Renders the eye at rest with four rings and checks every pixel's brightness against the reference,
+/// which pushes every tap and the glow as the formula says: within 0.005 where the reference has no
+/// coverage at all, and within 0.03 elsewhere.
+@MainActor
+private func checkRingedEye(width: Int, height: Int) throws -> StencilFrame {
+    let rendered = try renderStencil(restWithRings, width: width, height: height)
+    #expect(rendered.uniforms.ringStrengths == restWithRings.ringStrengths)
+    let reference = ReferenceCoverage(field: rendered.field, uniforms: rendered.uniforms)
+    let worst = rendered.worstBrightnessDifferences(from: reference)
+    #expect(worst.uncovered <= 0.005, "\(width) x \(height): off the reference by up to \(worst.uncovered) where it has no coverage")
+    #expect(worst.covered <= 0.03, "\(width) x \(height): off the reference by up to \(worst.covered) elsewhere")
+    return rendered
+}
+
+@MainActor
+@Test func ringedEyeOnALandscapeTarget() throws {
+    _ = try checkRingedEye(width: 720, height: 450)
+}
+
+@MainActor
+@Test func ringedEyeOnALargeTarget() throws {
+    let rendered = try checkRingedEye(width: 1600, height: 1000)
+    try rendered.frame.dumpIfRequested(as: "m4.5.2-rings-1600x1000.png")
+}

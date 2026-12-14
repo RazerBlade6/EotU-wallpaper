@@ -5,7 +5,7 @@
 /// to its own pixels, so the eye is the same relative size on every display.
 ///
 /// Only what the renderer draws so far is here. The other fields PLAN 4.10 lists (the phases, the
-/// rings, bulge, rays and particles) are added as the renderer comes to use them.
+/// bulge, rays and particles) are added as the renderer comes to use them.
 public struct SceneState: Sendable, Equatable {
     /// The eye's size: the distance from its centre to its furthest tip, in scene units.
     public var eyeScale: Float
@@ -45,13 +45,22 @@ public struct SceneState: Sendable, Equatable {
     /// The phases of the wobble's three layers, in radians. Each is a value of its own, so that each
     /// layer can be advanced at its own rate and wrapped at 2 pi without a jump.
     public var wobblePhases: SIMD3<Float>
+    /// The radii of up to four shockwave rings, in scene units. A ring pushes the picture near its
+    /// radius outward, away from the eye's centre.
+    public var ringRadii: SIMD4<Float>
+    /// How far each ring pushes the picture at its crest, in scene units. A slot with a strength of 0
+    /// holds no ring.
+    public var ringStrengths: SIMD4<Float>
+    /// The rings' width, shared by all four, in scene units: a ring's push falls to 1/e this far
+    /// either side of its radius.
+    public var ringWidth: Float
 
     /// The glow's colour at rest: the reference shade, sRGB #9C92FF, converted to Display P3. It is
     /// lighter than the eye's own colour, so the eye stands out against its glow as a wallpaper.
     public static let restGlowColour = SIMD3<Float>(0.605, 0.574, 0.972)
 
-    /// Without a halo or haze strength there is no glow, and without a wobble strength no wobble, so
-    /// callers that give only a scale and a colour draw the bare, undistorted eye.
+    /// Without a halo or haze strength there is no glow, and without a wobble or ring strength no
+    /// warp, so callers that give only a scale and a colour draw the bare, undistorted eye.
     public init(
         eyeScale: Float,
         colour: SIMD3<Float>,
@@ -63,7 +72,10 @@ public struct SceneState: Sendable, Equatable {
         hazeOnset: Float = 0,
         hazeReach: Float = 0.15,
         wobbleStrength: Float = 0,
-        wobblePhases: SIMD3<Float> = .zero
+        wobblePhases: SIMD3<Float> = .zero,
+        ringRadii: SIMD4<Float> = .zero,
+        ringStrengths: SIMD4<Float> = .zero,
+        ringWidth: Float = 0.07
     ) {
         self.eyeScale = eyeScale
         self.colour = colour
@@ -76,10 +88,13 @@ public struct SceneState: Sendable, Equatable {
         self.hazeReach = hazeReach
         self.wobbleStrength = wobbleStrength
         self.wobblePhases = wobblePhases
+        self.ringRadii = ringRadii
+        self.ringStrengths = ringStrengths
+        self.ringWidth = ringWidth
     }
 
-    /// The eye at rest, with the static soft glow of the rest pose and no wobble: the rest pose is
-    /// undistorted. The colour is the artwork's #6644AA taken as Display P3 components, which is more
+    /// The eye at rest, with the static soft glow of the rest pose and no wobble or rings: the rest
+    /// pose is undistorted. The colour is the artwork's #6644AA taken as Display P3 components, which is more
     /// vivid than the sRGB original; it is deliberately darker than the glow, so that the eye stands
     /// out as a wallpaper. The scale and the glow's colour, strengths and lengths are defaults; they
     /// become tuning values at M5.1 and are tuned by the user at M7.3.
