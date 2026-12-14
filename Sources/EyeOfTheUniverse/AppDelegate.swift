@@ -2,15 +2,12 @@ import AppKit
 import EyeCore
 import EyeRender
 import Metal
+import QuartzCore
 import os
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "render")
-
-    /// The scene every view draws, read once per frame. Hand-set for now; from M5 the Director
-    /// advances it with the music.
-    private let scene: @MainActor () -> SceneState = { SceneState.rest }
 
     private var statusMenu: StatusMenu?
     private var listening: ListeningController?
@@ -69,7 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             loader.start()
             distanceField = loader
         }
-        let scene = scene
+        let scene = Self.makeScene(demo: arguments.contains("--demo"))
         // Without a renderer the windows are plain black.
         var makeContentView: WallpaperWindowManager.ContentViewFactory?
         if let renderer {
@@ -170,6 +167,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return windowManager?.windows.values.contains { window in
             ((window.contentView as? MetalView)?.framesDrawn ?? 0) > 0
         } ?? false
+    }
+
+    /// The scene every view draws, read once per frame. Hand-set for now, the rest pose; from M5 the
+    /// Director advances it with the music. `--demo` is a development flag that draws
+    /// `DemoScene` instead, timed from launch, so that the warp can be seen moving before then.
+    private static func makeScene(demo: Bool) -> @MainActor () -> SceneState {
+        guard demo else {
+            return { SceneState.rest }
+        }
+        let launch = CACurrentMediaTime()
+        return { DemoScene.scene(at: CACurrentMediaTime() - launch) }
     }
 
     /// One renderer shared by every view, with its pipeline built for the drawable. `nil`, so the

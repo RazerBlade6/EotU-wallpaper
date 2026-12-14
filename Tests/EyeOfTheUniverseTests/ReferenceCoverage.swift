@@ -63,14 +63,82 @@ struct StoredField {
     }
 }
 
+/// The warp, as the formula has it, applied to a scene position: the wobble's three layers of
+/// transverse waves, all evaluated at p,
+/// q = p + strength * sum over i of share_i n_i sin(2 pi frequency_i k_i . p + phase_i),
+/// with k_i = (cos angle_i, sin angle_i) and n_i = (-sin angle_i, cos angle_i), and the layers'
+/// angles 25, 140 and 265 degrees, frequencies 0.9, 1.7 and 2.9 cycles per scene unit and shares
+/// 0.5, 0.3 and 0.2. Worked out in `Double`. Without a strength it is the identity.
+struct ReferenceWarp: Sendable {
+    private struct Layer: Sendable {
+        let kx: Double
+        let ky: Double
+        /// 2 pi times the frequency.
+        let wavenumber: Double
+        /// The share times the strength.
+        let amplitude: Double
+        let phase: Double
+
+        init(degrees: Double, frequency: Double, share: Double, strength: Double, phase: Double) {
+            let angle = degrees * .pi / 180
+            kx = cos(angle)
+            ky = sin(angle)
+            wavenumber = 2 * .pi * frequency
+            amplitude = share * strength
+            self.phase = phase
+        }
+
+        /// Adds the layer's displacement at (x, y) to (qx, qy): along n = (-ky, kx).
+        func add(x: Double, y: Double, to qx: inout Double, _ qy: inout Double) {
+            let wave = amplitude * sin(wavenumber * (kx * x + ky * y) + phase)
+            qx -= ky * wave
+            qy += kx * wave
+        }
+    }
+
+    let strength: Double
+    // Three layers in a tuple rather than an array, which is slow in a debug build.
+    private let layers: (Layer, Layer, Layer)
+
+    /// A wobble of `strength` scene units, at the three phases, in radians.
+    init(wobbleStrength strength: Double, phases: (Double, Double, Double)) {
+        self.strength = strength
+        layers = (
+            Layer(degrees: 25, frequency: 0.9, share: 0.5, strength: strength, phase: phases.0),
+            Layer(degrees: 140, frequency: 1.7, share: 0.3, strength: strength, phase: phases.1),
+            Layer(degrees: 265, frequency: 2.9, share: 0.2, strength: strength, phase: phases.2)
+        )
+    }
+
+    /// The warp the uniforms ask for.
+    init(uniforms: SceneUniforms) {
+        let phases = uniforms.wobblePhases
+        self.init(
+            wobbleStrength: Double(uniforms.wobbleStrength),
+            phases: (Double(phases.x), Double(phases.y), Double(phases.z))
+        )
+    }
+
+    /// The scene position at which the eye is read for scene position (x, y).
+    func callAsFunction(x: Double, y: Double) -> (x: Double, y: Double) {
+        guard strength > 0 else { return (x, y) }
+        var qx = x
+        var qy = y
+        layers.0.add(x: x, y: y, to: &qx, &qy)
+        layers.1.add(x: x, y: y, to: &qx, &qy)
+        layers.2.add(x: x, y: y, to: &qx, &qy)
+        return (qx, qy)
+    }
+}
+
 /// The eye's coverage and brightness of every pixel of a target, worked out on the CPU from the
-/// formulas alone, independently of the shader source: pixel centre to scene position to source
-/// position, the distance read as `StoredField.distance` reads it, then the coverage of an N x N grid
-/// of taps, with N = clamp(ceil(1 / s), 1, 4) and s drawable pixels per source pixel, and no early
-/// out.
+/// formulas alone, independently of the shader source: pixel centre to scene position, through
+/// `ReferenceWarp`, to source position, the distance read as `StoredField.distance` reads it, then the
+/// coverage of an N x N grid of taps, each warped on its own, with N = clamp(ceil(1 / s), 1, 4) and s
+/// drawable pixels per source pixel, and no early out.
 ///
-/// The glow's level, G, is worked out from the distance at the pixel's centre, d, no less than 0, and
-/// the pixel centre's distance from the eye's centre, r, both in source pixels:
+/// The glow's level, G, is worked out from the distance at the pixel centre's warped position, d, no
+/// less than 0, and that warped position's distance from the eye's centre, r, both in source pixels:
 /// halo = haloStrength exp(-d / haloRadius),
 /// haze = hazeStrength (1 - exp(-d / hazeOnset)) exp(-d / hazeRadius) exp(-max(r - rimRadius, 0) / hazeReach),
 /// without the second factor when there is no onset,
@@ -120,15 +188,15 @@ struct ReferenceCoverage {
         let rimRadius = Double(uniforms.rimRadius)
         let holeRadius = Double(uniforms.holeRadius)
         let glowToColour = Double(uniforms.glowColour.z) / Double(uniforms.colour.z)
+        let warp = ReferenceWarp(uniforms: uniforms)
 
-        /// The source position at drawable position (x, y): y down, top-left origin. Scalars rather
-        /// than SIMD types, which are slow in a debug build.
+        /// The source position the eye is read at for drawable position (x, y): y down, top-left
+        /// origin. Scalars rather than SIMD types, which are slow in a debug build.
         @Sendable func source(pixelX: Double, pixelY: Double) -> (x: Double, y: Double) {
             // Scene units: origin at the target's centre, y up.
-            let sceneX = (pixelX - halfWidth) / pixelsPerUnit
-            let sceneY = -(pixelY - halfHeight) / pixelsPerUnit
+            let scene = warp(x: (pixelX - halfWidth) / pixelsPerUnit, y: -(pixelY - halfHeight) / pixelsPerUnit)
             // Source pixels: origin at the top-left corner, y down.
-            return (centreX + sceneX / unitsPerSourcePixel, centreY - sceneY / unitsPerSourcePixel)
+            return (centreX + scene.x / unitsPerSourcePixel, centreY - scene.y / unitsPerSourcePixel)
         }
 
         /// The distance at drawable position (x, y).

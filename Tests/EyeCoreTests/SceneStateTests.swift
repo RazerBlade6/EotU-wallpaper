@@ -40,3 +40,12 @@ import Testing
     #expect(geometry.holeRadius == EyeArt.holeRadius)
     #expect(geometry.rimRadius == EyeArt.rimRadius)
 }
+
+@Test func sceneWithoutAWobbleIsUndistorted() {
+    let scene = SceneState(eyeScale: 0.5, colour: SIMD3(1, 1, 1))
+    #expect(scene.wobbleStrength == 0)
+    #expect(scene.wobblePhases == .zero)
+    // The rest pose has no wobble either.
+    #expect(SceneState.rest.wobbleStrength == 0)
+    #expect(SceneState.rest.wobblePhases == .zero)
+}

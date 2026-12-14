@@ -205,8 +205,8 @@ private func expectDisc(
 // MARK: - Uniforms
 
 @Test func uniformLayoutMatchesTheShader() throws {
-    #expect(MemoryLayout<SceneUniforms>.size == 112)
-    #expect(MemoryLayout<SceneUniforms>.stride == 112)
+    #expect(MemoryLayout<SceneUniforms>.size == 128)
+    #expect(MemoryLayout<SceneUniforms>.stride == 128)
     #expect(MemoryLayout<SceneUniforms>.alignment == 16)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.resolution) == 0)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.artCentre) == 8)
@@ -223,8 +223,10 @@ private func expectDisc(
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.rimRadius) == 60)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.holeRadius) == 64)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.hazeOnset) == 68)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.wobbleStrength) == 72)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.colour) == 80)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.glowColour) == 96)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.wobblePhases) == 112)
 
     // Ask Metal for the shader's own layout of the struct.
     let device = try #require(MTLCreateSystemDefaultDevice())
@@ -247,7 +249,7 @@ private func expectDisc(
         "pixelsPerUnit": 24, "unitsPerSourcePixel": 28, "edgeSamples": 32,
         "ditherStep": 36, "haloStrength": 40, "haloRadius": 44, "hazeStrength": 48,
         "hazeRadius": 52, "hazeReach": 56, "rimRadius": 60, "holeRadius": 64, "hazeOnset": 68,
-        "colour": 80, "glowColour": 96,
+        "wobbleStrength": 72, "colour": 80, "glowColour": 96, "wobblePhases": 112,
     ])
 }
 
@@ -277,8 +279,10 @@ private func expectDisc(
             rimRadius: 1e6,
             holeRadius: 0,
             hazeOnset: 0,
+            wobbleStrength: 0,
             colour: linear,
-            glowColour: linearGlow
+            glowColour: linearGlow,
+            wobblePhases: .zero
         ), "\(width) x \(height)")
     }
 }
@@ -1068,5 +1072,222 @@ private func ditherScene() throws -> (renderer: Renderer, scene: SceneState) {
         let ideal = SceneUniforms.encode(SceneUniforms.decode(colour.z) * k) * 1023
         try #require(ideal > 0 && ideal < 0.001, "(\(x), \(y)): ideal \(ideal)")
         #expect(frame[x, y].isBlack, "(\(x), \(y)): ideal \(ideal), stored \(frame[x, y])")
+    }
+}
+
+// MARK: - The warp
+
+@Test func uniformsCarryTheWobble() {
+    let colour = SIMD3<Float>(0.2, 0.5, 0.9)
+    var scene = SceneState(eyeScale: 0.5, colour: colour, wobbleStrength: 0.03, wobblePhases: SIMD3(0.4, 2.1, 4.0))
+    let uniforms = SceneUniforms(scene: scene, geometry: geometry, width: 128, height: 96)
+    // In scene units, as the warp works in them: not converted to source pixels.
+    #expect(uniforms.wobbleStrength == 0.03)
+    #expect(uniforms.wobblePhases == SIMD4(0.4, 2.1, 4.0, 0))
+
+    scene.wobbleStrength = -0.02
+    #expect(SceneUniforms(scene: scene, geometry: geometry, width: 128, height: 96).wobbleStrength == 0)
+
+    let still = SceneUniforms(scene: SceneState(eyeScale: 0.5, colour: colour), geometry: geometry, width: 128, height: 96)
+    #expect(still.wobbleStrength == 0)
+    #expect(still.wobblePhases == .zero)
+}
+
+/// The geometry of glowMatchesTheReferenceOnThinShapes, for `spokedMask`: a hole and a core of its own.
+private let spokedGlowGeometry = ArtGeometry(
+    width: 240, height: 200, centre: SIMD2(120.5, 100.5), radius: 90, holeRadius: 8, rimRadius: 30
+)
+
+/// The glow of glowMatchesTheReferenceOnThinShapes, at `eyeScale`, with a wobble of `wobbleStrength`
+/// scene units at `wobblePhases`.
+private func spokedGlowScene(eyeScale: Float, wobbleStrength: Float, wobblePhases: SIMD3<Float>) -> SceneState {
+    SceneState(
+        eyeScale: eyeScale, colour: SIMD3(0.2, 0.5, 0.9),
+        haloStrength: 0.3, haloRadius: 0.02, hazeStrength: 0.4, hazeRadius: 0.1, hazeReach: 0.15,
+        wobbleStrength: wobbleStrength, wobblePhases: wobblePhases
+    )
+}
+
+@MainActor
+@Test func withoutAWobbleStrengthThePhasesChangeNothing() throws {
+    let renderer = try makeRenderer(mask: spokedMask(), geometry: spokedGlowGeometry)
+    // The scales of glowMatchesTheReferenceOnThinShapes: s = 0.22, 0.6, 1.13 and 2.7.
+    let cases: [(eyeScale: Float, width: Int, height: Int)] = [
+        (0.66, 80, 60), (0.9, 160, 120), (1.017, 240, 200), (1.8984, 300, 256),
+    ]
+    for (eyeScale, width, height) in cases {
+        let still = spokedGlowScene(eyeScale: eyeScale, wobbleStrength: 0, wobblePhases: .zero)
+        let phased = spokedGlowScene(eyeScale: eyeScale, wobbleStrength: 0, wobblePhases: SIMD3(1, 2, 3))
+        let stillFrame = try render(renderer, scene: still, width: width, height: height)
+        let phasedFrame = try render(renderer, scene: phased, width: width, height: height)
+        #expect(phasedFrame == stillFrame, "eye scale \(eyeScale): the phases moved the picture")
+    }
+}
+
+@MainActor
+@Test func wobbleMatchesTheReferenceOnThinShapes() throws {
+    let mask = spokedMask()
+    let renderer = try makeRenderer(mask: mask, geometry: spokedGlowGeometry)
+    let field = try storedField(of: mask, device: renderer.device)
+    // s = 0.6, 1.13 and 2.7, as in glowMatchesTheReferenceOnThinShapes.
+    let cases: [(eyeScale: Float, width: Int, height: Int)] = [
+        (0.9, 160, 120), (1.017, 240, 200), (1.8984, 300, 256),
+    ]
+    for phases: SIMD3<Float> in [SIMD3(0.4, 2.1, 4.0), SIMD3(3.0, 5.5, 1.2)] {
+        for (eyeScale, width, height) in cases {
+            let scene = spokedGlowScene(eyeScale: eyeScale, wobbleStrength: 0.03, wobblePhases: phases)
+            try expectReferenceBounds(renderer, field: field, scene: scene, width: width, height: height)
+        }
+    }
+}
+
+@MainActor
+@Test func wobbleMovesAStraightEdgeAsTheFormulaSays() throws {
+    let renderer = try straightEdgeRenderer()
+    let colour = SIMD3<Float>(0.2, 0.5, 0.9)
+    // 4 source pixels at 1 / 64 scene units each, and no glow, so brightness is coverage.
+    let scene = SceneState(eyeScale: 1, colour: colour, wobbleStrength: 4.0 / 64, wobblePhases: SIMD3(0.4, 2.1, 4.0))
+    let uniforms = SceneUniforms(scene: scene, geometry: renderer.geometry, width: 400, height: 128)
+    #expect(uniforms.pixelsPerUnit * uniforms.unitsPerSourcePixel == 1)
+    #expect(uniforms.haloStrength == 0 && uniforms.hazeStrength == 0)
+    let frame = try render(renderer, scene: scene, width: 400, height: 128)
+    let warp = ReferenceWarp(uniforms: uniforms)
+
+    /// The source position the eye is read at for drawable position x along row `row`'s centre line:
+    /// drawable x is scene x (x - 200) / 64, the row's centre is scene y -(row + 0.5 - 64) / 64, and
+    /// the warped position q is source (132 + 64 q.x, 32 - 64 q.y).
+    func source(x: Double, row: Int) -> (x: Double, y: Double) {
+        let q = warp(x: (x - 200) / 64, y: -(Double(row) + 0.5 - 64) / 64)
+        return (132 + 64 * q.x, 32 - 64 * q.y)
+    }
+
+    var positions: [Double] = []
+    var worst = 0.0
+    var furthest = 0.0
+    for row in 0 ..< frame.height {
+        // Only rows whose warped positions all stay 8 source pixels inside the field's top and bottom,
+        // where the field is the straight edge's alone.
+        let inside = (0 ..< frame.width).allSatisfy { x in
+            let y = source(x: Double(x) + 0.5, row: row).y
+            return y >= 8 && y <= 56
+        }
+        guard inside else { continue }
+        // The field is source x - 32, so the edge is where the warped position's source x is 32. The
+        // warp moves a point by at most 4 pixels, so it lies between 96 and 104: bisect for it.
+        var low = 90.0
+        var high = 110.0
+        for _ in 0 ..< 60 {
+            let middle = (low + high) / 2
+            if source(x: middle, row: row).x < 32 { low = middle } else { high = middle }
+        }
+        let predicted = (low + high) / 2
+        // Counted from column 80, which is covered on every row: further left the target runs past the
+        // field's left border, where the distance grows again and the eye ends a second time.
+        let measured = 80 + (80 ..< frame.width).reduce(0.0) { $0 + frame.coverage(x: $1, y: row, of: colour) }
+        positions.append(measured)
+        worst = max(worst, abs(measured - predicted))
+        furthest = max(furthest, abs(measured - 100))
+    }
+    try #require(!positions.isEmpty)
+    let span = (positions.max() ?? 0) - (positions.min() ?? 0)
+    #expect(worst <= 0.1, "edge off the formula's position by up to \(worst) px over \(positions.count) rows")
+    #expect(furthest <= 4.1, "an edge \(furthest) px from x = 100")
+    #expect(span >= 2, "the edge's positions span only \(span) px")
+}
+
+@MainActor
+@Test func wobbleKeepsTheArea() throws {
+    // The disc of hazeFadesBeyondTheRimOfTheCore, radius 30 source pixels about the centre of a
+    // 256 x 256 field, drawn at s = 1 exactly with 1 / 128 scene units per source pixel, without a glow.
+    let mask = hardMask(width: 256, height: 256) { x, y in
+        let dx = Double(x) + 0.5 - 128
+        let dy = Double(y) + 0.5 - 128
+        return dx * dx + dy * dy <= 30 * 30
+    }
+    let geometry = ArtGeometry(
+        width: 256, height: 256, centre: SIMD2(128, 128), radius: 32, holeRadius: 0, rimRadius: 30
+    )
+    let renderer = try makeRenderer(mask: mask, geometry: geometry)
+    let colour = SIMD3<Float>(0.2, 0.5, 0.9)
+    let still = SceneState(eyeScale: 0.25, colour: colour)
+    // 2 source pixels.
+    var wobbling = still
+    wobbling.wobbleStrength = 2.0 / 128
+    wobbling.wobblePhases = SIMD3(0.4, 2.1, 4.0)
+    let uniforms = SceneUniforms(scene: wobbling, geometry: geometry, width: 256, height: 256)
+    #expect(uniforms.pixelsPerUnit * uniforms.unitsPerSourcePixel == 1)
+
+    let stillFrame = try render(renderer, scene: still, width: 256, height: 256)
+    let wobblingFrame = try render(renderer, scene: wobbling, width: 256, height: 256)
+    var stillArea = 0.0
+    var wobblingArea = 0.0
+    var moved = 0
+    for y in 0 ..< 256 {
+        for x in 0 ..< 256 {
+            let before = stillFrame.coverage(x: x, y: y, of: colour)
+            let after = wobblingFrame.coverage(x: x, y: y, of: colour)
+            stillArea += before
+            wobblingArea += after
+            if abs(after - before) > 0.5 { moved += 1 }
+        }
+    }
+    #expect(abs(wobblingArea / stillArea - 1) <= 0.01, "area \(wobblingArea) against \(stillArea) without the wobble")
+    #expect(moved >= 1, "no pixel's coverage changed by more than 0.5")
+}
+
+@MainActor
+@Test func wobblePhasesArePeriodicAndMoveThePicture() throws {
+    let renderer = try makeRenderer(mask: spokedMask(), geometry: spokedGlowGeometry)
+    // s = 1.13.
+    func frame(_ phases: SIMD3<Float>) throws -> Frame {
+        let scene = spokedGlowScene(eyeScale: 1.017, wobbleStrength: 0.03, wobblePhases: phases)
+        return try render(renderer, scene: scene, width: 240, height: 200)
+    }
+    let phases = SIMD3<Float>(0.4, 2.1, 4.0)
+    let base = try frame(phases)
+    let turned = try frame(phases + SIMD3(repeating: 2 * .pi))
+    let shifted = try frame(phases + SIMD3(1, 0, 0))
+
+    var worst = 0
+    var changed = 0
+    for y in 0 ..< base.height {
+        for x in 0 ..< base.width {
+            let a = base[x, y]
+            let b = turned[x, y]
+            worst = max(worst, abs(a.red - b.red), abs(a.green - b.green), abs(a.blue - b.blue), abs(a.alpha - b.alpha))
+            if abs(shifted[x, y].blue - a.blue) > 8 { changed += 1 }
+        }
+    }
+    #expect(worst <= 1, "a full turn of every phase changed a channel by \(worst) code values")
+    #expect(changed >= 100, "a phase moved by 1 changed only \(changed) pixels by more than 8 code values")
+}
+
+@MainActor
+@Test func glowAndHoleFollowTheWarp() throws {
+    // The ring with a hole and a gap of noGlowWithinTheHole: covered between 20 and 45 source pixels
+    // from the centre of a 128 x 128 field, with a gap 6 source pixels wide to the right of the centre.
+    // s = 1 on a 128 x 128 target and 2.5 on a 320 x 320 one.
+    let mask = hardMask(width: 128, height: 128) { x, y in
+        let dx = Double(x) + 0.5 - 64
+        let dy = Double(y) + 0.5 - 64
+        let distance = (dx * dx + dy * dy).squareRoot()
+        let inGap = dx > 0 && abs(dy) < 3
+        return distance > 20 && distance < 45 && !inGap
+    }
+    let geometry = ArtGeometry(
+        width: 128, height: 128, centre: SIMD2(64, 64), radius: 64, holeRadius: 20, rimRadius: 1e6
+    )
+    let renderer = try makeRenderer(mask: mask, geometry: geometry)
+    let field = try storedField(of: mask, device: renderer.device)
+    // Its halo of 4 source pixels and haze of 30, and a wobble of 3 source pixels.
+    let scene = SceneState(
+        eyeScale: 1, colour: SIMD3(0.2, 0.5, 0.9),
+        haloStrength: 0.3, haloRadius: 4.0 / 64, hazeStrength: 0.4, hazeRadius: 30.0 / 64,
+        wobbleStrength: 3.0 / 64, wobblePhases: SIMD3(0.4, 2.1, 4.0)
+    )
+    for (s, size) in [(1.0, 128), (2.5, 320)] {
+        let uniforms = SceneUniforms(scene: scene, geometry: geometry, width: size, height: size)
+        #expect(Double(uniforms.pixelsPerUnit * uniforms.unitsPerSourcePixel) == s)
+        try expectReferenceBounds(renderer, field: field, scene: scene, width: size, height: size)
     }
 }

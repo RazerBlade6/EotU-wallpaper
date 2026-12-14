@@ -6,12 +6,13 @@ import Testing
 @Test func shaderSourcesAreBundled() throws {
     let directory = try #require(ShaderLibrary.sourceDirectory)
     let files = try FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))
-    #expect(files.contains("Fullscreen.metal"))
-    #expect(files.contains("Scene.metal"))
-    #expect(files.contains("Composite.metal"))
-    // Fullscreen.metal holds the include and the vertex output the others rely on, and Scene.metal
-    // the uniforms and coordinate helpers the composite pass uses.
-    #expect(ShaderLibrary.sourceFiles == ["Fullscreen.metal", "Scene.metal", "Composite.metal"])
+    for name in ShaderLibrary.sourceFiles {
+        #expect(files.contains(name), "\(name) is not bundled")
+    }
+    // Fullscreen.metal holds the include and the vertex output the others rely on, Scene.metal the
+    // uniforms and helpers every pass shares, Warp.metal the warp that Eye.metal reads the eye
+    // through, and Composite.metal the pass that draws it.
+    #expect(ShaderLibrary.sourceFiles == ["Fullscreen.metal", "Scene.metal", "Warp.metal", "Eye.metal", "Composite.metal"])
 }
 
 @Test func bundledShadersCompile() throws {

@@ -6,8 +6,9 @@ import Metal
 /// `Scene.metal`: `resolution` at offset 0, `artCentre` at 8, `artSize` at 16 (`SIMD2<Float>`, like
 /// `float2`, is 8-byte aligned), `pixelsPerUnit` at 24, `unitsPerSourcePixel` at 28, `edgeSamples`
 /// at 32, `ditherStep` at 36, `haloStrength` at 40, `haloRadius` at 44, `hazeStrength` at 48,
-/// `hazeRadius` at 52, `hazeReach` at 56, `rimRadius` at 60, `holeRadius` at 64, `hazeOnset` at 68, then `colour` at 80
-/// and `glowColour` at 96 (`SIMD4<Float>`, like `float4`, is 16-byte aligned), 112 bytes in all.
+/// `hazeRadius` at 52, `hazeReach` at 56, `rimRadius` at 60, `holeRadius` at 64, `hazeOnset` at 68,
+/// `wobbleStrength` at 72, then `colour` at 80, `glowColour` at 96 and `wobblePhases` at 112
+/// (`SIMD4<Float>`, like `float4`, is 16-byte aligned), 128 bytes in all.
 public struct SceneUniforms: Equatable, Sendable {
     /// The drawable's size in pixels.
     public var resolution: SIMD2<Float>
@@ -45,10 +46,16 @@ public struct SceneUniforms: Equatable, Sendable {
     /// The distance over which the haze builds up moving away from the eye's edge, in source pixels;
     /// 0 is no onset.
     public var hazeOnset: Float
+    /// The wobble's largest displacement, in scene units, the unit the warp works in; never
+    /// negative, and 0 is no wobble.
+    public var wobbleStrength: Float
     /// The eye's colour in linear light, red, green and blue; the fourth value is unused.
     public var colour: SIMD4<Float>
     /// The glow's colour in linear light, red, green and blue; the fourth value is unused.
     public var glowColour: SIMD4<Float>
+    /// The phases of the wobble's three layers, in radians, in the first three values; the fourth is
+    /// unused and 0.
+    public var wobblePhases: SIMD4<Float>
 
     public init(
         resolution: SIMD2<Float>,
@@ -66,8 +73,10 @@ public struct SceneUniforms: Equatable, Sendable {
         rimRadius: Float,
         holeRadius: Float,
         hazeOnset: Float,
+        wobbleStrength: Float,
         colour: SIMD4<Float>,
-        glowColour: SIMD4<Float>
+        glowColour: SIMD4<Float>,
+        wobblePhases: SIMD4<Float>
     ) {
         self.resolution = resolution
         self.artCentre = artCentre
@@ -84,8 +93,10 @@ public struct SceneUniforms: Equatable, Sendable {
         self.rimRadius = rimRadius
         self.holeRadius = holeRadius
         self.hazeOnset = hazeOnset
+        self.wobbleStrength = wobbleStrength
         self.colour = colour
         self.glowColour = glowColour
+        self.wobblePhases = wobblePhases
     }
 
     /// The uniforms for drawing `scene` from a field laid out as `geometry`, on a target of `width` x
@@ -97,7 +108,8 @@ public struct SceneUniforms: Equatable, Sendable {
     /// pass blends. The glow's lengths are carried in source pixels, the unit the distance field is
     /// read in; a length of zero or less is taken as a tiny one, so the shader never divides by zero.
     /// The haze's onset is the exception: 0 means none, and the shader checks for it. The hole's and
-    /// the core's radii are the geometry's, already in source pixels.
+    /// the core's radii are the geometry's, already in source pixels. The warp works in scene units,
+    /// so the wobble's strength is carried as it is, no less than 0, and its phases unchanged.
     public init(scene: SceneState, geometry: ArtGeometry, width: Int, height: Int, ditherStep: Float = 0) {
         let pixelsPerUnit = 0.5 * Float(min(width, height))
         let unitsPerSourcePixel = scene.eyeScale / geometry.radius
@@ -121,8 +133,10 @@ public struct SceneUniforms: Equatable, Sendable {
             rimRadius: geometry.rimRadius,
             holeRadius: geometry.holeRadius,
             hazeOnset: max(scene.hazeOnset, 0) / unitsPerSourcePixel,
+            wobbleStrength: max(scene.wobbleStrength, 0),
             colour: linear(scene.colour),
-            glowColour: linear(scene.glowColour)
+            glowColour: linear(scene.glowColour),
+            wobblePhases: SIMD4(scene.wobblePhases, 0)
         )
     }
 

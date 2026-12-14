@@ -312,3 +312,53 @@ private func checkBlackCentre(width: Int, height: Int) throws {
     let rendered = try renderStencil(.rest, width: 3600, height: 2338)
     try rendered.frame.dumpIfRequested(as: "m4.4-3600x2338.png")
 }
+
+/// The eye at rest, glow and all, with the demo's wobble at fixed phases.
+private let restWithAWobble: SceneState = {
+    var scene = SceneState.rest
+    scene.wobbleStrength = 0.012
+    scene.wobblePhases = SIMD3(0.4, 2.1, 4.0)
+    return scene
+}()
+
+/// Renders the eye at rest with a wobble and checks every pixel's brightness against the reference,
+/// which warps every tap and the glow as the formula says: within 0.005 where the reference has no
+/// coverage at all, and within 0.03 elsewhere.
+@MainActor
+private func checkWobblingEye(width: Int, height: Int) throws -> StencilFrame {
+    let rendered = try renderStencil(restWithAWobble, width: width, height: height)
+    #expect(rendered.uniforms.wobbleStrength == 0.012)
+    let reference = ReferenceCoverage(field: rendered.field, uniforms: rendered.uniforms)
+    let worst = rendered.worstBrightnessDifferences(from: reference)
+    #expect(worst.uncovered <= 0.005, "\(width) x \(height): off the reference by up to \(worst.uncovered) where it has no coverage")
+    #expect(worst.covered <= 0.03, "\(width) x \(height): off the reference by up to \(worst.covered) elsewhere")
+    return rendered
+}
+
+@MainActor
+@Test func wobblingEyeOnALandscapeTarget() throws {
+    _ = try checkWobblingEye(width: 720, height: 450)
+}
+
+@MainActor
+@Test func wobblingEyeOnALargeTargetKeepsItsHoleBlack() throws {
+    let rendered = try checkWobblingEye(width: 1600, height: 1000)
+    try rendered.frame.dumpIfRequested(as: "m4.5.1-wobble-1600x1000.png")
+
+    // The wobble moves the hole by at most 0.012 scene units, about 12 source pixels, so everything
+    // within 0.6 hole radii of the target's centre stays in it.
+    let centre = SIMD2(Double(rendered.width), Double(rendered.height)) / 2
+    let reach = 0.6 * Double(EyeArt.holeRadius) * rendered.scale
+    var inHole = 0
+    var notBlack = 0
+    for y in 0 ..< rendered.height {
+        for x in 0 ..< rendered.width {
+            let offset = SIMD2(Double(x) + 0.5, Double(y) + 0.5) - centre
+            guard (offset * offset).sum().squareRoot() <= reach else { continue }
+            inHole += 1
+            if !rendered.frame[x, y].isBlack { notBlack += 1 }
+        }
+    }
+    #expect(inHole > 0)
+    #expect(notBlack == 0, "\(notBlack) of \(inHole) pixels within 0.6 hole radii are not black")
+}
