@@ -403,7 +403,17 @@ M4.1 measurements, on the development Mac (M5 Pro, macOS 26.7.3):
 - Every display line read 60.0 callbacks/s and 60.0 frames/s, interval 16.7 to 16.7 ms, at 1920x1200.
 - The `scene:` lines followed the signal: in its opening silence, swell 0.00, flow 0.10 and the sparks growing by 3 a second (3, 6, 9, 12); with the tone at level 0.90, swell 0.81 and flow 0.59 (the level squared, and 0.1 + 0.6 times it); and once the highs arrived at 0.49 the spark count rose (26, 42, 57).
 - Frames rendered through `dumpTheLiveScene` were looked at: the eye, the glow, the rays and the sparks are all drawn, and the idle frame shows the faint glow and a few sparks. At the peak of a full-strength beat the glow and the sparks read almost grey-white (noted in `docs/TUNING.md`).
-- Not checked, and the user's to check: the look on the desktop with real music, and sync across two displays.
+- The user's check, on 2026-12-14: the user ran the app on one display for about 30 minutes and found it working. The user wants some structural changes and the numbers tuned, and has left both for M7. Not checked: sync across two displays.
+
+## M5.5 live check: the tuning panel
+
+**Outcome: passed**, on 2026-12-14, at M5.5, for what was measured. Run on the development Mac (M5 Pro, macOS 26.7.3), with the bundled binary run directly.
+
+- `swift test`: all 627 tests pass (75, 257 and 295 in the three targets). Not tested: showing the panel on screen and its meter timer, because no test puts a window on screen.
+- With a hand-written `tuning.json` holding `"flowIdle": 0.5`, `--window --tuning --stats` was run for 7 seconds in silence. The `scene:` lines read `flow 0.50` (the default is 0.10), so the file is read at launch.
+- The display lines read 60.0 callbacks/s and 60.0 frames/s, interval 16.7 to 16.7 ms, at 1920x1200, with `--tuning` given (the panel itself was not seen from the terminal). The file was unchanged afterwards.
+- The panel's layout was looked at in an image rendered off screen: the meters, the performance line, the controls, the group headings and the rows are laid out as designed, and a changed value's label is bold.
+- Not checked, and the user's to check: the panel on screen in use (moving sliders, typing, Reset, Copy as JSON, the test-signal switch, and how the meters read with music).
 
 ## Carried forward from M2
 

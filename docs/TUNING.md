@@ -1,6 +1,10 @@
 # Tuning
 
-This file tracks the changes to the look that the user asks for: what was asked, when, whether it was done at once or left for the tuning steps, what was done, and what is still open. An entry is added whenever the user asks for a change to the look. "Now" means it was built at once, because it changes what is drawn and is cheaper to change before the steps that build on it. "Later" means it is a matter of values and waits for the tuning steps: M5.5 (the tuning panel with sliders) and M7.3 (look tuning by the user in the panel, sign-off, and the tuned values baked in as defaults). The design itself stays in `docs/PLAN.md` and the measurements in `docs/CHECKS.md`.
+This file tracks the changes to the look that the user asks for: what was asked, when, whether it was done at once or left for the tuning steps, what was done, and what is still open. An entry is added whenever the user asks for a change to the look. "Now" means it was built at once, because it changes what is drawn and is cheaper to change before the steps that build on it. "Later" means it is a matter of values and waits for the tuning steps: M5.5 (the tuning panel with sliders, built) and M7.3 (look tuning by the user in the panel, sign-off, and the tuned values baked in as defaults). The design itself stays in `docs/PLAN.md` and the measurements in `docs/CHECKS.md`.
+
+## How values are tuned now
+
+From M5.5 the values are tuned in the tuning panel, opened from the "Tuning…" item at the top of the menu or at launch with `--tuning`. A slider or a typed number changes a value live, and a bold label marks a value that differs from its default. The tuning is saved to `~/Library/Application Support/Eye of the Universe/tuning.json`, and only the values that differ from the baked defaults are saved: a value never touched follows a later change to the defaults, and with none differing there is no file. "Reset…" returns every value to its default and removes the file. To bake a tuning in (M7.3), choose "Copy as JSON", which puts all 90 values on the clipboard, and paste those values into `Tuning.defaults` in the source. Changes to the analysis groups (the bands, normalisation, beats and drama) take effect after a short pause and make the analysis relearn the level, which takes a second or two of sound.
 
 ## Current rest values
 
