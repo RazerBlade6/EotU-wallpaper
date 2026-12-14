@@ -74,6 +74,22 @@ The Director's loudness values (M5.3.1), in the "Loudness" group of `Tuning`:
 | `glowGain` | 0.8 | 0 to 3 | The share of the rest glow that full loudness adds to the halo's and haze's strengths |
 | `rayLengthGain` | 0.3 | 0 to 1 | What full loudness adds to the rays' length, in scene units |
 
+The Director's pulse values (M5.3.2), in the "Pulse" group of `Tuning`:
+
+| Value | Default | Range | Meaning |
+|---|---|---|---|
+| `bassCurve` | 2 | 0.5 to 4 | The power the bass is raised to before it drives the bulge and the breathing; 1 is a straight line |
+| `bulgeGain` | 0.08 | 0 to 0.5 | The bulge at full bass: how much it magnifies the eye's centre, beyond 1 |
+| `breathSmoothing` | 0.25 s | 0 to 2 s | Time constant with which the eye's breathing follows the bass; 0 follows it at once |
+| `breathGain` | 0.025 | 0 to 0.15 | What full bass adds to the eye's size, as a share of the rest size |
+| `ringStrength` | 0.02 | 0 to 0.1 | The push at the crest of a ring launched by a full-strength beat, in scene units |
+| `ringStartRadius` | 0.07 | 0 to 0.3 | The radius a ring is launched at, in scene units |
+| `ringSpeed` | 0.55 | 0.1 to 2 | How fast a ring's radius grows, in scene units a second |
+| `ringLifetime` | 1.8 s | 0.3 to 5 s | How long a ring lasts; its push fades with the square of the share of its life left |
+| `flashGain` | 0.6 | 0 to 3 | The share of the rest glow that a full-strength flash adds to the halo's and haze's strengths |
+| `flashDecay` | 0.15 s | 0.03 to 1 s | Time constant with which a flash fades |
+| `burstCount` | 40 | 0 to 300 | Sparks fired at once by a full-strength beat, scaled by the beat's strength |
+
 ## Changes
 
 All were asked on 2026-12-14, after M4.4, and all were done at once: T1 to T3 in commit 8347909, T4 and T5 in commit 0b50416 after the user had looked at T1 to T3 on screen. Status: T2 and T3 accepted by the user ("The Glow around the spokes, and the colour of the glow, now look fine"); T1 superseded by T4; T4 and T5 looked at on screen and accepted for now ("This looks good for now, subject to nothing changing my opinion once all the effects are in", 2026-12-14), to be looked at again once all the effects are in.
@@ -98,6 +114,7 @@ Why all were Now: each changes what the shader computes (a mask, a second fallof
 - The warp's strengths (wobble, rings and bulge) are set by the Director from M5 and tuned by the user at M7.3; the rest pose has no warp, so they are not in the table above. The values `--demo` uses are placeholders.
 - T4 and T5 are to be looked at again once all the effects are in.
 - The Loudness values above (M5.3.1) were chosen without seeing them, because the Director is not joined to the app until M5.4; they are starting points, to be tuned by the user at M7.3.
+- The Pulse values above (M5.3.2) were also chosen without seeing them, for the same reason, and are to be tuned by the user at M7.3. One limit: the renderer holds a ring's push to half the ring width (0.035 at the default width of 0.07), so the top of the `ringStrength` range only takes effect with wider rings.
 - An open question from M4.1, still unanswered by the user: whether to move the eye-centre constant from (946, 858) to the measured centre of the hole, (944.5, 859.5). It would shift the black centre's mask and the haze's rim by the same amount.
 
 ## Reference image
