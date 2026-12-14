@@ -94,6 +94,30 @@ public struct Tuning: Sendable, Equatable {
     /// has fallen to 1/e.
     public var bulgeRadius: Double = 0.3
 
+    // MARK: Loudness
+
+    /// The power the loudness is raised to before it drives anything. 1 is a straight line; more
+    /// spreads quiet and loud passages further apart.
+    public var loudnessCurve: Double = 2
+    /// The time constant, in seconds, with which the flow and the wobble's strength follow the
+    /// loudness. 0 is none: they follow it at once.
+    public var loudnessSmoothing: Double = 0.4
+    /// The flow speed in silence, in scene units a second.
+    public var flowIdle: Double = 0.1
+    /// What full loudness adds to the flow speed, in scene units a second.
+    public var flowGain: Double = 0.6
+    /// How far the wobble's layers turn, in radians, for each scene unit of flow. Each layer then
+    /// turns by its own share of it.
+    public var wobbleRate: Double = 3
+    /// The wobble's strength in silence, in scene units.
+    public var wobbleIdle: Double = 0.004
+    /// What full loudness adds to the wobble's strength, in scene units.
+    public var wobbleGain: Double = 0.012
+    /// The share of the rest glow that full loudness adds to the halo's and the haze's strengths.
+    public var glowGain: Double = 0.8
+    /// What full loudness adds to the rays' length, in scene units.
+    public var rayLengthGain: Double = 0.3
+
     // MARK: Bands
 
     /// The bottom of the bass band, in hertz.

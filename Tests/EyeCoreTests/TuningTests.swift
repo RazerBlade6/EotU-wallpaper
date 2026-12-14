@@ -28,9 +28,9 @@ private func tuning(_ value: (TuningParameter) -> Double) -> Tuning {
 @Test func parametersListEveryStoredValueOnce() {
     let children = Mirror(reflecting: Tuning.defaults).children
     let labels = children.compactMap(\.label)
-    #expect(children.count == 52)
-    #expect(labels.count == 52)
-    #expect(Tuning.parameters.count == 52)
+    #expect(children.count == 61)
+    #expect(labels.count == 61)
+    #expect(Tuning.parameters.count == 61)
 
     let keys = Tuning.parameters.map(\.key)
     #expect(Set(keys).count == keys.count)

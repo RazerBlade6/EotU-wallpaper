@@ -1,6 +1,6 @@
 /// The groups the tuning panel shows the parameters in, in the order it shows them.
 public enum TuningGroup: String, Sendable, CaseIterable {
-    case eye, glow, rays, sparks, warp, bands, normalisation, beats, drama
+    case eye, glow, rays, sparks, warp, loudness, bands, normalisation, beats, drama
 
     /// The group's heading in the tuning panel.
     public var title: String {
@@ -10,6 +10,7 @@ public enum TuningGroup: String, Sendable, CaseIterable {
         case .rays: "Rays"
         case .sparks: "Sparks"
         case .warp: "Warp"
+        case .loudness: "Loudness"
         case .bands: "Bands"
         case .normalisation: "Normalisation"
         case .beats: "Beats"
@@ -96,6 +97,17 @@ extension Tuning {
         // Warp
         TuningParameter("ringWidth", "Ring width", .warp, 0.02 ... 0.25, \.ringWidth),
         TuningParameter("bulgeRadius", "Bulge radius", .warp, 0.05 ... 0.8, \.bulgeRadius),
+
+        // Loudness
+        TuningParameter("loudnessCurve", "Curve", .loudness, 0.5 ... 4, \.loudnessCurve),
+        TuningParameter("loudnessSmoothing", "Smoothing", unit: "s", .loudness, 0 ... 3, \.loudnessSmoothing),
+        TuningParameter("flowIdle", "Flow at idle", .loudness, 0 ... 0.5, \.flowIdle),
+        TuningParameter("flowGain", "Flow gain", .loudness, 0 ... 2, \.flowGain),
+        TuningParameter("wobbleRate", "Wobble rate", .loudness, 0 ... 12, \.wobbleRate),
+        TuningParameter("wobbleIdle", "Wobble at idle", .loudness, 0 ... 0.03, \.wobbleIdle),
+        TuningParameter("wobbleGain", "Wobble gain", .loudness, 0 ... 0.06, \.wobbleGain),
+        TuningParameter("glowGain", "Glow gain", .loudness, 0 ... 3, \.glowGain),
+        TuningParameter("rayLengthGain", "Ray length gain", .loudness, 0 ... 1, \.rayLengthGain),
 
         // Bands. The ranges do not overlap, so the edges are always in order.
         TuningParameter("bassFrom", "Bass from", unit: "Hz", .bands, 20 ... 60, \.bassFrom),
