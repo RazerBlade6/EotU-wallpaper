@@ -269,7 +269,7 @@ private func parameter(_ key: String) throws -> TuningParameter {
     checkbox.state = .on
     try sendAction(of: checkbox)
     #expect(harness.testSignal.isOn)
-    #expect(harness.listening.isListening)
+    #expect(harness.listening.tap === harness.testTap)
     #expect(checkbox.state == .on)
 
     checkbox.state = .off

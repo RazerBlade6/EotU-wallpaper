@@ -143,6 +143,170 @@ private func makeWindow() -> NSWindow {
     #expect(view.isDisplayLinkPaused == false)
 }
 
+// MARK: - Playback pause
+
+@Test func theLinkIsPausedWhenSuspendedOrWhenPausedWithTheStillShown() {
+    for suspended in [false, true] {
+        for paused in [false, true] {
+            for still in [false, true] {
+                let expected = suspended || (paused && still)
+                #expect(
+                    MetalView.linkIsPaused(isSuspended: suspended, isPlaybackPaused: paused, hasShownStill: still)
+                        == expected,
+                    "suspended \(suspended), paused \(paused), still \(still)"
+                )
+            }
+        }
+    }
+}
+
+/// Gives the renderer a distance field: a blank texture of the right format and size.
+@MainActor
+private func giveDistanceField(to renderer: Renderer) throws {
+    let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+        pixelFormat: DistanceFieldTexture.pixelFormat,
+        width: renderer.geometry.width,
+        height: renderer.geometry.height,
+        mipmapped: false
+    )
+    let texture = try #require(renderer.device.makeTexture(descriptor: descriptor))
+    try renderer.setDistanceField(texture)
+    #expect(renderer.hasDistanceField)
+}
+
+@MainActor
+@Test func aNewViewIsNotPausedForPlaybackAndIsDrawing() throws {
+    let (view, _) = try makeView()
+    #expect(!view.isPlaybackPaused)
+    #expect(!view.hasShownStill)
+    #expect(view.isDrawing)
+}
+
+@MainActor
+@Test func onlyAFrameOfTheRestPoseWhilePausedWithTheFieldIsTheStill() throws {
+    let (view, renderer) = try makeView()
+
+    // Without the distance field the frame is black, so it is not the still.
+    view.isPlaybackPaused = true
+    view.frameDrawn(sceneAtRest: true)
+    #expect(!view.hasShownStill)
+    #expect(view.isDrawing)
+
+    try giveDistanceField(to: renderer)
+    // Not paused for playback: no still.
+    view.isPlaybackPaused = false
+    view.frameDrawn(sceneAtRest: true)
+    #expect(!view.hasShownStill)
+    #expect(view.isDrawing)
+
+    // Paused, but the scene is still easing to rest.
+    view.isPlaybackPaused = true
+    view.frameDrawn(sceneAtRest: false)
+    #expect(!view.hasShownStill)
+    #expect(view.isDrawing)
+
+    view.frameDrawn(sceneAtRest: true)
+    #expect(view.hasShownStill)
+    #expect(!view.isDrawing)
+}
+
+@MainActor
+@Test func settingThePauseOrRedrawingForgetsTheStill() throws {
+    let (view, renderer) = try makeView()
+    try giveDistanceField(to: renderer)
+    view.isPlaybackPaused = true
+    view.frameDrawn(sceneAtRest: true)
+    #expect(view.hasShownStill)
+
+    view.redrawStill()
+    #expect(!view.hasShownStill)
+    #expect(view.isDrawing)
+
+    view.frameDrawn(sceneAtRest: true)
+    #expect(view.hasShownStill)
+    // Set again to the same value, it still forgets the still.
+    view.isPlaybackPaused = true
+    #expect(!view.hasShownStill)
+    #expect(view.isDrawing)
+
+    view.frameDrawn(sceneAtRest: true)
+    view.isPlaybackPaused = false
+    #expect(!view.hasShownStill)
+    #expect(view.isDrawing)
+}
+
+@MainActor
+@Test func isDrawingFollowsBothReasons() throws {
+    let (view, renderer) = try makeView()
+    try giveDistanceField(to: renderer)
+    view.isSuspended = true
+    #expect(!view.isDrawing)
+    view.isPlaybackPaused = true
+    view.frameDrawn(sceneAtRest: true)
+    view.isSuspended = false
+    #expect(!view.isDrawing)
+    view.isPlaybackPaused = false
+    #expect(view.isDrawing)
+}
+
+@MainActor
+@Test func thePlaybackPausePausesTheLinkOnlyAfterTheStill() throws {
+    let (view, renderer) = try makeView()
+    try giveDistanceField(to: renderer)
+    let window = makeWindow()
+    defer { window.close() }
+    window.contentView = view
+
+    view.isPlaybackPaused = true
+    #expect(view.isDisplayLinkPaused == false)
+    view.frameDrawn(sceneAtRest: true)
+    #expect(view.isDisplayLinkPaused == true)
+
+    // Ending the suspension leaves a paused view paused.
+    view.isSuspended = true
+    view.isSuspended = false
+    #expect(view.isDisplayLinkPaused == true)
+
+    view.redrawStill()
+    #expect(view.isDisplayLinkPaused == false)
+    view.frameDrawn(sceneAtRest: true)
+    #expect(view.isDisplayLinkPaused == true)
+
+    view.isPlaybackPaused = false
+    #expect(view.isDisplayLinkPaused == false)
+}
+
+@MainActor
+@Test func aLinkMadeWithTheStillShownStartsPaused() throws {
+    let (view, renderer) = try makeView()
+    try giveDistanceField(to: renderer)
+    view.isPlaybackPaused = true
+    view.frameDrawn(sceneAtRest: true)
+    #expect(view.isDisplayLinkPaused == nil)
+
+    let window = makeWindow()
+    defer { window.close() }
+    window.contentView = view
+    #expect(view.isDisplayLinkPaused == true)
+
+    view.isPlaybackPaused = false
+    #expect(view.isDisplayLinkPaused == false)
+}
+
+@MainActor
+@Test func aLinkMadeWhilePausedWithoutTheStillRunsUntilItIsShown() throws {
+    let (view, renderer) = try makeView()
+    try giveDistanceField(to: renderer)
+    view.isPlaybackPaused = true
+
+    let window = makeWindow()
+    defer { window.close() }
+    window.contentView = view
+    #expect(view.isDisplayLinkPaused == false)
+    view.frameDrawn(sceneAtRest: true)
+    #expect(view.isDisplayLinkPaused == true)
+}
+
 // MARK: - Sound to screen
 
 private let delayTiming = SoundTiming(soundTime: 10, windowCentre: 0.02, hop: 0.01)

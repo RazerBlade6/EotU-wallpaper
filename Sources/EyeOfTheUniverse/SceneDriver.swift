@@ -29,6 +29,10 @@ final class SceneDriver {
     /// The strongest beat read since the last meter reading, 0 if none.
     private var strongestBeatSinceReading: Float = 0
 
+    /// Called when a frame brings the resting scene to the rest pose: once per arrival, and not for a
+    /// scene that was already there or was put there by `settleAtOnce()`.
+    var onSettled: (@MainActor () -> Void)?
+
     /// `readFeatures` is called once for each step the scene moves on by, and `readSoundTiming` straight
     /// after it. `printsStats` turns on the once-a-second line, written to `output`.
     init(
@@ -57,9 +61,28 @@ final class SceneDriver {
         set { live.director.tuning = newValue }
     }
 
+    /// Whether the scene is to rest: the Director's flag. While it is true the scene eases to the rest
+    /// pose over `Tuning.restEaseOut`; while it is false it eases back over `Tuning.restEaseIn`.
+    var isResting: Bool {
+        get { live.director.isResting }
+        set { live.director.isResting = newValue }
+    }
+
+    /// Whether the scene is at the rest pose: the Director's.
+    var isAtRest: Bool { live.director.isAtRest }
+
+    /// Puts the scene at rest now, without an ease, by moving the Director on in silence by the whole
+    /// ease to rest. Does not call `onSettled`.
+    func settleAtOnce() {
+        live.director.isResting = true
+        live.director.update(features: .silent, by: tuning.restEaseOut)
+    }
+
     /// The scene at `timestamp`, in seconds: the live scene moved on to it, which reads the features
-    /// only if it moves on. Prints the stats line if one is due.
+    /// only if it moves on. Prints the stats line if one is due, and calls `onSettled` if this brought
+    /// the resting scene to the rest pose.
     func scene(at timestamp: Double) -> SceneState {
+        let wasAtRest = live.director.isAtRest
         let readFeatures = readFeatures
         let readSoundTiming = readSoundTiming
         var read: AudioFeatures?
@@ -76,6 +99,9 @@ final class SceneDriver {
             strongestBeatSinceReading = max(strongestBeatSinceReading, read.beat)
         }
         printStatsIfDue(at: timestamp)
+        if !wasAtRest, live.director.isResting, live.director.isAtRest {
+            onSettled?()
+        }
         return scene
     }
 

@@ -1,23 +1,57 @@
 import AppKit
+import EyeCore
 @testable import EyeOfTheUniverse
 import Testing
 
+/// Counts what a playback controller asks of listening; nothing else it does is looked at here.
 @MainActor
-private func makeStatusMenu(tap: FakeTap = FakeTap()) -> StatusMenu {
-    StatusMenu(listening: ListeningController(tap: tap, printsStats: false), loginItem: makeLoginItem())
+private final class PlaybackRecorder {
+    var starts = 0
+    var stops = 0
+}
+
+/// A started playback controller on collaborators that do nothing but count listening, with a
+/// frame already drawn and the scene always at rest, so a pause settles at once.
+@MainActor
+private func makePlayback(
+    power: PowerConditions = PowerConditions(),
+    recorder: PlaybackRecorder = PlaybackRecorder()
+) -> PlaybackController {
+    let playback = PlaybackController(
+        power: power,
+        collaborators: PlaybackController.Collaborators(
+            setResting: { _ in },
+            isSceneAtRest: { true },
+            settleAtOnce: {},
+            restEaseOut: { 1 },
+            setViewsPaused: { _ in },
+            startListening: { recorder.starts += 1 },
+            stopListening: { recorder.stops += 1 },
+            hasDrawnAFrame: { true }
+        ),
+        printsStats: false,
+        schedule: { _, _ in }
+    )
+    playback.start()
+    return playback
 }
 
 @MainActor
-@Test func statusMenuHasListeningStartAtLoginAndQuit() throws {
+private func makeStatusMenu(playback: PlaybackController = makePlayback()) -> StatusMenu {
+    StatusMenu(playback: playback, loginItem: makeLoginItem())
+}
+
+@MainActor
+@Test func statusMenuHasPauseStartAtLoginAndQuit() throws {
     let statusMenu = makeStatusMenu()
     let menu = statusMenu.menu
     #expect(menu.items.count == 7)
 
-    let listening = try #require(menu.items.dropFirst().first)
-    #expect(listening === statusMenu.listeningItem)
-    #expect(listening.title == "Start Listening")
-    #expect(listening.action == #selector(StatusMenu.toggleListening(_:)))
-    #expect(listening.target === statusMenu)
+    let playback = try #require(menu.items.dropFirst().first)
+    #expect(playback === statusMenu.playbackItem)
+    #expect(playback.title == "Pause")
+    #expect(playback.action == #selector(StatusMenu.togglePlayback(_:)))
+    #expect(playback.target === statusMenu)
 
     #expect(menu.items[2].isSeparatorItem)
     #expect(menu.items[3] === statusMenu.startAtLoginItem)
@@ -55,53 +89,56 @@ private func makeStatusMenu(tap: FakeTap = FakeTap()) -> StatusMenu {
 }
 
 @MainActor
-@Test func listeningItemFollowsTheTap() {
-    let tap = FakeTap()
-    let statusMenu = makeStatusMenu(tap: tap)
+@Test func thePlaybackItemPausesAndResumes() throws {
+    let recorder = PlaybackRecorder()
+    let playback = makePlayback(recorder: recorder)
+    let statusMenu = makeStatusMenu(playback: playback)
+    #expect(StatusMenu.pauseTitle == "Pause")
+    #expect(StatusMenu.resumeTitle == "Resume")
+    #expect(recorder.starts == 1)
 
-    statusMenu.toggleListening(statusMenu.listeningItem)
-    #expect(tap.isRunning)
-    #expect(statusMenu.listeningItem.title == "Stop Listening")
+    statusMenu.togglePlayback(statusMenu.playbackItem)
+    #expect(playback.state == .pausedByUser)
+    #expect(statusMenu.playbackItem.title == "Resume")
+    #expect(recorder.stops == 1)
 
-    statusMenu.toggleListening(statusMenu.listeningItem)
-    #expect(!tap.isRunning)
-    #expect(statusMenu.listeningItem.title == "Start Listening")
-    #expect(tap.startCalls == 1)
-    #expect(tap.stopCalls == 1)
+    // Through the item's target and action, as a click does.
+    let item = statusMenu.playbackItem
+    let target = try #require(item.target as? NSObject)
+    let action = try #require(item.action)
+    _ = target.perform(action, with: item)
+    #expect(playback.state == .running)
+    #expect(statusMenu.playbackItem.title == "Pause")
+    #expect(recorder.starts == 2)
 }
 
 @MainActor
-@Test func aFailedStartStillOffersStop() {
-    let tap = FakeTap()
-    tap.failure = .coreAudio(.startDevice, -50)
-    let statusMenu = makeStatusMenu(tap: tap)
+@Test func aLaunchPausedByPowerOffersResume() {
+    let playback = makePlayback(power: PowerConditions(onBattery: true))
+    let statusMenu = makeStatusMenu(playback: playback)
+    #expect(statusMenu.playbackItem.title == "Resume")
 
-    // Listening is wanted, and the tap is being retried.
-    statusMenu.toggleListening(statusMenu.listeningItem)
-    #expect(!tap.isRunning)
-    #expect(tap.startCalls == 1)
-    #expect(statusMenu.listeningItem.title == "Stop Listening")
-
-    statusMenu.toggleListening(statusMenu.listeningItem)
-    #expect(statusMenu.listeningItem.title == "Start Listening")
-    #expect(tap.startCalls == 1)
+    statusMenu.togglePlayback(statusMenu.playbackItem)
+    #expect(playback.state == .running)
+    #expect(statusMenu.playbackItem.title == "Pause")
 }
 
 @MainActor
-@Test func listeningItemIsRefreshedWhenTheMenuOpens() {
-    let tap = FakeTap()
-    let listening = ListeningController(tap: tap, printsStats: false)
-    let statusMenu = StatusMenu(listening: listening, loginItem: makeLoginItem())
+@Test func thePlaybackItemIsRefreshedWhenTheMenuOpens() {
+    let playback = makePlayback()
+    let statusMenu = makeStatusMenu(playback: playback)
     #expect(statusMenu.menu.delegate === statusMenu)
-    #expect(statusMenu.listeningItem.title == "Start Listening")
+    #expect(statusMenu.playbackItem.title == "Pause")
 
-    // Started without the menu, as `--listen` does once the wallpaper has drawn.
-    listening.start()
-    #expect(statusMenu.listeningItem.title == "Start Listening")
-
+    // Paused by power, without the menu.
+    playback.powerChanged(PowerConditions(onBattery: true))
+    #expect(statusMenu.playbackItem.title == "Pause")
     statusMenu.menuNeedsUpdate(statusMenu.menu)
-    #expect(statusMenu.listeningItem.title == "Stop Listening")
-    listening.stop()
+    #expect(statusMenu.playbackItem.title == "Resume")
+
+    playback.powerChanged(PowerConditions())
+    statusMenu.menuNeedsUpdate(statusMenu.menu)
+    #expect(statusMenu.playbackItem.title == "Pause")
 }
 
 // MARK: - Start at Login
@@ -118,7 +155,7 @@ private func makeLoginItem(
 @MainActor
 private func makeStatusMenu(service: FakeLoginItemService, isEligibleLocation: Bool = true) -> StatusMenu {
     StatusMenu(
-        listening: ListeningController(tap: FakeTap(), printsStats: false),
+        playback: makePlayback(),
         loginItem: makeLoginItem(service: service, isEligibleLocation: isEligibleLocation)
     )
 }
@@ -175,7 +212,7 @@ private let unavailableLook = StartAtLoginLook(title: "Start at Login", checked:
 }
 
 /// The menu enables its items by hand, so nothing but the Start at Login item's state can
-/// disable an item: the listening item and Quit stay enabled in every state.
+/// disable an item: the playback item and Quit stay enabled in every state.
 @MainActor
 @Test func onlyStartAtLoginAndItsHintAreEverDisabled() throws {
     let cases: [(LoginItemStatus, Bool)] = [
@@ -192,7 +229,7 @@ private let unavailableLook = StartAtLoginLook(title: "Start at Login", checked:
         menu.update()
         statusMenu.menuNeedsUpdate(menu)
 
-        #expect(statusMenu.listeningItem.isEnabled)
+        #expect(statusMenu.playbackItem.isEnabled)
         #expect(statusMenu.startAtLoginItem.isEnabled == isEligibleLocation)
         #expect(!statusMenu.startAtLoginHintItem.isEnabled)
 
@@ -276,21 +313,20 @@ private let unavailableLook = StartAtLoginLook(title: "Start at Login", checked:
 }
 
 @MainActor
-@Test func startAtLoginLeavesListeningAlone() {
-    let tap = FakeTap()
+@Test func startAtLoginLeavesPlaybackAlone() {
+    let recorder = PlaybackRecorder()
+    let playback = makePlayback(recorder: recorder)
     let service = FakeLoginItemService(status: .notRegistered)
-    let statusMenu = StatusMenu(
-        listening: ListeningController(tap: tap, printsStats: false),
-        loginItem: makeLoginItem(service: service)
-    )
+    let statusMenu = StatusMenu(playback: playback, loginItem: makeLoginItem(service: service))
 
     statusMenu.toggleStartAtLogin(statusMenu.startAtLoginItem)
-    #expect(tap.startCalls == 0)
-    #expect(statusMenu.listeningItem.title == "Start Listening")
+    #expect(playback.state == .running)
+    #expect(recorder.starts == 1)
+    #expect(recorder.stops == 0)
+    #expect(statusMenu.playbackItem.title == "Pause")
 
-    statusMenu.toggleListening(statusMenu.listeningItem)
-    #expect(tap.isRunning)
+    statusMenu.togglePlayback(statusMenu.playbackItem)
+    #expect(playback.state == .pausedByUser)
     #expect(service.calls == ["register"])
     #expect(look(statusMenu) == onLook)
-    statusMenu.toggleListening(statusMenu.listeningItem)
 }

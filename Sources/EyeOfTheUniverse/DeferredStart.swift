@@ -1,8 +1,8 @@
 /// Runs an action once something is ready, or after a time limit, checking on a short interval.
 ///
-/// For `--listen`: the first tap start blocks the main thread while the system permission prompt is
-/// up, so listening waits until the wallpaper has drawn, rather than leave the desktop blank behind
-/// the prompt.
+/// For the playback controller's start of listening: the first tap start blocks the main thread while
+/// the system permission prompt is up, so listening waits until the wallpaper has drawn, rather than
+/// leave the desktop blank behind the prompt.
 @MainActor
 final class DeferredStart {
     static let pollInterval = 0.1

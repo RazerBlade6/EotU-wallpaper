@@ -21,6 +21,7 @@ final class MetalView: NSView {
     private let renderer: Renderer
     private let scene: @MainActor (Double) -> SceneState
     private let soundTiming: @MainActor () -> SoundTiming?
+    private let isAtRest: @MainActor () -> Bool
     private let printsStats: Bool
 
     private var displayLink: CADisplayLink?
@@ -47,18 +48,67 @@ final class MetalView: NSView {
     var isSuspended = false {
         didSet {
             guard isSuspended != oldValue else { return }
-            displayLink?.isPaused = isSuspended
-            if !isSuspended {
-                // Fresh measurements, so the hidden gap is not reported as one long interval.
-                callbacks = FrameRateMeter()
-                frames = FrameRateMeter()
-                cpuTimes = FrameTimeMeter()
-                gpuTimes = FrameTimeMeter()
-                delays = FrameTimeMeter()
-                beatDelays = FrameTimeMeter()
-                lastStatsTimestamp = nil
-            }
+            applyLinkRule()
         }
+    }
+
+    /// True while playback is paused. The view goes on drawing until it has shown one frame of the
+    /// rest pose, then pauses its link. Setting it, to either value, forgets the still.
+    var isPlaybackPaused = false {
+        didSet {
+            hasShownStill = false
+            applyLinkRule()
+        }
+    }
+
+    /// True once, while playback is paused, the view has drawn a frame of the rest pose.
+    private(set) var hasShownStill = false
+
+    /// Whether the link is paused by the rule, for either reason. A link made now starts so.
+    private var isLinkPausedByRule = false
+
+    /// True when the link is not paused for either reason.
+    var isDrawing: Bool { !isLinkPausedByRule }
+
+    /// The link is paused while the view is suspended, or while playback is paused and the still
+    /// has been shown.
+    nonisolated static func linkIsPaused(isSuspended: Bool, isPlaybackPaused: Bool, hasShownStill: Bool) -> Bool {
+        isSuspended || (isPlaybackPaused && hasShownStill)
+    }
+
+    /// Pauses or runs the link by the rule. When it goes from paused to running the meters start
+    /// fresh, so the gap is not reported as one long interval.
+    private func applyLinkRule() {
+        let paused = Self.linkIsPaused(
+            isSuspended: isSuspended, isPlaybackPaused: isPlaybackPaused, hasShownStill: hasShownStill
+        )
+        displayLink?.isPaused = paused
+        if isLinkPausedByRule && !paused {
+            callbacks = FrameRateMeter()
+            frames = FrameRateMeter()
+            cpuTimes = FrameTimeMeter()
+            gpuTimes = FrameTimeMeter()
+            delays = FrameTimeMeter()
+            beatDelays = FrameTimeMeter()
+            lastStatsTimestamp = nil
+        }
+        isLinkPausedByRule = paused
+    }
+
+    /// A frame has been committed; `sceneAtRest` says whether its scene was the rest pose. While
+    /// playback is paused, a frame of the rest pose is the still, and the link pauses after it. A
+    /// frame drawn without the distance field is black, so it does not count.
+    func frameDrawn(sceneAtRest: Bool) {
+        guard isPlaybackPaused, sceneAtRest, renderer.hasDistanceField else { return }
+        hasShownStill = true
+        applyLinkRule()
+    }
+
+    /// Forgets the still, so a paused view draws one more frame of the rest pose and pauses again.
+    /// Nothing calls it yet: the triggers (a resize, becoming visible, a tuning change) come at M6.4.
+    func redrawStill() {
+        hasShownStill = false
+        applyLinkRule()
     }
 
     /// The frame rate, the mean CPU and GPU times of the frames drawn over the last second, and the
@@ -78,19 +128,22 @@ final class MetalView: NSView {
     var isDisplayLinkPaused: Bool? { displayLink?.isPaused }
 
     /// `scene` is read once per frame, with the display link's target timestamp of the frame being
-    /// drawn, in seconds, and `soundTiming` straight after it, for when the sound behind that scene
-    /// arrived. `printsStats` turns on the once-a-second lines on standard output.
+    /// drawn, in seconds, and `soundTiming` and `isAtRest` straight after it, for when the sound
+    /// behind that scene arrived and whether it is the rest pose. `printsStats` turns on the
+    /// once-a-second lines on standard output.
     init(
         displayID: CGDirectDisplayID,
         renderer: Renderer,
         scene: @escaping @MainActor (Double) -> SceneState,
         soundTiming: @escaping @MainActor () -> SoundTiming? = { nil },
+        isAtRest: @escaping @MainActor () -> Bool = { false },
         printsStats: Bool = false
     ) {
         self.displayID = displayID
         self.renderer = renderer
         self.scene = scene
         self.soundTiming = soundTiming
+        self.isAtRest = isAtRest
         self.printsStats = printsStats
         super.init(frame: .zero)
         wantsLayer = true
@@ -192,7 +245,9 @@ final class MetalView: NSView {
         guard displayLink == nil else { return }
         let link = displayLink(target: self, selector: #selector(step(_:)))
         link.preferredFrameRateRange = Self.frameRateRange
-        link.isPaused = isSuspended
+        link.isPaused = Self.linkIsPaused(
+            isSuspended: isSuspended, isPlaybackPaused: isPlaybackPaused, hasShownStill: hasShownStill
+        )
         link.add(to: .main, forMode: .common)
         displayLink = link
     }
@@ -212,6 +267,7 @@ final class MetalView: NSView {
         do {
             let frameScene = scene(timestamp)
             let timing = soundTiming()
+            let sceneAtRest = isAtRest()
             let commandBuffer = try renderer.encodeFrame(scene: frameScene, into: drawable.texture)
             // Runs on a Metal thread when the frame reaches the screen: only plain values cross to
             // the main actor.
@@ -240,6 +296,7 @@ final class MetalView: NSView {
             frames.record(timestamp)
             lastDrawable = (drawable.texture.pixelFormat, drawable.texture.width, drawable.texture.height)
             lastFailure = nil
+            frameDrawn(sceneAtRest: sceneAtRest)
         } catch {
             let reason = (error as? RendererError)?.description ?? error.localizedDescription
             // Logged once per distinct failure, not once per frame.

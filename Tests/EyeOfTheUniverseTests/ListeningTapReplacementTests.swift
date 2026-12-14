@@ -181,13 +181,13 @@ private final class SwitchHarness {
 }
 
 @MainActor
-@Test func theTestSignalFromNotListeningListensOnlyWhileOn() {
+@Test func theTestSignalWhileNotListeningSwapsTheTapsAndStartsNothing() {
     let harness = SwitchHarness()
     harness.testSignal.set(true)
     #expect(harness.testSignal.isOn)
-    #expect(harness.controller.isListening)
-    #expect(harness.testTap.isRunning)
+    #expect(!harness.controller.isListening)
     #expect(harness.controller.tap === harness.testTap)
+    #expect(harness.testTap.startCalls == 0)
     #expect(harness.realTap.startCalls == 0)
     #expect(harness.realTapsMade == 0)
     #expect(harness.testTapsMade == 1)
@@ -195,15 +195,16 @@ private final class SwitchHarness {
     harness.testSignal.set(false)
     #expect(!harness.testSignal.isOn)
     #expect(!harness.controller.isListening)
-    #expect(!harness.testTap.isRunning)
     #expect(harness.controller.tap === harness.realTap)
     #expect(harness.realTapsMade == 0)
+    #expect(harness.testTap.startCalls == 0)
     #expect(harness.realTap.startCalls == 0)
 
     // Both taps are kept: turning it on again makes nothing.
     harness.testSignal.set(true)
     #expect(harness.testTapsMade == 1)
     harness.testSignal.set(false)
+    #expect(harness.testTap.startCalls == 0)
     #expect(harness.realTap.startCalls == 0)
 }
 
@@ -244,16 +245,18 @@ private final class SwitchHarness {
 }
 
 @MainActor
-@Test func aSwitchThatStartsOnStopsListeningWhenTurnedOff() {
+@Test func turningTheTestSignalOffNeverStopsListening() {
     let harness = SwitchHarness(startsOn: true)
     harness.controller.start()
     #expect(harness.testTap.isRunning)
 
     harness.testSignal.set(false)
-    #expect(!harness.controller.isListening)
+    #expect(harness.controller.isListening)
     #expect(harness.controller.tap === harness.realTap)
     #expect(harness.realTapsMade == 1)
-    #expect(harness.realTap.startCalls == 0)
+    #expect(harness.realTap.isRunning)
+    #expect(!harness.testTap.isRunning)
+    harness.controller.stop()
 }
 
 @MainActor

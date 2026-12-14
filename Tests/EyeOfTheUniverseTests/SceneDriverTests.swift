@@ -117,3 +117,87 @@ private final class TimingSource {
     #expect(source.reads == 2)
     #expect(driver.soundTiming?.soundTime == 2)
 }
+
+// MARK: - Rest
+
+/// Brings the driver's scene to the live values: a Director made at rest eases in from its first
+/// update, over `restEaseIn`.
+@MainActor
+private func wakeUp(_ harness: Harness, from start: Double = 100) -> Double {
+    harness.run(frames: 60, from: start)
+    #expect(harness.driver.live.director.wake == 1)
+    return start + 60 * frame
+}
+
+@MainActor
+@Test func theRestingFlagReachesTheDirector() {
+    let harness = Harness()
+    #expect(!harness.driver.isResting)
+    harness.driver.isResting = true
+    #expect(harness.driver.live.director.isResting)
+    #expect(harness.driver.isResting)
+    harness.driver.isResting = false
+    #expect(!harness.driver.live.director.isResting)
+    // The default scene starts at rest.
+    #expect(harness.driver.isAtRest)
+}
+
+@MainActor
+@Test func onSettledIsCalledOnceOnArrivalAtRest() {
+    let harness = Harness()
+    var settles = 0
+    harness.driver.onSettled = { settles += 1 }
+    var time = wakeUp(harness)
+    #expect(!harness.driver.isAtRest)
+    #expect(settles == 0)
+
+    // The ease to rest takes a second: 60 frames.
+    harness.driver.isResting = true
+    harness.run(frames: 59, from: time)
+    #expect(!harness.driver.isAtRest)
+    #expect(settles == 0)
+    harness.run(frames: 3, from: time + 59 * frame)
+    #expect(harness.driver.isAtRest)
+    #expect(settles == 1)
+
+    // Not again while it stays at rest.
+    time += 62 * frame
+    harness.run(frames: 30, from: time)
+    #expect(settles == 1)
+
+    // A resume and a second settle call it again.
+    time += 30 * frame
+    harness.driver.isResting = false
+    time = wakeUp(harness, from: time)
+    harness.driver.isResting = true
+    harness.run(frames: 70, from: time)
+    #expect(settles == 2)
+}
+
+@MainActor
+@Test func onSettledIsNotCalledForASceneThatStartedAtRest() {
+    let harness = Harness()
+    var settles = 0
+    harness.driver.onSettled = { settles += 1 }
+    harness.driver.isResting = true
+    harness.run(frames: 60)
+    #expect(harness.driver.isAtRest)
+    #expect(settles == 0)
+}
+
+@MainActor
+@Test func settleAtOncePutsTheSceneAtRestWithoutOnSettled() {
+    let harness = Harness()
+    var settles = 0
+    harness.driver.onSettled = { settles += 1 }
+    let time = wakeUp(harness)
+    #expect(!harness.driver.isAtRest)
+
+    harness.driver.settleAtOnce()
+    #expect(harness.driver.isResting)
+    #expect(harness.driver.isAtRest)
+    #expect(harness.driver.live.scene == harness.driver.tuning.restScene)
+    harness.run(frames: 10, from: time)
+    #expect(harness.driver.isAtRest)
+    #expect(settles == 0)
+}

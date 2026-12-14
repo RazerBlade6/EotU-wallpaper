@@ -73,18 +73,6 @@ private final class Harness {
 }
 
 @MainActor
-@Test func toggleStartsAndStops() {
-    let harness = Harness(printsStats: false)
-    harness.controller.toggle()
-    #expect(harness.controller.isListening)
-    #expect(harness.tap.startCalls == 1)
-
-    harness.controller.toggle()
-    #expect(!harness.controller.isListening)
-    #expect(harness.tap.stopCalls == 1)
-}
-
-@MainActor
 @Test func startAndStopAreIdempotent() {
     let harness = Harness(printsStats: true)
     #expect(harness.controller.start())

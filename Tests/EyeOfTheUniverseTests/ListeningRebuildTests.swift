@@ -261,7 +261,7 @@ private let format44k = AudioTapFormat(sampleRate: 44100, channelCount: 2, isInt
     harness.scheduler.fireNext()
     #expect(harness.controller.isListening)
 
-    harness.controller.toggle()
+    harness.controller.stop()
     #expect(!harness.controller.isListening)
     harness.tap.failure = nil
     harness.scheduler.fireNext()

@@ -4,6 +4,8 @@ import EyeCore
 /// The app's menu-bar item and its menu.
 @MainActor
 final class StatusMenu: NSObject, NSMenuDelegate {
+    static let pauseTitle = "Pause"
+    static let resumeTitle = "Resume"
     static let startAtLoginTitle = "Start at Login"
     static let startAtLoginNeedsApprovalTitle = "Start at Login (Needs Approval…)"
     static let startAtLoginHintTitle = "Move the app to the Applications folder to use this"
@@ -11,8 +13,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     let menu: NSMenu
     /// Opens the tuning panel, through `onShowTuning`.
     let tuningItem: NSMenuItem
-    /// Temporary: starts and stops the audio tap until the real Pause/Resume arrives at M6.
-    let listeningItem: NSMenuItem
+    /// Pause while running, Resume while paused.
+    let playbackItem: NSMenuItem
     let startAtLoginItem: NSMenuItem
     /// Says why Start at Login is disabled; shown only then.
     let startAtLoginHintItem: NSMenuItem
@@ -20,17 +22,17 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     /// Called when the tuning item is chosen.
     var onShowTuning: (@MainActor () -> Void)?
 
-    private let listening: ListeningController
+    private let playback: PlaybackController
     private let loginItem: LoginItemController
     private var statusItem: NSStatusItem?
 
     /// Builds the menu only; `install()` puts it in the menu bar, so tests need no status item.
-    init(listening: ListeningController, loginItem: LoginItemController) {
-        self.listening = listening
+    init(playback: PlaybackController, loginItem: LoginItemController) {
+        self.playback = playback
         self.loginItem = loginItem
         menu = NSMenu()
         tuningItem = NSMenuItem(title: "Tuning…", action: #selector(showTuning(_:)), keyEquivalent: "")
-        listeningItem = NSMenuItem(title: "", action: #selector(toggleListening(_:)), keyEquivalent: "")
+        playbackItem = NSMenuItem(title: "", action: #selector(togglePlayback(_:)), keyEquivalent: "")
         startAtLoginItem = NSMenuItem(
             title: Self.startAtLoginTitle, action: #selector(toggleStartAtLogin(_:)), keyEquivalent: ""
         )
@@ -42,13 +44,13 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         // by `updateStartAtLoginItems()`, and every other item keeps the default, enabled.
         menu.autoenablesItems = false
         tuningItem.target = self
-        listeningItem.target = self
+        playbackItem.target = self
         startAtLoginItem.target = self
         startAtLoginHintItem.isEnabled = false
-        updateListeningItem()
+        updatePlaybackItem()
         updateStartAtLoginItems()
         menu.addItem(tuningItem)
-        menu.addItem(listeningItem)
+        menu.addItem(playbackItem)
         menu.addItem(.separator())
         menu.addItem(startAtLoginItem)
         menu.addItem(startAtLoginHintItem)
@@ -78,9 +80,13 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         onShowTuning?()
     }
 
-    @objc func toggleListening(_ sender: Any?) {
-        listening.toggle()
-        updateListeningItem()
+    @objc func togglePlayback(_ sender: Any?) {
+        if playback.isPaused {
+            playback.resume()
+        } else {
+            playback.pause()
+        }
+        updatePlaybackItem()
     }
 
     @objc func toggleStartAtLogin(_ sender: Any?) {
@@ -88,16 +94,15 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         updateStartAtLoginItems()
     }
 
-    /// Listening can start without the menu (`--listen` starts it once the wallpaper has drawn),
-    /// and the login item can be changed in System Settings, so both are checked each time the
-    /// menu opens.
+    /// Power can pause and resume the wallpaper without the menu, and the login item can be changed
+    /// in System Settings, so both are checked each time the menu opens.
     func menuNeedsUpdate(_ menu: NSMenu) {
-        updateListeningItem()
+        updatePlaybackItem()
         updateStartAtLoginItems()
     }
 
-    private func updateListeningItem() {
-        listeningItem.title = listening.isListening ? "Stop Listening" : "Start Listening"
+    private func updatePlaybackItem() {
+        playbackItem.title = playback.isPaused ? Self.resumeTitle : Self.pauseTitle
     }
 
     private func updateStartAtLoginItems() {

@@ -9,7 +9,7 @@ import Foundation
 /// Listening is wanted from `start()` until `stop()`, whatever happens to the tap in between: a
 /// tap that cannot be started is retried, never given up.
 ///
-/// Temporary, with the menu item that drives it, until the playback controller takes over capture at M6.
+/// The playback controller starts and stops it.
 @MainActor
 final class ListeningController {
     /// Where stats lines go; standard output in the app.
@@ -163,7 +163,7 @@ final class ListeningController {
     private var generation = 0
     private var workspaceObservers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
 
-    /// Nothing is started here: listening never begins by itself.
+    /// Nothing is started here: listening begins with `start()`.
     init(
         tap: any AudioTapping,
         printsStats: Bool,
@@ -192,8 +192,7 @@ final class ListeningController {
         }
     }
 
-    /// The menu offers Stop Listening for as long as listening is wanted, also while the tap is
-    /// down and being retried.
+    /// True for as long as listening is wanted, also while the tap is down and being retried.
     var isListening: Bool { wantsListening }
 
     /// Shown as the menu's warning line from M6.5.2. A denied audio permission looks like this:
@@ -232,14 +231,6 @@ final class ListeningController {
     private func observeTriggers(of tap: any AudioTapping) {
         tap.onTrigger = { [weak self] trigger in
             self?.handle(Trigger(trigger))
-        }
-    }
-
-    func toggle() {
-        if isListening {
-            stop()
-        } else {
-            start()
         }
     }
 

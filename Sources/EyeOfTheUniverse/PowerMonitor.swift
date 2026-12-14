@@ -8,7 +8,7 @@ import os
 /// Reads the two power facts, the power source and Low Power Mode, at launch and again each time
 /// the system says they may have changed (PLAN 4.6), and with `--stats` prints every change.
 ///
-/// Reports only: pausing on battery comes with the controller at M6.3.
+/// The playback controller pauses and resumes on its reports.
 @MainActor
 final class PowerMonitor {
     /// The type of the power source the Mac is drawing from, or `nil` if the system gave no answer.

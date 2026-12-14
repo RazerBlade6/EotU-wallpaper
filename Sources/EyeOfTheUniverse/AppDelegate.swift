@@ -21,7 +21,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var visibility: VisibilityMonitor?
     /// Reads the power source and Low Power Mode, and with `--stats` prints their changes.
     private(set) var powerMonitor: PowerMonitor?
-    private var deferredListen: DeferredStart?
+    /// Runs and pauses the wallpaper: the scene's rest, the views' drawing and listening.
+    private(set) var playback: PlaybackController?
     private var distanceField: DistanceFieldLoader?
     private var previewWindow: NSWindow?
     private var previewCloseObserver: (any NSObjectProtocol)?
@@ -34,6 +35,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // `--test-signal` feeds the analysis a synthetic track instead of the system audio, without
         // making a sound or touching Core Audio.
         let usesTestSignal = arguments.contains("--test-signal")
+        // `--no-listen` is for trials from a terminal: macOS raises the permission prompt against
+        // whatever launched the process, so nothing is listened to at all.
+        let listens = !arguments.contains("--no-listen")
 
         // The tuning comes first: the scene and the analysis start from it. Its changes reach them
         // through the delegate, since they are made after it.
@@ -44,8 +48,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         tuningStore = store
 
-        // Listening never starts by itself; only the menu item, `--listen` or `--test-signal` starts it.
-        // `--no-rebuild` is for trials: triggers are printed but the tap is left as it is.
+        // Listening is started and stopped by the playback controller, on the test signal as on the
+        // real tap. `--no-rebuild` is for trials: triggers are printed but the tap is left as it is.
         let tap: any AudioTapping = usesTestSignal ? TestSignalTap() : AudioTap()
         let listening = ListeningController(
             tap: tap,
@@ -74,9 +78,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             printsStats: printsStats
         )
         loginItem.reportLaunch()
-        // The menu sets its listening item's title each time it opens, so it is right whenever
-        // listening starts.
-        let menu = StatusMenu(listening: listening, loginItem: loginItem)
+
+        // The power is read first: the playback controller starts from it, paused if it is restricted.
+        let power = PowerMonitor(printsStats: printsStats)
+        power.start()
+        powerMonitor = power
+        // The scene and the views are reached through `self`, since they are made after it.
+        let playback = PlaybackController(
+            power: power.conditions,
+            collaborators: PlaybackController.Collaborators(
+                setResting: { [weak self] resting in self?.sceneDriver?.isResting = resting },
+                isSceneAtRest: { [weak self] in self?.sceneDriver?.isAtRest ?? true },
+                settleAtOnce: { [weak self] in self?.sceneDriver?.settleAtOnce() },
+                restEaseOut: { [weak self] in self?.sceneDriver?.tuning.restEaseOut ?? Tuning.defaults.restEaseOut },
+                setViewsPaused: { [weak self] paused in
+                    for view in self?.metalViews ?? [] {
+                        view.isPlaybackPaused = paused
+                    }
+                },
+                startListening: { [weak listening] in _ = listening?.start() },
+                stopListening: { [weak listening] in listening?.stop() },
+                hasDrawnAFrame: { [weak self] in self?.hasDrawnAFrame ?? false }
+            ),
+            listens: listens,
+            printsStats: printsStats
+        )
+        power.onChange = { [weak playback] conditions in playback?.powerChanged(conditions) }
+        self.playback = playback
+
+        // The menu sets its Pause / Resume item's title each time it opens, so it is right after a
+        // pause or resume by power.
+        let menu = StatusMenu(playback: playback, loginItem: loginItem)
         menu.onShowTuning = { [weak self] in self?.showTuningPanel() }
         menu.install()
         statusMenu = menu
@@ -104,25 +136,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             listening?.readFeatures() ?? .silent
         }
         driver.sparkReach = Self.sparkReach(covering: WallpaperWindowManager.currentDisplays())
+        driver.onSettled = { [weak playback] in playback?.sceneSettled() }
         sceneDriver = driver
-        // Without a renderer the windows are plain black.
+        // Without a renderer the windows are plain black. A view made while paused (a display
+        // plugged in) starts paused, and shows the still before its link stops.
         var makeContentView: WallpaperWindowManager.ContentViewFactory?
         if let renderer {
-            makeContentView = { display in
-                MetalView(
+            makeContentView = { [weak playback] display in
+                let view = MetalView(
                     displayID: display,
                     renderer: renderer,
                     scene: { timestamp in driver.scene(at: timestamp) },
                     soundTiming: { driver.soundTiming },
+                    isAtRest: { driver.isAtRest },
                     printsStats: printsStats
                 )
+                view.isPlaybackPaused = playback?.isPaused ?? false
+                return view
             }
         }
-
-        // Only reports for now: pausing on battery comes with the playback controller at M6.3.
-        let power = PowerMonitor(printsStats: printsStats)
-        power.start()
-        powerMonitor = power
 
         if arguments.contains("--window") {
             // One ordinary window instead of the desktop windows, and nothing to watch for visibility.
@@ -137,21 +169,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             )
         }
 
-        // `--listen` is a development flag, for trials that should need no click. Use it through
-        // `open` only: macOS raises the permission prompt against whatever launched the process. The
-        // first start blocks the main thread while that prompt is up, so it waits until a window has
-        // drawn, or two seconds, whichever comes first. The test signal needs no permission, so it
-        // has no reason to wait for a click either, and starts the same way.
-        if arguments.contains("--listen") || usesTestSignal {
-            let deferred = DeferredStart(
-                isReady: { [weak self] in self?.hasDrawnAFrame ?? false },
-                action: { [weak listening] in
-                    listening?.start()
-                }
-            )
-            deferred.begin()
-            deferredListen = deferred
-        }
+        // Running, listening starts by itself once a window has drawn, or after two seconds; paused
+        // by power, the scene rests and the views show the still.
+        playback.start()
 
         // `--tuning` opens the tuning panel at launch, as its menu item does.
         if arguments.contains("--tuning") {
@@ -180,14 +200,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         listening?.stop()
     }
 
-    /// The slowest of the views that are drawing: the desktop windows' that are not suspended, and
-    /// the preview window's.
+    /// The slowest of the views that are drawing: neither suspended nor paused for playback.
     func performanceReading() -> PerformanceReading {
+        PerformanceReading.slowest(of: metalViews.filter(\.isDrawing).map(\.performance))
+    }
+
+    /// Every Metal view: the desktop windows' and the preview window's.
+    private var metalViews: [MetalView] {
         var views = windowManager?.windows.values.compactMap { $0.contentView as? MetalView } ?? []
         if let preview = previewWindow?.contentView as? MetalView {
             views.append(preview)
         }
-        return PerformanceReading.slowest(of: views.filter { !$0.isSuspended }.map(\.performance))
+        return views
     }
 
     /// Keeps one window behind the desktop icons on every display, and pauses the ones hidden.
