@@ -2,7 +2,7 @@
 
 A music-reactive animated wallpaper for macOS that draws the Eye of the Universe behind the desktop icons. It is a small native app, written in Swift and Metal, that lives in the menu bar.
 
-Status: the first two milestones are done, and the outcomes of the platform checks, including what is carried forward, are in `docs/CHECKS.md`. The app is a signed menu-bar shell with a self-test. It draws a temporary test pattern at 60 fps on each display, behind the desktop icons. It can listen to the Mac's audio through a temporary Start Listening menu item and report its level, and rebuild the listener when the output device changes or the Mac wakes. Drawing pauses on a display whose wallpaper is hidden: under an app in full screen, on the lock screen, and while the display sleeps. The menu has a Start at Login item, which works when the app is in the Applications folder and is off until turned on. The app does not yet react to the audio or draw the eye. The design is in `docs/PLAN.md` and the steps are in `docs/ROADMAP.md`.
+Status: the first three milestones are done, and the outcomes of the platform checks, including what is carried forward, are in `docs/CHECKS.md`. The app is a signed menu-bar shell with a self-test. It draws the eye as a flat violet silhouette on black at 60 fps on each display, behind the desktop icons. It can listen to the Mac's audio through a temporary Start Listening menu item and report its level, and rebuild the listener when the output device changes or the Mac wakes. Drawing pauses on a display whose wallpaper is hidden: under an app in full screen, on the lock screen, and while the display sleeps. The menu has a Start at Login item, which works when the app is in the Applications folder and is off until turned on. The app does not yet react to the audio, and the eye is still a crude flat shape. The design is in `docs/PLAN.md` and the steps are in `docs/ROADMAP.md`.
 
 ## Requirements
 
@@ -22,7 +22,7 @@ swift build
 swift test
 ```
 
-`swift build` makes a debug build. `swift test` runs the tests, which use Swift Testing; there is no XCTest on this setup.
+`swift build` makes a debug build. `swift test` runs the tests, which use Swift Testing; there is no XCTest on this setup. With the environment variable `EYE_RENDER_DUMP` set to a directory, the stencil render tests also write their frames there as PNGs, which is how renders are inspected without a screenshot.
 
 ```
 swift run EyeOfTheUniverse
@@ -34,7 +34,7 @@ This runs the bare binary as a menu-bar app straight from the build folder. It k
 swift run EyeOfTheUniverse --selftest
 ```
 
-This compiles the bundled shaders, builds the test pattern pipeline, loads the bundled eye stencil, builds its distance field and the texture for it, and exits. On success it exits with status 0 and prints a `selftest: passed (...)` line, which gives the time taken by each part, for example `selftest: passed (shaders compiled in 0.3 ms; distance field made in 27.7 ms: decode 9.9, transform 16.6, texture 1.3)`. On failure it exits with status 1 and prints a `selftest: failed: ...` line on standard error. It works while the app is running and shows no menu-bar item.
+This compiles the bundled shaders, builds the composite pipeline, loads the bundled eye stencil, builds its distance field and the texture for it, and exits. On success it exits with status 0 and prints a `selftest: passed (...)` line, which gives the time taken by each part, for example `selftest: passed (shaders compiled in 0.3 ms; distance field made in 27.7 ms: decode 9.9, transform 16.6, texture 1.3)`. On failure it exits with status 1 and prints a `selftest: failed: ...` line on standard error. It works while the app is running and shows no menu-bar item.
 
 ## Bundle and sign
 
@@ -77,7 +77,7 @@ The version number is edited directly in `support/Info.plist` (`CFBundleShortVer
 open "build/Eye of the Universe.app"
 ```
 
-There is no Dock icon and no ordinary window. Each display's desktop shows a temporary test pattern behind the icons, in place of plain black: a dim violet glow fading to black, and a small bright dot orbiting the centre once every 4 seconds. Clicks still reach Finder. An eye icon appears in the menu bar (a placeholder system symbol for now); its menu has a temporary "Start Listening" / "Stop Listening" item, a "Start at Login" item, and "Quit Eye of the Universe", which brings the normal wallpaper back. The lock screen, Mission Control and the widget adding and moving mode show the real macOS wallpaper.
+There is no Dock icon and no ordinary window. Each display's desktop shows the eye behind the icons, in place of plain black: a flat violet silhouette on black, a crude stage until the following steps add edge smoothing, glow and movement. Clicks still reach Finder. An eye icon appears in the menu bar (a placeholder system symbol for now); its menu has a temporary "Start Listening" / "Stop Listening" item, a "Start at Login" item, and "Quit Eye of the Universe", which brings the normal wallpaper back. The lock screen, Mission Control and the widget adding and moving mode show the real macOS wallpaper.
 
 To see the frame rate, run the bundled binary in a terminal with the development flag `--stats`:
 
@@ -98,6 +98,14 @@ Start listening from the bundled app opened with `open` or from Finder. macOS ra
 ```
 open --stdout <file> "build/Eye of the Universe.app" --args --stats
 ```
+
+To look at the eye in an ordinary window instead of behind the icons, run the bundled binary with the development flag `--window`:
+
+```
+"build/Eye of the Universe.app/Contents/MacOS/EyeOfTheUniverse" --window
+```
+
+This opens one resizable window, "Eye of the Universe Preview", in place of the desktop windows; closing it quits the app. The rest is as in the normal mode, including the menu-bar item and the other flags. Only one instance runs at a time, so a running wallpaper must be quit first.
 
 Listening can also be started at launch with the development flag `--listen`. Without it, listening never starts by itself. Use it through `open` only, because macOS raises the permission prompt against whatever launched the process:
 

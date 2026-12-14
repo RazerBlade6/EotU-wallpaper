@@ -79,17 +79,16 @@ Sources/
                               AudioLevel, LevelCounters (M2.3.1)
     FrameRateMeter            Measures a rate over the last second (M2.2)
     Visibility                The rule for when a display's wallpaper is visible (M2.4)
-    Scene/                    Tuning, Director, SceneState, ParticleSystem
+    Scene/                    SceneState (M4.2); Tuning, Director, ParticleSystem still to come
     Playback/                 PlaybackStateMachine
-    Art/                      AlphaMask, DistanceField, EyeArt (the stencil's size, the eye's centre and hole radius)
+    Art/                      AlphaMask, DistanceField, EyeArt (the stencil's size, the eye's centre and hole radius), ArtGeometry
   EyeRender/                  Metal renderer.
     Renderer, ShaderLibrary, DistanceFieldTexture
-    TestPatternRenderer       Temporary test pattern, replaced by the real renderer at M4
     Shaders/                  .metal source files, declared as .copy("Shaders")
   EyeOfTheUniverse/           Executable. AppKit shell and system integration.
     main, AppDelegate, InstanceLock, SelfTest, WallpaperWindowManager, MetalView, AudioTap, TestSignalTap,
     ListeningController (temporary until M6; holds the rebuild policy and the watchdog), DeferredStart, PowerMonitor, VisibilityMonitor, PlaybackController, StatusMenu,
-    TuningPanel, StillExporter, Diagnostics, LoginItem, EyeStencil
+    TuningPanel, StillExporter, Diagnostics, LoginItem, EyeStencil, DistanceFieldLoader, PreviewWindow
     Resources/                Eye stencil PNG (a copy of images/eye-of-the-universe.png, guarded by a test), menu bar glyph; declared as .copy("Resources")
 Tests/
   EyeCoreTests/
@@ -121,7 +120,7 @@ There is one scene. Every display renders the same `SceneState` at the same mome
 
 - **Audio thread.** The IOProc mixes the incoming buffer down to mono (the mean of the channels) straight into the ring buffer, and adds to the level counters that the diagnostics read. It allocates nothing, takes no locks and logs nothing.
 - **Main thread.** Everything else runs here: display link callbacks, analysis, simulation, Metal command encoding, menu and panel. The workload is small, and keeping it on one thread removes a class of synchronisation bugs. All app types are `@MainActor`.
-- **Background, once.** The distance field is generated off the main thread at launch; windows show black until it is ready.
+- **Background, once.** At launch `DistanceFieldLoader` decodes the stencil and computes the distance field off the main thread (a detached task); the texture is then made on the main thread and given to the renderer. The windows and views exist from the start and draw black until it is ready. If it fails, the error is logged once and they stay black. Shaders are still compiled synchronously on the main thread at launch.
 
 Per frame, on the first display link callback for a given timestamp: drain the ring buffer, run the analysis hops in order, update the Director, advance the scene, then encode. Further callbacks for the same instant from other displays reuse the already-advanced scene. Until the frame loop exists (M5.4), `ListeningController` drains the ring buffer on a 60 Hz timer while listening.
 
@@ -134,7 +133,7 @@ Per frame, on the first display link callback for a given timestamp: drain the r
 - `NSAudioCaptureUsageDescription`: "Eye of the Universe listens to what your Mac is playing so the wallpaper can move with the music. Nothing is recorded or saved."
 - Single instance: a second launch exits immediately, with status 0. The guard is an exclusive file lock on `instance.lock` in `~/Library/Application Support/Eye of the Universe/`, so it covers the bare binary and the bundled app alike, and a crash leaves no stale lock. If the lock file cannot be opened, the app runs without the guard.
 - The app sets the accessory activation policy in code as well, so the bare binary has no Dock icon either.
-- Command-line flags for development: `--selftest` (compile shaders, build pipelines, generate the distance field, exit with a status code: 0 for a pass, 1 for a failure; it runs before the single-instance check and creates no menu-bar item, so it works while the wallpaper is running; from M1.5 it compiles the bundled shaders, and since M4.1 it also generates the distance field and its texture; later steps add the rest), `--window` (render in an ordinary resizable window instead of the desktop), `--test-signal` (feed the analyser a synthetic signal instead of the tap; it starts by itself once the wallpaper has drawn, makes no sound, and never touches Core Audio, so there is no permission prompt and no recording indicator), `--stats` (print one line per display about once a second to standard output: callback and frame rates, intervals and drawable format; while listening, it also prints `audio:` lines: the captured level and the analysed features with the beats counted, once a second, output device events and rebuilds, and the "can't hear audio" condition being raised and cleared), `--listen` (start listening at launch, once the wallpaper has drawn; for use through `open`, because macOS raises the permission prompt against whatever launched the process), `--no-rebuild` (print the rebuild triggers but leave the tap as it is; for trials only), `--no-suspend` (print the visibility signals and the hidden and visible changes but pause no display link; for trials only). `--stats` also prints `visibility:` lines: each signal, and each display's change to hidden or visible with its reason and frames drawn. It also prints `login item:` lines: the status and location at launch, and each register, unregister or failure.
+- Command-line flags for development: `--selftest` (compile shaders, build pipelines, generate the distance field, exit with a status code: 0 for a pass, 1 for a failure; it runs before the single-instance check and creates no menu-bar item, so it works while the wallpaper is running; from M1.5 it compiles the bundled shaders, and since M4.1 it also generates the distance field and its texture; later steps add the rest), `--window` (render in one ordinary resizable window, "Eye of the Universe Preview", instead of the desktop windows; closing it quits the app; everything else is as in the normal mode, including the single-instance rule, so a running wallpaper must be quit first), `--test-signal` (feed the analyser a synthetic signal instead of the tap; it starts by itself once the wallpaper has drawn, makes no sound, and never touches Core Audio, so there is no permission prompt and no recording indicator), `--stats` (print one line per display about once a second to standard output: callback and frame rates, intervals and drawable format, and at launch one `distance field:` line giving the time to make the field and when it was ready; while listening, it also prints `audio:` lines: the captured level and the analysed features with the beats counted, once a second, output device events and rebuilds, and the "can't hear audio" condition being raised and cleared), `--listen` (start listening at launch, once the wallpaper has drawn; for use through `open`, because macOS raises the permission prompt against whatever launched the process), `--no-rebuild` (print the rebuild triggers but leave the tap as it is; for trials only), `--no-suspend` (print the visibility signals and the hidden and visible changes but pause no display link; for trials only). `--stats` also prints `visibility:` lines: each signal, and each display's change to hidden or visible with its reason and frames drawn. It also prints `login item:` lines: the status and location at launch, and each register, unregister or failure.
 
 ### 4.2 Wallpaper windows
 
@@ -273,11 +272,12 @@ The Director turns audio features into scene parameters using the tuning values.
 
 - The scene is defined in eye-centred units: the origin is the centre of the eye's hole, and 1.0 is half the display's shorter side. Each display maps this to its own pixels and aspect ratio, so the eye is the same relative size everywhere.
 - The origin is placed at the exact centre of each display's full frame.
-- `SceneState` holds: the phases, the active rings, eye scale, bulge, wobble strength, glow, ray parameters, colour and the particle buffer.
+- `SceneState` holds: the phases, the active rings, eye scale, bulge, wobble strength, glow, ray parameters, colour and the particle buffer. So far (M4.2) it has two fields, `eyeScale` and `colour` (as the drawable stores it; M4.3 settles the colour handling), and `SceneState.rest`; the others are added as the renderer comes to use them.
+- The eye scale is the distance from the eye's centre to its furthest tip, in scene units, measured to `EyeArt.radius` (930 source pixels, the tip of the longest spike; measured as 929.6). A scale of 1.0 puts that tip at the edge of the display's shorter side. The scene is y-up: x right, y up.
 
 ### 4.11 Distance field (P21)
 
-- The stencil PNG is loaded with ImageIO and its alpha channel extracted (`AlphaMask`). Colour is ignored, which also discards the grey specks. `EyeStencil` loads the copy bundled in the app and rejects one that is missing, of the wrong size or blank. The field is built off the main thread at launch once the renderer exists (M4.2 and M4.3); until then only `--selftest` builds it.
+- The stencil PNG is loaded with ImageIO and its alpha channel extracted (`AlphaMask`). Colour is ignored, which also discards the grey specks. `EyeStencil` loads the copy bundled in the app and rejects one that is missing, of the wrong size or blank. The field is built at launch by `DistanceFieldLoader`, off the main thread, and handed to the renderer; `--selftest` builds it too, through the same `EyeStencil.makeField`.
 - Values are signed distances in source pixels from each pixel's centre to the edge, positive outside the shape and negative inside. The edge is where coverage is one half, so the anti-aliasing in the source is preserved to a fraction of a pixel.
 - Two exact nearest-pixel transforms (the Felzenszwalb and Huttenlocher two-pass method), one to the nearest covered pixel and one to the nearest uncovered pixel, run in parallel over columns and rows. Each value is then refined over the 5 x 5 window around the nearest pixel, using those pixels' coverage; this is what places the edge to a fraction of a pixel.
 - The result is an `r16Float` texture at the source resolution (1950 x 1698), holding distance in source pixels, sampled with linear filtering (`DistanceFieldTexture`: half floats through vImage, shared storage, one mip level).
@@ -300,7 +300,9 @@ Details:
 - **Brightness (P06).** Output stays in standard dynamic range. A soft shoulder curve prevents hard clipping when effects add up.
 - **Colour space.** The layer is tagged Display P3 for a more vivid violet on the MacBook displays.
 - **Banding.** Dark gradients on black band easily. The drawable format is fixed at `bgr10a2Unorm`, which check 12 confirmed the layer accepts, and the composite pass always dithers.
-- **Shader sources** are concatenated in a fixed order before compilation, because runtime compilation cannot `#include` other project files.
+- **Shader sources** are concatenated in a fixed order before compilation, because runtime compilation cannot `#include` other project files. The order is `Fullscreen.metal`, `Scene.metal`, `Composite.metal`.
+
+As of M4.2 there is one `Renderer` for every display, with pipelines cached per pixel format and one linear, clamp-to-edge sampler. Only the composite pass exists: it clears to black and draws the eye as a flat, hard-edged silhouette in the scene's colour, from the distance field (which arrives after the renderer, through `setDistanceField`; until then every frame is black). `Scene.metal` holds the scene uniforms (`SceneUniforms`, 48 bytes, mirrored in Swift) and the coordinate mapping every pass shares, from drawable pixel to scene units to source pixels, and `eye_distance`, where the warp will displace the position. The rest of the passes above are M4.3 to M4.7.
 
 **Quality levels (P25, P29).** If the measured cost exceeds the budget in section 7, effects are trimmed in this order: rays first (quarter resolution, then 16 samples), then the particle cap, then the glow. The eye itself is never simplified.
 

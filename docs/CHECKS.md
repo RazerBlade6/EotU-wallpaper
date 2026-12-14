@@ -202,7 +202,8 @@ M4.1 measurements, on the development Mac (M5 Pro, macOS 26.7.3):
 - Six consecutive runs, shaders warm: shaders compiled in 0.3 ms each time; distance field made in 27.7 to 27.9 ms (decode 9.7 to 9.9 ms, transform 16.5 to 16.8 ms, texture 1.2 to 1.4 ms).
 - The first run after the rebuild, inside `scripts/bundle.sh`: shaders 1.0 ms, distance field 37.2 ms (decode 15.4, transform 20.4, texture 1.3).
 - A copy of the app moved to another folder, run with the repository's `.build` folder temporarily renamed so that only the app's own bundles could be found: passed. Shaders compiled in 26.9 ms (a cold compile, since the copy is at a new path) and the distance field was made in 28.0 ms (decode 10.0, transform 16.7, texture 1.3). The stencil was found inside the app bundle.
-- Not checked: the timing is from the self-test in a fresh process, not yet from the real launch path, which arrives with M4.2 and M4.3. The shader sources are still only `Fullscreen.metal` and `TestPattern.metal` and will grow through M4, so the shader half should be looked at again once the real shaders exist. Measured on the development Mac only.
+- Not checked at M4.1: the timing was from the self-test in a fresh process, not yet from the real launch path. Measured on the development Mac only.
+- M4.2 then timed the launch path and the new shaders (`Fullscreen.metal`, `Scene.metal` and `Composite.metal`); see the M4.2 live check. The shader half is to be looked at again as the shaders grow through M4.3 to M4.7.
 
 ## Check 12: a 10-bit drawable is accepted and dark gradients do not band
 
@@ -258,13 +259,26 @@ M4.1 measurements, on the development Mac (M5 Pro, macOS 26.7.3):
 - The first loop's intro read loud (`level` about 0.90), and the second loop's intro read quiet (`level` about 0.2), as expected: on the first pass the normaliser has heard nothing louder yet.
 - Not checked: the Start/Stop Listening menu item with the test signal; a run longer than one loop and nine seconds.
 
+## M4.2 live check: the renderer skeleton and the preview window
+
+**Outcome: passed**, on 2026-12-14, at M4.2, for what was measured. Run on the development Mac (M5 Pro, macOS 26.7.3, built-in display). The preview window and the desktop were not looked at by eye in this check; see below.
+
+- Method: the app was assembled and signed with the certificate by `scripts/bundle.sh`.
+- Bundled `--selftest`: the first run after the rebuild, with the new shaders, compiled them cold in 90.1 ms and made the distance field in 29.2 ms (decode 10.4, transform 17.4, texture 1.4). Three further runs: shaders 0.3 ms, distance field 28.6 to 28.7 ms. So the worst total seen is now about 119 ms, against check 11's target of under half a second.
+- The launch path, timed with `--stats` on the bundled binary run directly for about four seconds each time, with no other instance running:
+  - Desktop mode, two runs: `distance field: made in 30.1 ms (decode 11.5, transform 17.6, texture 1.0), ready 79.9 ms into launch` and `made in 30.8 ms (decode 11.4, transform 18.4, texture 1.0), ready 69.5 ms into launch`. The display lines read 60.0 callbacks/s, 60.0 frames/s, interval 16.7–16.7 ms, drawable bgr10a2Unorm 3600x2338.
+  - `--window`, two runs: made in 28.4 and 29.1 ms, ready 89.1 and 96.2 ms into launch; 60.0 frames/s, drawable bgr10a2Unorm 1920x1200 (the 960 x 600 point window at 2x).
+  - "Into launch" is measured from the start of `applicationDidFinishLaunching`. Shaders are still compiled synchronously on the main thread at launch.
+- The offscreen renders of the real stencil were inspected as PNGs (written with `EYE_RENDER_DUMP`): the eye is a flat violet silhouette on black, the right way round compared with `images/eye-of-the-universe.png`, with its hole at the centre of the frame in both the landscape (720 x 450) and the portrait (450 x 720) render. At that small size, with no anti-aliasing yet, the thinnest spikes break into dashes; that is M4.3's work. The coloured area in the tests was 7004 pixels against an expected 6969.7, 0.5% over, with a 3% allowance.
+- Not checked: the preview window and the desktop were not looked at by eye (only the stats lines and the offscreen renders); the user has not yet looked at the preview. An external display. Resizing the preview window by hand.
+
 ## Carried forward from M2
 
 Things found or left open during M2, grouped by the step that closes them.
 
 - M3.5.1 (production audio tap, first part): closed. The tap stays on the main thread and is started only once the wallpaper has drawn, and the first-run prompt was seen with the wallpaper behind it (see the M3.5.1 live check). This was the item "build the tap off the main thread, or at least after the windows are up" from check 2.
 - M3.5.2 (rebuild triggers and the watchdog): closed. The watchdog treats zeros with the output device idle as the normal silent case. All three rebuild triggers were kept, because other kinds of output device (USB, HDMI or DisplayPort, AirPlay, multi-channel interfaces) are untried and a rebuild costs about a second. The "tap format changed" trigger and a failed rebuild have still never been seen live (see the M3.5.2 live check).
-- M4.1 (distance field): closed. Generation was timed in the self-test, at about 28 ms; the worst total seen, with a cold shader compile, was about 55 ms, against the target of under half a second (check 11). Still to look at again, once the real shaders exist and the field is generated in the launch path (M4.2 and M4.3): the shader half and the launch-path timing.
+- M4.1 (distance field): closed. Generation was timed in the self-test, at about 28 ms; the worst total seen, with a cold shader compile, was about 55 ms, against the target of under half a second (check 11). M4.2 timed the launch path and the new shaders (see the M4.2 live check). Still to look at again, as the shaders grow through M4.3 to M4.7: the shader half.
 - M6.4 (visibility suspension):
   - Stopping capture when nothing is visible is now a requirement for the Mac to idle-sleep, not only a saving (check 9). Until it is built, the development build keeps the Mac awake for as long as it is listening.
   - Confirm then that the Mac does idle-sleep with capture stopped; that was never observed directly.
