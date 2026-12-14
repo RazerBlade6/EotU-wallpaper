@@ -60,6 +60,20 @@ The analysis values are tuning values as well, with their baked defaults, which 
 | Drama | Level start, level full | 0.6, 0.9 | 0 to 0.95, 0.05 to 1 |
 | Drama | Beat memory, attack, release | 2 s, 2 s, 4 s | 0.2 to 10 s, 0.1 to 10 s, 0.1 to 20 s |
 
+The Director's loudness values (M5.3.1), in the "Loudness" group of `Tuning`:
+
+| Value | Default | Range | Meaning |
+|---|---|---|---|
+| `loudnessCurve` | 2 | 0.5 to 4 | The power the loudness is raised to before it drives anything; 1 is a straight line |
+| `loudnessSmoothing` | 0.4 s | 0 to 3 s | Time constant of the smoothed loudness (the swell) that drives the flow and the wobble's strength; 0 follows the loudness at once |
+| `flowIdle` | 0.1 | 0 to 0.5 | Flow speed in silence, in scene units a second |
+| `flowGain` | 0.6 | 0 to 2 | What full swell adds to the flow speed, in scene units a second |
+| `wobbleRate` | 3 | 0 to 12 | Radians the wobble turns per scene unit of flow |
+| `wobbleIdle` | 0.004 | 0 to 0.03 | Wobble strength in silence, in scene units |
+| `wobbleGain` | 0.012 | 0 to 0.06 | What full swell adds to the wobble's strength, in scene units |
+| `glowGain` | 0.8 | 0 to 3 | The share of the rest glow that full loudness adds to the halo's and haze's strengths |
+| `rayLengthGain` | 0.3 | 0 to 1 | What full loudness adds to the rays' length, in scene units |
+
 ## Changes
 
 All were asked on 2026-12-14, after M4.4, and all were done at once: T1 to T3 in commit 8347909, T4 and T5 in commit 0b50416 after the user had looked at T1 to T3 on screen. Status: T2 and T3 accepted by the user ("The Glow around the spokes, and the colour of the glow, now look fine"); T1 superseded by T4; T4 and T5 looked at on screen and accepted for now ("This looks good for now, subject to nothing changing my opinion once all the effects are in", 2026-12-14), to be looked at again once all the effects are in.
@@ -83,6 +97,7 @@ Why all were Now: each changes what the shader computes (a mask, a second fallof
 - The sparks are drawn under the eye, like the glow and the rays, and never in the hole. It is a one-line choice in the composite, to be looked at again when the user has seen them.
 - The warp's strengths (wobble, rings and bulge) are set by the Director from M5 and tuned by the user at M7.3; the rest pose has no warp, so they are not in the table above. The values `--demo` uses are placeholders.
 - T4 and T5 are to be looked at again once all the effects are in.
+- The Loudness values above (M5.3.1) were chosen without seeing them, because the Director is not joined to the app until M5.4; they are starting points, to be tuned by the user at M7.3.
 - An open question from M4.1, still unanswered by the user: whether to move the eye-centre constant from (946, 858) to the measured centre of the hole, (944.5, 859.5). It would shift the black centre's mask and the haze's rim by the same amount.
 
 ## Reference image

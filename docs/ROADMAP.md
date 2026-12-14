@@ -59,7 +59,7 @@ Description: A music-reactive animated wallpaper for macOS that draws the Eye of
 - [x] 1. `Tuning`: every tunable parameter with its range and baked default
 - [x] 2. Scene clock: `advance(to:)`, a clamped time step and integrated phases
 - [ ] 3. Director
-  - [ ] 3.1. Loudness to flow speed, wobble, glow and ray length
+  - [x] 3.1. Loudness to flow speed, wobble, glow and ray length
   - [ ] 3.2. Bass to bulge and breathing; beats to rings, flashes and bursts
   - [ ] 3.3. Highs to particles and ray flicker; drama ceilings
   - [ ] 3.4. Idle floors, the cross-fade around silence, and the rest pose
