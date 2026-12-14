@@ -497,6 +497,15 @@ M4.1 measurements, on the development Mac (M5 Pro, macOS 26.7.3):
 - The run launched, listened and drew at 60 frames a second as before, with no error. The bundle's `Info.plist` carries version 0.1.0 and build 1, so the version line should read "Version 0.1.0 (1)".
 - The user's check, on 2026-12-14, after M6.5.4, with the app relaunched from the fresh bundle: passed, with no issue reported. A plain click shows neither Tuning… nor the version; a click with Option held shows both, and Tuning… opens the panel.
 
+## M6.6 live check: Save Still Image
+
+**Outcome: partly seen.** On 2026-12-14, at M6.6, on the development Mac (M5 Pro, macOS 26.7.3).
+
+- `swift test`: all tests pass (75, 394 and 325 in the three targets).
+- The full-size still: a test rendered the default tuning's rest pose at 3024x1964 and wrote it through the real encode-and-write path. The 16-bit PNG is 5,553,531 bytes (5.6 MB), rendered in 16 ms and written in 358 ms; the 8-bit alternative is 2,557,562 bytes (2.6 MB), rendered in 9.9 ms and written in 179 ms. `sips` reported 3024 x 1964, 16 bits per sample, 3 samples per pixel, no alpha, profile Display P3. Looked at scaled down, it shows the eye at rest in violet on black with its glow and rays.
+- The app was bundled by `scripts/bundle.sh` (the bundle's self-test passed) and the bundled binary run from the build folder, `--window --test-signal --stats`, for 7 seconds: it launched, listened and drew at 60 frames a second as before, with no error.
+- Not checked, and the user's to check: the menu path itself, which this session cannot click (Option-click, Save Still Image…, the folder panel coming to the front, one file per connected display with the display's name and size, the files shown in Finder, and the `still: saved` line with `--stats`); the still saved with the user's own tuning; and the purpose of the step: with the file set as the macOS wallpaper, the lock screen compared with the paused wallpaper for the eye's position and size, its colour, and banding in the glow. If banding shows on the lock screen only, the fallback is the 8-bit depth. A second display was not available.
+
 ## Carried forward from M2
 
 Things found or left open during M2, grouped by the step that closes them.
