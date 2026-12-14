@@ -62,7 +62,7 @@ public struct ParticleSettings: Sendable, Equatable {
 /// along a few of them at a time, and the renderer's own `Spark`s are made only when asked for. There
 /// are never more than `capacity` sparks, itself no more than `hardCap`, so the cost of a frame has a
 /// bound however much is asked for.
-public struct ParticleSystem: Sendable {
+public struct ParticleSystem: Sendable, Equatable {
     /// The most sparks any system holds, and the most the renderer draws.
     public static let hardCap = 4096
 

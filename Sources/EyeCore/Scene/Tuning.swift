@@ -118,6 +118,35 @@ public struct Tuning: Sendable, Equatable {
     /// What full loudness adds to the rays' length, in scene units.
     public var rayLengthGain: Double = 0.3
 
+    // MARK: Pulse
+
+    /// The power the bass is raised to before it drives anything. 1 is a straight line.
+    public var bassCurve: Double = 2
+    /// The bulge at full bass: how much the bulge magnifies the eye's centre, beyond 1.
+    public var bulgeGain: Double = 0.08
+    /// The time constant, in seconds, with which the eye's breathing follows the bass. 0 is none: it
+    /// follows the bass at once.
+    public var breathSmoothing: Double = 0.25
+    /// The share of the rest size that full bass adds to the eye's size.
+    public var breathGain: Double = 0.025
+    /// The push at the crest of a ring launched by a full-strength beat, in scene units. The renderer
+    /// holds a ring's push to half the ring width.
+    public var ringStrength: Double = 0.02
+    /// The radius a ring is launched at, in scene units.
+    public var ringStartRadius: Double = 0.07
+    /// How fast a ring's radius grows, in scene units a second.
+    public var ringSpeed: Double = 0.55
+    /// How long a ring lasts, in seconds. Its push fades with the square of the share of its life it
+    /// has left.
+    public var ringLifetime: Double = 1.8
+    /// The share of the rest glow that a full-strength beat adds to the halo's and the haze's
+    /// strengths.
+    public var flashGain: Double = 0.6
+    /// The time constant, in seconds, with which a flash fades.
+    public var flashDecay: Double = 0.15
+    /// How many sparks a full-strength beat fires at once.
+    public var burstCount: Double = 40
+
     // MARK: Bands
 
     /// The bottom of the bass band, in hertz.

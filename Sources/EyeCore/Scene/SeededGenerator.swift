@@ -3,7 +3,7 @@
 /// The particles draw every random value from it rather than from the standard library's generators,
 /// whose algorithms are not promised: a seed gives the same sparks on every run, on every machine and
 /// with every toolchain, so the particles can be tested against fixed values.
-public struct SeededGenerator: Sendable {
+public struct SeededGenerator: Sendable, Equatable {
     private var state: UInt64
 
     public init(seed: UInt64) {

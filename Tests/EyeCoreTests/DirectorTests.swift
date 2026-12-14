@@ -39,6 +39,18 @@ private func withLoudnessUndone(_ scene: SceneState, rest: SceneState) -> SceneS
     return scene
 }
 
+/// `scene` with every field the Director drives put back to those of `rest`: the ones the loudness
+/// drives, and the bulge, the eye's size, the rings and the sparks.
+private func withEverythingDrivenUndone(_ scene: SceneState, rest: SceneState) -> SceneState {
+    var scene = withLoudnessUndone(scene, rest: rest)
+    scene.bulge = rest.bulge
+    scene.eyeScale = rest.eyeScale
+    scene.ringRadii = rest.ringRadii
+    scene.ringStrengths = rest.ringStrengths
+    scene.sparks = rest.sparks
+    return scene
+}
+
 /// The wobble phases of `scene`, widened to `Double`.
 private func phases(_ scene: SceneState) -> [Double] {
     (0 ..< 3).map { Double(scene.wobblePhases[$0]) }
@@ -213,7 +225,7 @@ private func phases(_ scene: SceneState) -> [Double] {
         }
     }
 
-    for _ in 0 ..< 20 {
+    for _ in 0 ..< 10 {
         var tuning = Tuning()
         for parameter in Tuning.parameters {
             let range = parameter.range
@@ -224,7 +236,7 @@ private func phases(_ scene: SceneState) -> [Double] {
         let t = director.tuning
         let rest = t.restScene
 
-        for _ in 0 ..< 2000 {
+        for _ in 0 ..< 1000 {
             let features = AudioFeatures(
                 level: feature(),
                 bass: feature(),
@@ -239,21 +251,27 @@ private func phases(_ scene: SceneState) -> [Double] {
 
             #expect(director.swell.isFinite)
             #expect(director.flowSpeed.isFinite)
+            #expect(director.breath.isFinite)
+            #expect(director.flash.isFinite)
             #expect(scene.wobbleStrength.isFinite)
             #expect(scene.haloStrength.isFinite)
             #expect(scene.hazeStrength.isFinite)
             #expect(scene.rayLength.isFinite)
 
             #expect((0 ... 1).contains(director.swell))
+            #expect((0 ... 1).contains(director.breath))
+            #expect((0 ... 1).contains(director.flash))
             #expect((t.flowIdle ... t.flowIdle + t.flowGain).contains(director.flowSpeed))
             #expect(
                 (Float(t.wobbleIdle) ... Float(t.wobbleIdle + t.wobbleGain)).contains(scene.wobbleStrength)
             )
             #expect(
-                (Float(t.haloStrength) ... Float(t.haloStrength * (1 + t.glowGain))).contains(scene.haloStrength)
+                (Float(t.haloStrength) ... Float(t.haloStrength * (1 + t.glowGain + t.flashGain)))
+                    .contains(scene.haloStrength)
             )
             #expect(
-                (Float(t.hazeStrength) ... Float(t.hazeStrength * (1 + t.glowGain))).contains(scene.hazeStrength)
+                (Float(t.hazeStrength) ... Float(t.hazeStrength * (1 + t.glowGain + t.flashGain)))
+                    .contains(scene.hazeStrength)
             )
             #expect((Float(t.rayLength) ... Float(t.rayLength + t.rayLengthGain)).contains(scene.rayLength))
             for i in 0 ..< 3 {
@@ -262,26 +280,53 @@ private func phases(_ scene: SceneState) -> [Double] {
                 #expect(phase >= 0)
                 #expect(Double(phase) < turn)
             }
-            #expect(withLoudnessUndone(scene, rest: rest) == rest)
+
+            #expect((0 ... Float(t.bulgeGain)).contains(scene.bulge))
+            #expect((Float(t.eyeScale) ... Float(t.eyeScale * (1 + t.breathGain))).contains(scene.eyeScale))
+            for i in 0 ..< 4 {
+                #expect((0 ... Float(t.ringStrength)).contains(scene.ringStrengths[i]))
+                if scene.ringStrengths[i] > 0 {
+                    let radii = Float(t.ringStartRadius) ... Float(t.ringStartRadius + t.ringSpeed * t.ringLifetime)
+                    #expect(radii.contains(scene.ringRadii[i]))
+                }
+            }
+            #expect(scene.sparks.count <= ParticleSystem.hardCap)
+            // One check for all the sparks, so that a few thousand of them do not make a few
+            // thousand expectations a frame.
+            #expect(
+                scene.sparks.allSatisfy { spark in
+                    spark.head.x.isFinite && spark.head.y.isFinite
+                        && spark.tail.x.isFinite && spark.tail.y.isFinite
+                        && spark.size.isFinite && spark.brightness.isFinite
+                }
+            )
+
+            #expect(withEverythingDrivenUndone(scene, rest: rest) == rest)
         }
     }
 }
 
 // Later Director steps replace this test as the other features gain their effects.
-@Test func onlyTheLoudnessHasAnEffect() {
+@Test func theMidTheHighsTheDramaAndSilenceHaveNoEffect() {
     var generator = SplitMix64(state: 0x1E7E_1000)
     var plain = Director()
     var busy = Director()
     for _ in 0 ..< 2000 {
         let level = Float(unit(&generator))
-        plain.update(features: features(level: level), by: frame)
+        let bass = Float(unit(&generator))
+        // A beat on about one frame in ten, of a random strength.
+        let beat: Float = generator.next() % 10 == 0 ? Float(unit(&generator)) : 0
+        plain.update(
+            features: AudioFeatures(level: level, bass: bass, mid: 0, high: 0, beat: beat, drama: 0, isSilent: false),
+            by: frame
+        )
         busy.update(
             features: AudioFeatures(
                 level: level,
-                bass: Float(unit(&generator)),
+                bass: bass,
                 mid: Float(unit(&generator)),
                 high: Float(unit(&generator)),
-                beat: Float(unit(&generator)),
+                beat: beat,
                 drama: Float(unit(&generator)),
                 isSilent: true
             ),

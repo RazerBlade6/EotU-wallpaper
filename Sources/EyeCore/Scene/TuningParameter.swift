@@ -1,6 +1,6 @@
 /// The groups the tuning panel shows the parameters in, in the order it shows them.
 public enum TuningGroup: String, Sendable, CaseIterable {
-    case eye, glow, rays, sparks, warp, loudness, bands, normalisation, beats, drama
+    case eye, glow, rays, sparks, warp, loudness, pulse, bands, normalisation, beats, drama
 
     /// The group's heading in the tuning panel.
     public var title: String {
@@ -11,6 +11,7 @@ public enum TuningGroup: String, Sendable, CaseIterable {
         case .sparks: "Sparks"
         case .warp: "Warp"
         case .loudness: "Loudness"
+        case .pulse: "Pulse"
         case .bands: "Bands"
         case .normalisation: "Normalisation"
         case .beats: "Beats"
@@ -108,6 +109,19 @@ extension Tuning {
         TuningParameter("wobbleGain", "Wobble gain", .loudness, 0 ... 0.06, \.wobbleGain),
         TuningParameter("glowGain", "Glow gain", .loudness, 0 ... 3, \.glowGain),
         TuningParameter("rayLengthGain", "Ray length gain", .loudness, 0 ... 1, \.rayLengthGain),
+
+        // Pulse
+        TuningParameter("bassCurve", "Bass curve", .pulse, 0.5 ... 4, \.bassCurve),
+        TuningParameter("bulgeGain", "Bulge gain", .pulse, 0 ... 0.5, \.bulgeGain),
+        TuningParameter("breathSmoothing", "Breath smoothing", unit: "s", .pulse, 0 ... 2, \.breathSmoothing),
+        TuningParameter("breathGain", "Breath gain", .pulse, 0 ... 0.15, \.breathGain),
+        TuningParameter("ringStrength", "Ring strength", .pulse, 0 ... 0.1, \.ringStrength),
+        TuningParameter("ringStartRadius", "Ring start radius", .pulse, 0 ... 0.3, \.ringStartRadius),
+        TuningParameter("ringSpeed", "Ring speed", .pulse, 0.1 ... 2, \.ringSpeed),
+        TuningParameter("ringLifetime", "Ring lifetime", unit: "s", .pulse, 0.3 ... 5, \.ringLifetime),
+        TuningParameter("flashGain", "Flash gain", .pulse, 0 ... 3, \.flashGain),
+        TuningParameter("flashDecay", "Flash decay", unit: "s", .pulse, 0.03 ... 1, \.flashDecay),
+        TuningParameter("burstCount", "Burst count", .pulse, 0 ... 300, \.burstCount),
 
         // Bands. The ranges do not overlap, so the edges are always in order.
         TuningParameter("bassFrom", "Bass from", unit: "Hz", .bands, 20 ... 60, \.bassFrom),
