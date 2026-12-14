@@ -147,6 +147,31 @@ public struct Tuning: Sendable, Equatable {
     /// How many sparks a full-strength beat fires at once.
     public var burstCount: Double = 40
 
+    // MARK: Highs
+
+    /// The power the highs are raised to before they drive anything. 1 is a straight line.
+    public var highCurve: Double = 2
+    /// How many sparks are emitted a second in silence.
+    public var emissionIdle: Double = 3
+    /// How many sparks a second full highs add to the emission.
+    public var emissionGain: Double = 60
+    /// The share of the rest spark strength that full highs add to the sparks' strength.
+    public var sparkGain: Double = 0.8
+    /// How far the rays' shimmer turns, in radians, for each scene unit of flow.
+    public var shimmerRate: Double = 4
+    /// The depth of the rays' shimmer in silence, from 0 to 1.
+    public var shimmerIdle: Double = 0.1
+    /// What full highs add to the depth of the rays' shimmer. The depth is held to 1.
+    public var shimmerGain: Double = 0.5
+
+    // MARK: Drama ceilings
+
+    /// What the wobble gain, the bulge gain and a ring's strength are multiplied by at full drama. 1 is
+    /// no change.
+    public var dramaWarp: Double = 2.5
+    /// What the breath gain and the ray length gain are multiplied by at full drama. 1 is no change.
+    public var dramaExpansion: Double = 2
+
     // MARK: Bands
 
     /// The bottom of the bass band, in hertz.

@@ -3,8 +3,8 @@
 
 // Must match SceneUniforms in Renderer.swift: float2 is 8-byte aligned, uint and float 4-byte aligned
 // and float4 16-byte aligned, so the offsets are 0, 8, 16, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 64,
-// 68, 72 and 76, then 80, 96, 112, 128 and 144, the float4s, then 160, 164, 168, 172, 176 and 180, and
-// the struct is padded to 192 bytes in all, a multiple of its alignment of 16.
+// 68, 72 and 76, then 80, 96, 112, 128 and 144, the float4s, then 160, 164, 168, 172, 176, 180, 184
+// and 188, and the struct is 192 bytes in all, a multiple of its alignment of 16, with no padding.
 struct SceneUniforms {
     float2 resolution;           // drawable size in pixels
     float2 artCentre;            // the eye's centre in source pixels
@@ -34,6 +34,8 @@ struct SceneUniforms {
     float rayLength;             // how far the rays carry light, in scene units; 0 is none
     float rayOnset;              // the rays build up over this away from the edge, in source pixels; 0 is none
     float sparkStrength;         // the sparks' brightness for a spark of 1, a multiple of the glow colour; 0 is none
+    float rayShimmer;            // the rays' shimmer's depth, 0 to 1, a share of their brightness; 0 is none
+    float rayShimmerPhase;       // the shimmer's phase, in radians
 };
 
 // A drawable position (in.position.xy: pixel centres, top-left origin, y down) in scene units: the

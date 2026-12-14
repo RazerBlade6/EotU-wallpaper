@@ -11,8 +11,8 @@ import Synchronization
 /// `wobbleStrength` at 72, `bulge` at 76, then `colour` at 80, `glowColour` at 96, `wobblePhases` at
 /// 112, `ringRadii` at 128 and `ringStrengths` at 144 (`SIMD4<Float>`, like `float4`, is 16-byte
 /// aligned), then `ringWidth` at 160, `bulgeRadius` at 164, `rayStrength` at 168, `rayLength` at 172,
-/// `rayOnset` at 176 and `sparkStrength` at 180, padded to 192 bytes in all, a multiple of the
-/// alignment, as Metal pads the struct.
+/// `rayOnset` at 176, `sparkStrength` at 180, `rayShimmer` at 184 and `rayShimmerPhase` at 188, 192
+/// bytes in all, a multiple of the alignment, so neither Swift nor Metal pads the struct.
 public struct SceneUniforms: Equatable, Sendable {
     /// The drawable's size in pixels.
     public var resolution: SIMD2<Float>
@@ -85,11 +85,11 @@ public struct SceneUniforms: Equatable, Sendable {
     /// The sparks' brightness, as a multiple of the glow colour, for a spark of brightness 1; never
     /// negative, and 0 is no sparks, as it is whenever the scene has none.
     public var sparkStrength: Float
-    // Swift's size stops at the last member, where Metal's runs on to a multiple of the struct's
-    // alignment, 16: two floats of padding make the two agree, so the bytes passed cover the whole
-    // struct the shader reads.
-    private var tailPadding0: Float = 0
-    private var tailPadding1: Float = 0
+    /// The depth of the rays' shimmer: how far their brightness varies with the angle about the eye's
+    /// centre, as a share of itself; between 0 and 1, and 0 is no shimmer.
+    public var rayShimmer: Float
+    /// The shimmer's phase, in radians.
+    public var rayShimmerPhase: Float
 
     public init(
         resolution: SIMD2<Float>,
@@ -119,7 +119,9 @@ public struct SceneUniforms: Equatable, Sendable {
         rayStrength: Float,
         rayLength: Float,
         rayOnset: Float,
-        sparkStrength: Float = 0
+        sparkStrength: Float = 0,
+        rayShimmer: Float = 0,
+        rayShimmerPhase: Float = 0
     ) {
         self.resolution = resolution
         self.artCentre = artCentre
@@ -149,6 +151,8 @@ public struct SceneUniforms: Equatable, Sendable {
         self.rayLength = rayLength
         self.rayOnset = rayOnset
         self.sparkStrength = sparkStrength
+        self.rayShimmer = rayShimmer
+        self.rayShimmerPhase = rayShimmerPhase
     }
 
     /// The uniforms for drawing `scene` from a field laid out as `geometry`, on a target of `width` x
@@ -172,8 +176,9 @@ public struct SceneUniforms: Equatable, Sendable {
     /// together still do not fold the picture. The rays' strength and length are no less than 0, and
     /// the length stays in scene units, which the ray pass steps in on the screen; either at 0 means
     /// no rays. Their onset is carried in source pixels, like the haze's, with 0 meaning none. The
-    /// sparks' strength is no less than 0, and 0 when the scene has no sparks, so that a strength
-    /// alone never asks for a spark pass with nothing to draw.
+    /// shimmer's depth is held between 0 and 1, so the rays' brightness is never scaled below 0, and
+    /// its phase is carried unchanged. The sparks' strength is no less than 0, and 0 when the scene
+    /// has no sparks, so that a strength alone never asks for a spark pass with nothing to draw.
     public init(scene: SceneState, geometry: ArtGeometry, width: Int, height: Int, ditherStep: Float = 0) {
         let pixelsPerUnit = 0.5 * Float(min(width, height))
         let unitsPerSourcePixel = scene.eyeScale / geometry.radius
@@ -212,7 +217,9 @@ public struct SceneUniforms: Equatable, Sendable {
             rayStrength: max(scene.rayStrength, 0),
             rayLength: max(scene.rayLength, 0),
             rayOnset: max(scene.rayOnset, 0) / unitsPerSourcePixel,
-            sparkStrength: scene.sparks.isEmpty ? 0 : max(scene.sparkStrength, 0)
+            sparkStrength: scene.sparks.isEmpty ? 0 : max(scene.sparkStrength, 0),
+            rayShimmer: min(max(scene.rayShimmer, 0), 1),
+            rayShimmerPhase: scene.rayShimmerPhase
         )
     }
 

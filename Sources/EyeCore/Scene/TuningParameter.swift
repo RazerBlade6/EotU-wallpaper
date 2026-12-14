@@ -1,6 +1,6 @@
 /// The groups the tuning panel shows the parameters in, in the order it shows them.
 public enum TuningGroup: String, Sendable, CaseIterable {
-    case eye, glow, rays, sparks, warp, loudness, pulse, bands, normalisation, beats, drama
+    case eye, glow, rays, sparks, warp, loudness, pulse, highs, ceilings, bands, normalisation, beats, drama
 
     /// The group's heading in the tuning panel.
     public var title: String {
@@ -12,6 +12,8 @@ public enum TuningGroup: String, Sendable, CaseIterable {
         case .warp: "Warp"
         case .loudness: "Loudness"
         case .pulse: "Pulse"
+        case .highs: "Highs"
+        case .ceilings: "Drama ceilings"
         case .bands: "Bands"
         case .normalisation: "Normalisation"
         case .beats: "Beats"
@@ -122,6 +124,19 @@ extension Tuning {
         TuningParameter("flashGain", "Flash gain", .pulse, 0 ... 3, \.flashGain),
         TuningParameter("flashDecay", "Flash decay", unit: "s", .pulse, 0.03 ... 1, \.flashDecay),
         TuningParameter("burstCount", "Burst count", .pulse, 0 ... 300, \.burstCount),
+
+        // Highs
+        TuningParameter("highCurve", "High curve", .highs, 0.5 ... 4, \.highCurve),
+        TuningParameter("emissionIdle", "Emission at idle", .highs, 0 ... 40, \.emissionIdle),
+        TuningParameter("emissionGain", "Emission gain", .highs, 0 ... 400, \.emissionGain),
+        TuningParameter("sparkGain", "Spark gain", .highs, 0 ... 3, \.sparkGain),
+        TuningParameter("shimmerRate", "Shimmer rate", .highs, 0 ... 20, \.shimmerRate),
+        TuningParameter("shimmerIdle", "Shimmer at idle", .highs, 0 ... 1, \.shimmerIdle),
+        TuningParameter("shimmerGain", "Shimmer gain", .highs, 0 ... 1, \.shimmerGain),
+
+        // Drama ceilings
+        TuningParameter("dramaWarp", "Warp at full drama", .ceilings, 1 ... 4, \.dramaWarp),
+        TuningParameter("dramaExpansion", "Expansion at full drama", .ceilings, 1 ... 4, \.dramaExpansion),
 
         // Bands. The ranges do not overlap, so the edges are always in order.
         TuningParameter("bassFrom", "Bass from", unit: "Hz", .bands, 20 ... 60, \.bassFrom),

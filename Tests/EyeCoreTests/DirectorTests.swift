@@ -28,26 +28,30 @@ private func hold(_ director: inout Director, level: Float, steps count: Int, of
     }
 }
 
-/// `scene` with the fields the loudness drives put back to those of `rest`.
-private func withLoudnessUndone(_ scene: SceneState, rest: SceneState) -> SceneState {
+/// `scene` with the fields the loudness and the highs drive put back to those of `rest`: the wobble,
+/// the glow, the rays' length, the shimmer and its phase, and the sparks and their strength.
+private func withLoudnessAndHighsUndone(_ scene: SceneState, rest: SceneState) -> SceneState {
     var scene = scene
     scene.wobbleStrength = rest.wobbleStrength
     scene.wobblePhases = rest.wobblePhases
     scene.haloStrength = rest.haloStrength
     scene.hazeStrength = rest.hazeStrength
     scene.rayLength = rest.rayLength
+    scene.rayShimmer = rest.rayShimmer
+    scene.rayShimmerPhase = rest.rayShimmerPhase
+    scene.sparks = rest.sparks
+    scene.sparkStrength = rest.sparkStrength
     return scene
 }
 
 /// `scene` with every field the Director drives put back to those of `rest`: the ones the loudness
-/// drives, and the bulge, the eye's size, the rings and the sparks.
+/// and the highs drive, and the bulge, the eye's size and the rings.
 private func withEverythingDrivenUndone(_ scene: SceneState, rest: SceneState) -> SceneState {
-    var scene = withLoudnessUndone(scene, rest: rest)
+    var scene = withLoudnessAndHighsUndone(scene, rest: rest)
     scene.bulge = rest.bulge
     scene.eyeScale = rest.eyeScale
     scene.ringRadii = rest.ringRadii
     scene.ringStrengths = rest.ringStrengths
-    scene.sparks = rest.sparks
     return scene
 }
 
@@ -60,6 +64,7 @@ private func phases(_ scene: SceneState) -> [Double] {
     let director = Director()
     var expected = Tuning.defaults.restScene
     expected.wobbleStrength = Float(0.004)
+    expected.rayShimmer = Float(0.1)
     #expect(director.scene == expected)
     #expect(director.flowSpeed == 0.1)
     #expect(director.swell == 0)
@@ -75,8 +80,10 @@ private func phases(_ scene: SceneState) -> [Double] {
     #expect(scene.hazeStrength == rest.hazeStrength)
     #expect(scene.rayLength == rest.rayLength)
     #expect(scene.wobbleStrength == Float(0.004))
+    #expect(scene.rayShimmer == Float(0.1))
+    #expect(scene.sparkStrength == rest.sparkStrength)
     #expect(director.flowSpeed == 0.1)
-    #expect(withLoudnessUndone(scene, rest: rest) == rest)
+    #expect(withLoudnessAndHighsUndone(scene, rest: rest) == rest)
     #expect(scene.wobblePhases != .zero)
 }
 
@@ -263,7 +270,8 @@ private func phases(_ scene: SceneState) -> [Double] {
             #expect((0 ... 1).contains(director.flash))
             #expect((t.flowIdle ... t.flowIdle + t.flowGain).contains(director.flowSpeed))
             #expect(
-                (Float(t.wobbleIdle) ... Float(t.wobbleIdle + t.wobbleGain)).contains(scene.wobbleStrength)
+                (Float(t.wobbleIdle) ... Float(t.wobbleIdle + t.wobbleGain * t.dramaWarp))
+                    .contains(scene.wobbleStrength)
             )
             #expect(
                 (Float(t.haloStrength) ... Float(t.haloStrength * (1 + t.glowGain + t.flashGain)))
@@ -273,7 +281,10 @@ private func phases(_ scene: SceneState) -> [Double] {
                 (Float(t.hazeStrength) ... Float(t.hazeStrength * (1 + t.glowGain + t.flashGain)))
                     .contains(scene.hazeStrength)
             )
-            #expect((Float(t.rayLength) ... Float(t.rayLength + t.rayLengthGain)).contains(scene.rayLength))
+            #expect(
+                (Float(t.rayLength) ... Float(t.rayLength + t.rayLengthGain * t.dramaExpansion))
+                    .contains(scene.rayLength)
+            )
             for i in 0 ..< 3 {
                 let phase = scene.wobblePhases[i]
                 #expect(phase.isFinite)
@@ -281,15 +292,28 @@ private func phases(_ scene: SceneState) -> [Double] {
                 #expect(Double(phase) < turn)
             }
 
-            #expect((0 ... Float(t.bulgeGain)).contains(scene.bulge))
-            #expect((Float(t.eyeScale) ... Float(t.eyeScale * (1 + t.breathGain))).contains(scene.eyeScale))
+            #expect((0 ... Float(t.bulgeGain * t.dramaWarp)).contains(scene.bulge))
+            #expect(
+                (Float(t.eyeScale) ... Float(t.eyeScale * (1 + t.breathGain * t.dramaExpansion)))
+                    .contains(scene.eyeScale)
+            )
             for i in 0 ..< 4 {
-                #expect((0 ... Float(t.ringStrength)).contains(scene.ringStrengths[i]))
+                #expect((0 ... Float(t.ringStrength * t.dramaWarp)).contains(scene.ringStrengths[i]))
                 if scene.ringStrengths[i] > 0 {
                     let radii = Float(t.ringStartRadius) ... Float(t.ringStartRadius + t.ringSpeed * t.ringLifetime)
                     #expect(radii.contains(scene.ringRadii[i]))
                 }
             }
+            #expect(director.emissionRate.isFinite)
+            #expect((t.emissionIdle ... t.emissionIdle + t.emissionGain).contains(director.emissionRate))
+            #expect(
+                (Float(t.sparkStrength) ... Float(t.sparkStrength * (1 + t.sparkGain))).contains(scene.sparkStrength)
+            )
+            #expect((Float(min(t.shimmerIdle, 1)) ... 1).contains(scene.rayShimmer))
+            #expect(scene.rayShimmerPhase.isFinite)
+            #expect(scene.rayShimmerPhase >= 0)
+            #expect(Double(scene.rayShimmerPhase) < turn)
+
             #expect(scene.sparks.count <= ParticleSystem.hardCap)
             // One check for all the sparks, so that a few thousand of them do not make a few
             // thousand expectations a frame.
@@ -306,18 +330,22 @@ private func phases(_ scene: SceneState) -> [Double] {
     }
 }
 
-// Later Director steps replace this test as the other features gain their effects.
-@Test func theMidTheHighsTheDramaAndSilenceHaveNoEffect() {
+// M5.3.4 replaces this test, when silence gains its effect.
+@Test func theMidAndSilenceHaveNoEffect() {
     var generator = SplitMix64(state: 0x1E7E_1000)
     var plain = Director()
     var busy = Director()
     for _ in 0 ..< 2000 {
         let level = Float(unit(&generator))
         let bass = Float(unit(&generator))
+        let high = Float(unit(&generator))
+        let drama = Float(unit(&generator))
         // A beat on about one frame in ten, of a random strength.
         let beat: Float = generator.next() % 10 == 0 ? Float(unit(&generator)) : 0
         plain.update(
-            features: AudioFeatures(level: level, bass: bass, mid: 0, high: 0, beat: beat, drama: 0, isSilent: false),
+            features: AudioFeatures(
+                level: level, bass: bass, mid: 0, high: high, beat: beat, drama: drama, isSilent: false
+            ),
             by: frame
         )
         busy.update(
@@ -325,9 +353,9 @@ private func phases(_ scene: SceneState) -> [Double] {
                 level: level,
                 bass: bass,
                 mid: Float(unit(&generator)),
-                high: Float(unit(&generator)),
+                high: high,
                 beat: beat,
-                drama: Float(unit(&generator)),
+                drama: drama,
                 isSilent: true
             ),
             by: frame

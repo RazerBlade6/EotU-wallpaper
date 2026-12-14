@@ -236,6 +236,8 @@ private func expectDisc(
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.rayLength) == 172)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.rayOnset) == 176)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.sparkStrength) == 180)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.rayShimmer) == 184)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.rayShimmerPhase) == 188)
 
     // Ask Metal for the shader's own layout of the struct.
     let device = try #require(MTLCreateSystemDefaultDevice())
@@ -261,6 +263,7 @@ private func expectDisc(
         "wobbleStrength": 72, "bulge": 76, "colour": 80, "glowColour": 96, "wobblePhases": 112,
         "ringRadii": 128, "ringStrengths": 144, "ringWidth": 160, "bulgeRadius": 164,
         "rayStrength": 168, "rayLength": 172, "rayOnset": 176, "sparkStrength": 180,
+        "rayShimmer": 184, "rayShimmerPhase": 188,
     ])
 }
 
@@ -1873,6 +1876,145 @@ private func expectRayBounds(
         #expect(try render(fresh, scene: scene, width: width, height: height) == again, "\(width) x \(height)")
     }
     #expect(renderer.rayTargetSizeCount == 4)
+}
+
+// MARK: - The rays' shimmer
+
+@Test func uniformsCarryTheShimmer() {
+    var scene = SceneState(
+        eyeScale: 0.5, colour: SIMD3(0.2, 0.5, 0.9), rayStrength: 0.4, rayShimmer: 0.4, rayShimmerPhase: 2.5
+    )
+    func uniforms() -> SceneUniforms { SceneUniforms(scene: scene, geometry: geometry, width: 128, height: 96) }
+    // The depth and the phase as they are.
+    #expect(uniforms().rayShimmer == 0.4)
+    #expect(uniforms().rayShimmerPhase == 2.5)
+    // The depth is held between 0 and 1.
+    scene.rayShimmer = -0.2
+    #expect(uniforms().rayShimmer == 0)
+    scene.rayShimmer = 3
+    #expect(uniforms().rayShimmer == 1)
+}
+
+/// `scene` with its rays shimmering to a depth of `depth` at `phase`, in radians.
+private func shimmering(_ scene: SceneState, depth: Float, phase: Float) -> SceneState {
+    var scene = scene
+    scene.rayShimmer = depth
+    scene.rayShimmerPhase = phase
+    return scene
+}
+
+@MainActor
+@Test func withoutAShimmerDepthThePhaseChangesNothing() throws {
+    let renderer = try makeRenderer(mask: spokedMask(), geometry: spokedGlowGeometry)
+    // The cases of raysMatchTheReferenceOnThinShapes: s = 0.6, 1.13 and 2.7.
+    let cases: [(eyeScale: Float, width: Int, height: Int)] = [
+        (0.9, 160, 120), (1.017, 240, 200), (1.8984, 300, 256),
+    ]
+    for (eyeScale, width, height) in cases {
+        let rays = spokedRayScene(eyeScale: eyeScale, rayStrength: 0.5, rayLength: 0.4, rayOnset: 0.02)
+        let phased = shimmering(rays, depth: 0, phase: 1.3)
+        let raysFrame = try render(renderer, scene: rays, width: width, height: height)
+        let phasedFrame = try render(renderer, scene: phased, width: width, height: height)
+        #expect(phasedFrame == raysFrame, "eye scale \(eyeScale): the phase changed the rays")
+    }
+}
+
+@MainActor
+@Test func shimmerMatchesTheReferenceOnThinShapes() throws {
+    let mask = spokedMask()
+    let renderer = try makeRenderer(mask: mask, geometry: spokedGlowGeometry)
+    let field = try storedField(of: mask, device: renderer.device)
+    // s = 0.6, 1.13 and 2.7, as in raysMatchTheReferenceOnThinShapes.
+    let cases: [(eyeScale: Float, width: Int, height: Int)] = [
+        (0.9, 160, 120), (1.017, 240, 200), (1.8984, 300, 256),
+    ]
+    for (eyeScale, width, height) in cases {
+        // The rays of raysMatchTheReferenceOnThinShapes, shimmering.
+        let rays = shimmering(
+            spokedRayScene(eyeScale: eyeScale, rayStrength: 0.5, rayLength: 0.4, rayOnset: 0.02),
+            depth: 0.6, phase: 1.1
+        )
+        try expectRayBounds(renderer, field: field, scene: rays, width: width, height: height)
+
+        // With the warp of raysMatchTheReferenceOnThinShapes as well.
+        var warped = rays
+        warped.bulge = 0.2
+        warped.bulgeRadius = 0.3
+        warped.ringRadii = SIMD4(0.15, 0.35, 0.6, 0.85)
+        warped.ringStrengths = SIMD4(0.03, 0.025, 0.02, 0.015)
+        warped.ringWidth = 0.07
+        warped.wobbleStrength = 0.02
+        warped.wobblePhases = SIMD3(0.4, 2.1, 4.0)
+        try expectRayBounds(renderer, field: field, scene: warped, width: width, height: height)
+    }
+}
+
+@MainActor
+@Test func shimmerBrightensAndDimsTheRaysByAngle() throws {
+    let mask = spokedMask()
+    let renderer = try makeRenderer(mask: mask, geometry: spokedGlowGeometry)
+    let field = try storedField(of: mask, device: renderer.device)
+    // s = 128 * 0.9 / 90 = 1.28: the shape's disc has a radius of 0.3 scene units, so the rays, 0.6
+    // long, carry its light all round to the checked pixels, 0.4 units or more from the centre. Three
+    // frames: P without rays, A with rays and B with them shimmering.
+    let (width, height) = (300, 256)
+    let plain = spokedGlowScene(eyeScale: 0.9, wobbleStrength: 0, wobblePhases: .zero)
+    let rays = spokedRayScene(eyeScale: 0.9, rayStrength: 0.7, rayLength: 0.6)
+    let shimmer = shimmering(rays, depth: 0.5, phase: 0)
+    let p = try render(renderer, scene: plain, width: width, height: height)
+    let a = try render(renderer, scene: rays, width: width, height: height)
+    let b = try render(renderer, scene: shimmer, width: width, height: height)
+    let uniforms = SceneUniforms(scene: plain, geometry: spokedGlowGeometry, width: width, height: height)
+    let reference = ReferenceCoverage(field: field, uniforms: uniforms)
+    let pixelsPerUnit = Double(uniforms.pixelsPerUnit)
+
+    var brighter = 0
+    var dimmer = 0
+    var notBrighter = 0
+    var notDimmer = 0
+    var brightestA = 0.0
+    for y in 0 ..< height {
+        for x in 0 ..< width {
+            let dx = (Double(x) + 0.5 - 0.5 * Double(width)) / pixelsPerUnit
+            let dy = (Double(y) + 0.5 - 0.5 * Double(height)) / pixelsPerUnit
+            guard reference[x, y] == 0,
+                  (dx * dx + dy * dy).squareRoot() >= 0.4,
+                  a[x, y].blue >= p[x, y].blue + 20
+            else { continue }
+            // The angle anticlockwise from +x, with y up.
+            let theta = atan2(-dy, dx)
+            let f = 1 + 0.5 * (0.6 * sin(5 * theta) + 0.4 * sin(8 * theta))
+            if f >= 1.25 {
+                brighter += 1
+                if b[x, y].blue <= a[x, y].blue { notBrighter += 1 }
+            } else if f <= 0.75 {
+                dimmer += 1
+                if b[x, y].blue >= a[x, y].blue { notDimmer += 1 }
+            } else {
+                continue
+            }
+            brightestA = max(brightestA, Double(SceneUniforms.decode(Float(a[x, y].blue) / 1023)))
+        }
+    }
+    #expect(brighter >= 50, "only \(brighter) pixels checked where the shimmer brightens")
+    #expect(dimmer >= 50, "only \(dimmer) pixels checked where the shimmer dims")
+    #expect(notBrighter == 0, "\(notBrighter) of \(brighter) pixels not brightened")
+    #expect(notDimmer == 0, "\(notDimmer) of \(dimmer) pixels not dimmed")
+    // The glow's blue is its largest channel, so A is below the shoulder's knee where it is checked.
+    #expect(brightestA < 0.8, "A reaches \(brightestA) in linear light where it is checked")
+}
+
+@MainActor
+@Test func aStillSceneWithShimmerIsStill() throws {
+    let renderer = try makeRenderer(mask: spokedMask(), geometry: spokedGlowGeometry)
+    // s = 1.13.
+    let rays = spokedRayScene(eyeScale: 1.017, rayStrength: 0.5, rayLength: 0.4, rayOnset: 0.02)
+    let scene = shimmering(rays, depth: 0.6, phase: 0)
+    let first = try render(renderer, scene: scene, width: 240, height: 200)
+    let second = try render(renderer, scene: scene, width: 240, height: 200)
+    #expect(first == second)
+    let moved = try render(renderer, scene: shimmering(rays, depth: 0.6, phase: 1.0), width: 240, height: 200)
+    #expect(moved != first)
 }
 
 // MARK: - Sparks

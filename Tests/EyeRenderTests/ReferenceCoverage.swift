@@ -251,8 +251,11 @@ struct ReferenceWarp: Sendable {
 /// R = (2 / 32) sum over k = 0 ..< 32 of L(C + v (1 - l_k / r)) (1 - l_k / rayLength),
 /// l_k = (k + jitter) / 32 rayLength, stopping at the first l_k at or beyond r, and R = 0 when r is 0.
 /// r and l_k are worked out in `Float` as the shader does, so that the two stop at the same step; the
-/// rest is in `Double`. L and R are read bilinearly, clamped to the edge, as `HalfResolution` reads
-/// them. Each pixel's rays, from the pixel centre's d and r as the glow takes them, are
+/// rest is in `Double`. With a shimmer (a shimmer depth D above 0), R is then scaled by
+/// 1 + D (0.6 sin(5 theta + phase) + 0.4 sin(8 theta - 2 phase)), with theta = atan2(-v.y, v.x), P's
+/// angle about C anticlockwise from +x with y up, and phase the shimmer's. L and R are read
+/// bilinearly, clamped to the edge, as `HalfResolution` reads them. Each pixel's rays, from the pixel
+/// centre's d and r as the glow takes them, are
 /// rays = rayStrength R(pixel centre) mask (1 - exp(-d / rayOnset)),
 /// without the last factor when there is no onset, and 0 without rays.
 ///
@@ -384,6 +387,9 @@ struct ReferenceCoverage {
             let rayLength = uniforms.rayLength
             let pixelsPerUnitFloat = uniforms.pixelsPerUnit
             let centre = 0.5 * uniforms.resolution
+            let hasShimmer = uniforms.rayShimmer > 0
+            let shimmer = Double(uniforms.rayShimmer)
+            let shimmerPhase = Double(uniforms.rayShimmerPhase)
             return HalfResolution(
                 width: halfWidth,
                 height: halfHeight,
@@ -405,7 +411,11 @@ struct ReferenceCoverage {
                         )
                         total += lit * (1 - Double(l) / Double(rayLength))
                     }
-                    return total * (2.0 / 32)
+                    let gathered = total * (2.0 / 32)
+                    guard hasShimmer else { return gathered }
+                    let theta = atan2(-Double(vy), Double(vx))
+                    let waves = 0.6 * sin(5 * theta + shimmerPhase) + 0.4 * sin(8 * theta - 2 * shimmerPhase)
+                    return gathered * (1 + shimmer * waves)
                 }
             )
         }() : nil

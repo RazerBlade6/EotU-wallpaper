@@ -3,22 +3,29 @@ import Foundation
 /// Turns the audio features into the scene to draw, using the tuning values (PLAN 4.9).
 ///
 /// Every quantity it drives is an idle floor plus an audio-driven part, so that silence gives the
-/// rest pose with a slow idle wobble. So far it is driven by the loudness, the bass and the beats.
-/// The flow and the wobble's strength follow the smoothed loudness, the swell, so that the eye does
-/// not jolt with every hit; the glow and the rays' length follow the loudness directly, so that they
-/// pulse with the music.
+/// rest pose with a slow idle wobble. So far it is driven by the loudness, the bass, the highs, the
+/// beats and the drama. The flow and the wobble's strength follow the smoothed loudness, the swell,
+/// so that the eye does not jolt with every hit; the glow and the rays' length follow the loudness
+/// directly, so that they pulse with the music.
 ///
 /// The bass drives the bulge directly, the punchy, local pulse at the centre, and the eye's size
 /// through the smoothed bass, the breath, a rounder swell of the whole eye. Each beat launches a
 /// ring, flashes the glow and fires a burst of sparks, all scaled by its strength. There are four
 /// ring slots, and when all are taken a new ring replaces the weakest only if it is stronger, so a
-/// faint beat never cuts a visible ring off. In silence there is no bulge, breath, ring or spark.
+/// faint beat never cuts a visible ring off. In silence there is no bulge, breath or ring.
+///
+/// The highs drive the sparks' steady emission, their brightness and the depth of the rays'
+/// shimmer, whose speed follows the flow. In silence there is a slow trickle of sparks and a faint
+/// shimmer.
 ///
 /// The gains are the calm ceilings: what full loudness, full bass or a full-strength beat adds when
-/// the music is not dramatic (drama raises them at M5.3.3).
+/// the music is not dramatic. Drama raises two ceilings, from calm at no drama to full at full drama:
+/// one on the warp, which multiplies the wobble gain, the bulge gain and a ring's strength, and one
+/// on the expansion, which multiplies the breath gain and the ray length gain. It raises nothing
+/// else.
 ///
-/// The wobble's speed is integrated through `Phase`, so a change of loudness changes how fast the
-/// wobble moves without making it jump.
+/// The wobble's and the shimmer's speeds are integrated through `Phase`, so a change of loudness
+/// changes how fast they move without making them jump.
 public struct Director: Sendable, Equatable {
     /// Each wobble layer's share of the wobble rate. They are of different sizes and one is
     /// reversed, so that the layers never move in step.
@@ -38,9 +45,11 @@ public struct Director: Sendable, Equatable {
 
     /// The scene to draw.
     public private(set) var scene: SceneState
-    /// The flow speed, in scene units a second: how fast the wobble's layers turn and the sparks
-    /// move, and what the rays' shimmer will move at (M5.3.3).
+    /// The flow speed, in scene units a second: how fast the wobble's layers and the rays' shimmer
+    /// turn and the sparks move.
     public private(set) var flowSpeed: Double
+    /// How many sparks are emitted a second.
+    public private(set) var emissionRate: Double
     /// The smoothed loudness, from 0 to 1.
     public private(set) var swell: Double
     /// The smoothed bass, raised to the bass curve, from 0 to 1: how far the eye has breathed out.
@@ -62,14 +71,17 @@ public struct Director: Sendable, Equatable {
     private var phase0 = Phase()
     private var phase1 = Phase()
     private var phase2 = Phase()
+    /// The phase of the rays' shimmer.
+    private var shimmerPhase = Phase()
     /// The four ring slots, in the order of the scene's: each empty or holding a ring.
     private var rings: [Ring?] = [nil, nil, nil, nil]
     /// The sparks.
     private var particles: ParticleSystem
 
-    /// A Director in silence: no swell, breath or flash, the idle flow, the wobble's layers at 0, no
-    /// rings and no sparks, and the scene the rest pose of `tuning` with the idle wobble. `seed`
-    /// seeds the random values of the sparks.
+    /// A Director in silence: no swell, breath or flash, the idle flow and emission, the wobble's
+    /// layers and the shimmer at 0, no rings and no sparks yet, and the scene the rest pose of
+    /// `tuning` with the idle wobble and the idle shimmer. `seed` seeds the random values of the
+    /// sparks.
     public init(tuning: Tuning = .defaults, seed: UInt64 = 1) {
         let tuning = tuning.clamped()
         self.tuning = tuning
@@ -78,10 +90,11 @@ public struct Director: Sendable, Equatable {
         breath = 0
         flash = 0
         flowSpeed = tuning.flowIdle
+        emissionRate = tuning.emissionIdle
         particles = ParticleSystem(seed: seed, settings: tuning.particleSettings)
         // Every property must be set before `makeScene` can be called; the rest pose stands in.
         scene = restScene
-        scene = makeScene(loud: 0, thump: 0)
+        scene = makeScene(loud: 0, thump: 0, sparkle: 0, warpCeiling: 1, expansionCeiling: 1)
     }
 
     /// Moves the scene on by `step`, in seconds, with `features` the latest audio features. A step
@@ -93,7 +106,13 @@ public struct Director: Sendable, Equatable {
 
         let level = Self.unitValue(features.level)
         let bass = Self.unitValue(features.bass)
+        let high = Self.unitValue(features.high)
         let beat = Self.unitValue(features.beat)
+        let drama = Self.unitValue(features.drama)
+
+        // Drama: each ceiling runs from 1, calm, at no drama to its full value at full drama.
+        let warpCeiling = 1 + (tuning.dramaWarp - 1) * drama
+        let expansionCeiling = 1 + (tuning.dramaExpansion - 1) * drama
 
         // Loudness.
         let loud = pow(level, tuning.loudnessCurve)
@@ -111,6 +130,7 @@ public struct Director: Sendable, Equatable {
         phase0.advance(rate: rates[0] * tuning.wobbleRate * flowSpeed, by: step)
         phase1.advance(rate: rates[1] * tuning.wobbleRate * flowSpeed, by: step)
         phase2.advance(rate: rates[2] * tuning.wobbleRate * flowSpeed, by: step)
+        shimmerPhase.advance(rate: tuning.shimmerRate * flowSpeed, by: step)
 
         // Bass.
         let thump = pow(bass, tuning.bassCurve)
@@ -128,8 +148,8 @@ public struct Director: Sendable, Equatable {
             ring.age += step
             rings[index] = ring.age >= tuning.ringLifetime ? nil : ring
         }
-        if beat > 0, tuning.ringStrength * beat > 0 {
-            launchRing(strength: tuning.ringStrength * beat)
+        if beat > 0, tuning.ringStrength * warpCeiling * beat > 0 {
+            launchRing(strength: tuning.ringStrength * warpCeiling * beat)
         }
 
         // Flash.
@@ -137,13 +157,20 @@ public struct Director: Sendable, Equatable {
         flash = max(flash, beat)
         flash = min(max(flash, 0), 1)
 
-        // Sparks. The steady stream from the highs comes at M5.3.3.
+        // Highs.
+        let sparkle = pow(high, tuning.highCurve)
+
+        // Sparks: a burst on each beat, and a steady stream from the highs.
         if beat > 0 {
             particles.burst(Int((tuning.burstCount * beat).rounded()))
         }
-        particles.advance(by: Float(step), flowSpeed: Float(flowSpeed), emissionRate: 0)
+        emissionRate = tuning.emissionIdle + tuning.emissionGain * sparkle
+        particles.advance(by: Float(step), flowSpeed: Float(flowSpeed), emissionRate: Float(emissionRate))
 
-        scene = makeScene(loud: loud, thump: thump)
+        scene = makeScene(
+            loud: loud, thump: thump, sparkle: sparkle,
+            warpCeiling: warpCeiling, expansionCeiling: expansionCeiling
+        )
     }
 
     /// `value` widened to `Double` and held between 0 and 1; a value that is not finite counts as 0.
@@ -189,18 +216,28 @@ public struct Director: Sendable, Equatable {
         tuning.ringStartRadius + tuning.ringSpeed * ring.age
     }
 
-    /// The rest pose with the wobble, the glow, the rays' length, the bulge, the eye's size, the rings
-    /// and the sparks set for the loudness `loud` and the bass `thump`, both raised to their curves
-    /// and from 0 to 1, and the current swell, phases, breath, flash, rings and sparks.
-    private func makeScene(loud: Double, thump: Double) -> SceneState {
+    /// The rest pose with the wobble, the glow, the rays' length and shimmer, the bulge, the eye's
+    /// size, the rings and the sparks set for the loudness `loud`, the bass `thump` and the highs
+    /// `sparkle`, each raised to its curve and from 0 to 1, the drama's ceilings `warpCeiling` and
+    /// `expansionCeiling`, each 1 or more, and the current swell, phases, breath, flash, rings and
+    /// sparks.
+    private func makeScene(
+        loud: Double,
+        thump: Double,
+        sparkle: Double,
+        warpCeiling: Double,
+        expansionCeiling: Double
+    ) -> SceneState {
         var scene = restScene
-        scene.wobbleStrength = Float(tuning.wobbleIdle + tuning.wobbleGain * swell)
+        scene.wobbleStrength = Float(tuning.wobbleIdle + tuning.wobbleGain * warpCeiling * swell)
         scene.wobblePhases = SIMD3(phase0.radians, phase1.radians, phase2.radians)
         scene.haloStrength = Float(tuning.haloStrength * (1 + tuning.glowGain * loud + tuning.flashGain * flash))
         scene.hazeStrength = Float(tuning.hazeStrength * (1 + tuning.glowGain * loud + tuning.flashGain * flash))
-        scene.rayLength = Float(tuning.rayLength + tuning.rayLengthGain * loud)
-        scene.bulge = Float(tuning.bulgeGain * thump)
-        scene.eyeScale = Float(tuning.eyeScale * (1 + tuning.breathGain * breath))
+        scene.rayLength = Float(tuning.rayLength + tuning.rayLengthGain * expansionCeiling * loud)
+        scene.rayShimmer = Float(min(tuning.shimmerIdle + tuning.shimmerGain * sparkle, 1))
+        scene.rayShimmerPhase = shimmerPhase.radians
+        scene.bulge = Float(tuning.bulgeGain * warpCeiling * thump)
+        scene.eyeScale = Float(tuning.eyeScale * (1 + tuning.breathGain * expansionCeiling * breath))
         for index in rings.indices {
             if let ring = rings[index] {
                 scene.ringRadii[index] = Float(radius(of: ring))
@@ -211,6 +248,7 @@ public struct Director: Sendable, Equatable {
             }
         }
         scene.sparks = particles.sparks()
+        scene.sparkStrength = Float(tuning.sparkStrength * (1 + tuning.sparkGain * sparkle))
         return scene
     }
 }

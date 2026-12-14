@@ -71,6 +71,12 @@ public struct SceneState: Sendable, Equatable {
     /// reaching 1 - 1/e of their brightness, as the haze's onset does, so that the narrow gaps of the
     /// eye's pattern and its outline stay dark. 0 is no onset.
     public var rayOnset: Float
+    /// The shimmer's depth, from 0 to 1: how far the rays' brightness varies with the angle about the
+    /// eye's centre, as a share of itself. Light is moved between rays rather than switched on and
+    /// off. 0 is no shimmer.
+    public var rayShimmer: Float
+    /// The shimmer's phase, in radians. Advancing it drifts the pattern round the eye's centre.
+    public var rayShimmerPhase: Float
     /// The sparks to draw, as `ParticleSystem.sparks()` gives them. The renderer draws no more than
     /// `ParticleSystem.hardCap` and ignores the rest.
     public var sparks: [Spark]
@@ -84,8 +90,9 @@ public struct SceneState: Sendable, Equatable {
     public static let restGlowColour = SIMD3<Float>(0.605, 0.574, 0.972)
 
     /// Without a halo or haze strength there is no glow, without a wobble, ring strength or bulge no
-    /// warp, without a ray strength no rays, and without sparks or a spark strength no sparks, so
-    /// callers that give only a scale and a colour draw the bare, undistorted eye.
+    /// warp, without a ray strength no rays, without a shimmer depth no shimmer, and without sparks or
+    /// a spark strength no sparks, so callers that give only a scale and a colour draw the bare,
+    /// undistorted eye.
     public init(
         eyeScale: Float,
         colour: SIMD3<Float>,
@@ -106,6 +113,8 @@ public struct SceneState: Sendable, Equatable {
         rayStrength: Float = 0,
         rayLength: Float = 0.3,
         rayOnset: Float = 0,
+        rayShimmer: Float = 0,
+        rayShimmerPhase: Float = 0,
         sparks: [Spark] = [],
         sparkStrength: Float = 0
     ) {
@@ -128,13 +137,16 @@ public struct SceneState: Sendable, Equatable {
         self.rayStrength = rayStrength
         self.rayLength = rayLength
         self.rayOnset = rayOnset
+        self.rayShimmer = rayShimmer
+        self.rayShimmerPhase = rayShimmerPhase
         self.sparks = sparks
         self.sparkStrength = sparkStrength
     }
 
-    /// The eye at rest, with the static soft glow of the rest pose, its rays at their minimum, and no
-    /// wobble, rings or bulge: the rest pose is undistorted. It has no sparks either, since the rest
-    /// pose has no particles; its spark strength is the one sparks are drawn at when there are some.
+    /// The eye at rest, with the static soft glow of the rest pose, its rays at their minimum and
+    /// without a shimmer, and no wobble, rings or bulge: the rest pose is undistorted. It has no sparks
+    /// either, since the rest pose has no particles; its spark strength is the one sparks are drawn at
+    /// when there are some.
     /// The colour is the artwork's #6644AA taken as Display P3 components, which is more vivid than
     /// the sRGB original; it is deliberately darker than the glow, so that the eye stands out as a
     /// wallpaper. The scale, the colours, the glow's strengths and lengths, the rays' strength, length

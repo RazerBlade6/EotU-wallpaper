@@ -31,7 +31,9 @@ private func distanceFromCentre(_ point: SIMD2<Float>) -> Double {
 
 @Test func withoutBassOrBeatsThereIsNoPulse() {
     var generator = SplitMix64(state: 0x9015_E001)
-    var director = Director()
+    var tuning = Tuning.defaults
+    tuning.emissionIdle = 0
+    var director = Director(tuning: tuning)
     let rest = Tuning.defaults.restScene
     for _ in 0 ..< 600 {
         director.update(features: features(level: Float(unit(&generator))), by: frame)
