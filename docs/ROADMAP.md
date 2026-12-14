@@ -61,7 +61,7 @@ Description: A music-reactive animated wallpaper for macOS that draws the Eye of
 - [ ] 3. Director
   - [x] 3.1. Loudness to flow speed, wobble, glow and ray length
   - [x] 3.2. Bass to bulge and breathing; beats to rings, flashes and bursts
-  - [ ] 3.3. Highs to particles and ray flicker; drama ceilings
+  - [x] 3.3. Highs to particles and ray flicker; drama ceilings
   - [ ] 3.4. Idle floors, the cross-fade around silence, and the rest pose
   - [ ] 3.5. Colour within the violet family
 - [ ] 4. Live wallpaper: tap, analyser, Director and renderer joined on every display, in sync

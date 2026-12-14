@@ -38,9 +38,10 @@ The particles' values, in `ParticleSettings` (M4.7) and baked in `Tuning.default
 | Reach | 2.1 scene units | not tunable, from the displays at M5.4 | Distance from the centre at which a spark dies, beyond the furthest corner of a 16:9 display | `ParticleSettings` |
 | Fade-out start | 0.75 of the reach | 0.2 to 1 | Distance from which a spark fades out, reaching 0 at the reach | `Tuning.defaults` |
 | Streak time | 0.03 s | 0 to 0.15 s | A spark is drawn as a streak as long as it travels in this time | `Tuning.defaults` |
+| Shimmer's lobes, shares and phase rates | 5 and 8 lobes, shares 0.6 and 0.4, phase rates 1 and -2 | not tunable | The pattern of the shimmer across the rays (the Director sets its depth and speed): whole numbers of lobes and phase rates so it closes round the circle and is continuous where the phase wraps, and shares that sum to 1 so it is never negative | `shimmerLobes`, `shimmerShares` and `shimmerPhaseRates`, shader constants in `Rays.metal` |
 | Smallest drawn size | 0.8 pixels | not tunable | A spark's size, the distance from its centre line at which its light falls to 1/e, is drawn no smaller than this, and the spark is dimmer by the same factor when widened | `sparkSmallestSigma`, shader constant in `Sparks.metal` |
 
-Since M5.1 the `SceneState` values and the particles' values (except the reach) are tuning values in `Tuning`, baked in `Tuning.defaults`; the ranges above are the sliders' ranges, from `Tuning.parameters`, and the eye's colour is tunable as three values, like the glow's. On 2026-12-14 the user decided that the shader constants (the rim radius, the hole mask factors, the light pass's `lightCoreShare` and `lightEmission`, and the wobble's shape constants) stay constants, and that any one can be promoted to a tuning value at M7.3 if the user wants to move it. The ring width (0.07, 0.02 to 0.25) and the bulge radius (0.3, 0.05 to 0.8) are tuning values too.
+Since M5.1 the `SceneState` values and the particles' values (except the reach) are tuning values in `Tuning`, baked in `Tuning.defaults`; the ranges above are the sliders' ranges, from `Tuning.parameters`, and the eye's colour is tunable as three values, like the glow's. On 2026-12-14 the user decided that the shader constants (the rim radius, the hole mask factors, the light pass's `lightCoreShare` and `lightEmission`, and the wobble's shape constants) stay constants, and that any one can be promoted to a tuning value at M7.3 if the user wants to move it. The shimmer's shape constants, added at M5.3.3, are shader constants on the same footing. The ring width (0.07, 0.02 to 0.25) and the bulge radius (0.3, 0.05 to 0.8) are tuning values too.
 
 The analysis values are tuning values as well, with their baked defaults, which are the defaults of the analysis configurations, and the slider ranges in `Tuning.parameters`. The window and hop sizes are not tuned.
 
@@ -90,6 +91,25 @@ The Director's pulse values (M5.3.2), in the "Pulse" group of `Tuning`:
 | `flashDecay` | 0.15 s | 0.03 to 1 s | Time constant with which a flash fades |
 | `burstCount` | 40 | 0 to 300 | Sparks fired at once by a full-strength beat, scaled by the beat's strength |
 
+The Director's highs values (M5.3.3), in the "Highs" group of `Tuning`:
+
+| Value | Default | Range | Meaning |
+|---|---|---|---|
+| `highCurve` | 2 | 0.5 to 4 | The power the highs are raised to before they drive the sparks and the shimmer; 1 is a straight line |
+| `emissionIdle` | 3 | 0 to 40 | Sparks a second emitted with no highs; at the idle flow a spark takes about 20 s to leave, so roughly 60 drift outward in silence |
+| `emissionGain` | 60 | 0 to 400 | Sparks a second that full highs add to the emission |
+| `sparkGain` | 0.8 | 0 to 3 | The share of the rest spark strength that full highs add to the sparks' strength |
+| `shimmerRate` | 4 | 0 to 20 | How fast the rays' shimmer drifts, in radians of phase for each scene unit of flow |
+| `shimmerIdle` | 0.1 | 0 to 1 | The depth of the shimmer across the rays with no highs |
+| `shimmerGain` | 0.5 | 0 to 1 | What full highs add to the shimmer's depth; the depth is held to 1 |
+
+The Director's drama ceilings (M5.3.3), in the "Drama ceilings" group of `Tuning`:
+
+| Value | Default | Range | Meaning |
+|---|---|---|---|
+| `dramaWarp` | 2.5 | 1 to 4 | The factor that full drama multiplies the wobble gain, the bulge gain and a ring's launch strength by; 1 is no rise |
+| `dramaExpansion` | 2 | 1 to 4 | The factor that full drama multiplies the breath gain and the ray length gain by; 1 is no rise |
+
 ## Changes
 
 All were asked on 2026-12-14, after M4.4, and all were done at once: T1 to T3 in commit 8347909, T4 and T5 in commit 0b50416 after the user had looked at T1 to T3 on screen. Status: T2 and T3 accepted by the user ("The Glow around the spokes, and the colour of the glow, now look fine"); T1 superseded by T4; T4 and T5 looked at on screen and accepted for now ("This looks good for now, subject to nothing changing my opinion once all the effects are in", 2026-12-14), to be looked at again once all the effects are in.
@@ -115,6 +135,7 @@ Why all were Now: each changes what the shader computes (a mask, a second fallof
 - T4 and T5 are to be looked at again once all the effects are in.
 - The Loudness values above (M5.3.1) were chosen without seeing them, because the Director is not joined to the app until M5.4; they are starting points, to be tuned by the user at M7.3.
 - The Pulse values above (M5.3.2) were also chosen without seeing them, for the same reason, and are to be tuned by the user at M7.3. One limit: the renderer holds a ring's push to half the ring width (0.035 at the default width of 0.07), so the top of the `ringStrength` range only takes effect with wider rings.
+- The Highs and Drama ceilings values above (M5.3.3) were also chosen without seeing them, for the same reason, and are to be tuned by the user at M7.3. One limit: at full drama a full-strength ring's push would be 0.05, which the renderer holds at 0.035 with the default ring width, so rings reach their limit at about half drama.
 - An open question from M4.1, still unanswered by the user: whether to move the eye-centre constant from (946, 858) to the measured centre of the hole, (944.5, 859.5). It would shift the black centre's mask and the haze's rim by the same amount.
 
 ## Reference image
