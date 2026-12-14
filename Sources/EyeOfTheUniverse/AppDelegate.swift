@@ -19,6 +19,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var tuningPanel: TuningPanelController?
     private var windowManager: WallpaperWindowManager?
     private var visibility: VisibilityMonitor?
+    /// Reads the power source and Low Power Mode, and with `--stats` prints their changes.
+    private(set) var powerMonitor: PowerMonitor?
     private var deferredListen: DeferredStart?
     private var distanceField: DistanceFieldLoader?
     private var previewWindow: NSWindow?
@@ -116,6 +118,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 )
             }
         }
+
+        // Only reports for now: pausing on battery comes with the playback controller at M6.3.
+        let power = PowerMonitor(printsStats: printsStats)
+        power.start()
+        powerMonitor = power
 
         if arguments.contains("--window") {
             // One ordinary window instead of the desktop windows, and nothing to watch for visibility.
