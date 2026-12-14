@@ -55,12 +55,26 @@ public struct Director: Sendable, Equatable {
     /// The tuning values the scene is made from. Whatever is set, the value kept is the clamped one,
     /// so every value the Director reads is in range. A new tuning takes effect at the next
     /// `update(features:by:)` with a positive step; setting it does not change `scene`, though the
-    /// sparks' settings change at once.
+    /// sparks' settings change at once. The sparks keep `sparkReach` as their reach.
     public var tuning: Tuning {
         didSet {
             tuning = tuning.clamped()
             restScene = tuning.restScene
-            particles.settings = tuning.particleSettings
+            particles.settings = Self.particleSettings(for: tuning, reach: sparkReach)
+        }
+    }
+
+    /// The distance from the centre, in scene units, at which sparks die; at first the default of
+    /// `ParticleSettings`. The app sets it from the connected displays. It takes effect at once, for
+    /// the sparks already alive too, and survives a change of `tuning`. A value that is not finite or
+    /// not above 0 is ignored, and the old value kept.
+    public var sparkReach: Float = ParticleSettings().reach {
+        didSet {
+            guard sparkReach.isFinite, sparkReach > 0 else {
+                sparkReach = oldValue
+                return
+            }
+            particles.settings.reach = sparkReach
         }
     }
 
@@ -132,7 +146,11 @@ public struct Director: Sendable, Equatable {
         wake = atRest ? 0 : 1
         flowSpeed = tuning.flowIdle
         emissionRate = tuning.emissionIdle
-        particles = ParticleSystem(seed: seed, settings: tuning.particleSettings)
+        // `sparkReach` starts at the default reach.
+        particles = ParticleSystem(
+            seed: seed,
+            settings: Self.particleSettings(for: tuning, reach: ParticleSettings().reach)
+        )
         // Every property must be set before `makeScene` can be called; the rest pose stands in.
         scene = restScene
         if !atRest {
@@ -283,6 +301,13 @@ public struct Director: Sendable, Equatable {
         scene.ringStrengths = rest.ringStrengths + (live.ringStrengths - rest.ringStrengths) * w
         scene.sparkStrength = live.sparkStrength * w
         return scene
+    }
+
+    /// The sparks' settings of `tuning`, with `reach` as their reach.
+    private static func particleSettings(for tuning: Tuning, reach: Float) -> ParticleSettings {
+        var settings = tuning.particleSettings
+        settings.reach = reach
+        return settings
     }
 
     /// `value` widened to `Double` and held between 0 and 1; a value that is not finite counts as 0.

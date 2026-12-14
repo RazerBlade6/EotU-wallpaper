@@ -19,7 +19,7 @@ final class MetalView: NSView {
 
     let displayID: CGDirectDisplayID
     private let renderer: Renderer
-    private let scene: @MainActor () -> SceneState
+    private let scene: @MainActor (Double) -> SceneState
     private let printsStats: Bool
 
     private var displayLink: CADisplayLink?
@@ -51,11 +51,12 @@ final class MetalView: NSView {
     /// Whether the display link is paused, or `nil` when there is none. For tests.
     var isDisplayLinkPaused: Bool? { displayLink?.isPaused }
 
-    /// `scene` is read once per frame. `printsStats` turns on the once-a-second line on standard output.
+    /// `scene` is read once per frame, with the display link's target timestamp of the frame being
+    /// drawn, in seconds. `printsStats` turns on the once-a-second line on standard output.
     init(
         displayID: CGDirectDisplayID,
         renderer: Renderer,
-        scene: @escaping @MainActor () -> SceneState,
+        scene: @escaping @MainActor (Double) -> SceneState,
         printsStats: Bool = false
     ) {
         self.displayID = displayID
@@ -179,7 +180,7 @@ final class MetalView: NSView {
 
         guard let drawable = metalLayer.nextDrawable() else { return }
         do {
-            let commandBuffer = try renderer.encodeFrame(scene: scene(), into: drawable.texture)
+            let commandBuffer = try renderer.encodeFrame(scene: scene(timestamp), into: drawable.texture)
             commandBuffer.present(drawable)
             commandBuffer.commit()
             framesDrawn += 1

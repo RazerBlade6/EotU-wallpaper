@@ -2,7 +2,6 @@ import AppKit
 import EyeCore
 import EyeRender
 import Metal
-import QuartzCore
 import os
 
 @MainActor
@@ -11,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var statusMenu: StatusMenu?
     private var listening: ListeningController?
+    private var sceneDriver: SceneDriver?
     private var windowManager: WallpaperWindowManager?
     private var visibility: VisibilityMonitor?
     private var deferredListen: DeferredStart?
@@ -66,18 +66,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             loader.start()
             distanceField = loader
         }
-        let scene = Self.makeScene(demo: arguments.contains("--demo"))
+        // One scene for every display, moved on by whichever view draws next, which reads the audio
+        // as it does so.
+        let driver = SceneDriver(printsStats: printsStats) { [weak listening] in
+            listening?.readFeatures() ?? .silent
+        }
+        driver.sparkReach = Self.sparkReach(covering: WallpaperWindowManager.currentDisplays())
+        sceneDriver = driver
         // Without a renderer the windows are plain black.
         var makeContentView: WallpaperWindowManager.ContentViewFactory?
         if let renderer {
             makeContentView = { display in
-                MetalView(displayID: display, renderer: renderer, scene: scene, printsStats: printsStats)
+                MetalView(
+                    displayID: display,
+                    renderer: renderer,
+                    scene: { timestamp in driver.scene(at: timestamp) },
+                    printsStats: printsStats
+                )
             }
         }
 
         if arguments.contains("--window") {
             // One ordinary window instead of the desktop windows, and nothing to watch for visibility.
-            // The display ID only labels the stats lines and logs.
+            // The display ID only labels the stats lines and logs. The sparks' reach is the one set
+            // above, from the displays at launch.
             showPreviewWindow(contentView: makeContentView?(CGMainDisplayID()))
         } else {
             startWallpaper(
@@ -132,7 +144,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             suspends: suspends,
             printsStats: printsStats
         )
-        manager.onWindowsChanged = { [weak visibility] in visibility?.refresh() }
+        // The windows follow the displays, and the sparks' reach follows them too.
+        manager.onWindowsChanged = { [weak visibility, weak self] in
+            visibility?.refresh()
+            self?.sceneDriver?.sparkReach = Self.sparkReach(covering: WallpaperWindowManager.currentDisplays())
+        }
         manager.start()
         windowManager = manager
         visibility.observe()
@@ -169,18 +185,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } ?? false
     }
 
-    /// The scene every view draws, read once per frame. Hand-set for now, the rest pose; from M5 the
-    /// Director advances it with the music. `--demo` is a development flag that draws `DemoScene`
-    /// with `DemoAnimation`'s particles instead, timed from launch, so that the warp and the sparks
-    /// can be seen moving before then. Every display reads the one animation, each frame at nearly
-    /// the same time, so the later readers find the particles all but where the first left them.
-    private static func makeScene(demo: Bool) -> @MainActor () -> SceneState {
-        guard demo else {
-            return { SceneState.rest }
-        }
-        let launch = CACurrentMediaTime()
-        let animation = DemoAnimation()
-        return { animation.scene(at: CACurrentMediaTime() - launch) }
+    /// The sparks' reach that takes them past the furthest corner of every display of `displays`,
+    /// from the displays' frames.
+    private static func sparkReach(covering displays: [CGDirectDisplayID: CGRect]) -> Float {
+        ParticleSettings.reach(
+            coveringDisplaySizes: displays.values.map { SIMD2(Double($0.width), Double($0.height)) }
+        )
     }
 
     /// One renderer shared by every view, with its pipeline built for the drawable. `nil`, so the

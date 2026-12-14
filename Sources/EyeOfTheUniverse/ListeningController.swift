@@ -27,8 +27,6 @@ final class ListeningController {
     static let retryDelay = 1.0
     /// How long between tries once the quick retry has failed too, or the first start did.
     static let longRetryDelay = 30.0
-    /// How often the analysis is read while listening.
-    static let drainInterval = 1.0 / 60
 
     /// Something that happened to the audio system or the Mac. The three PLAN 4.7 triggers and
     /// the controller's own two rebuild the tap; the rest are only printed, to show in trials what
@@ -134,15 +132,13 @@ final class ListeningController {
 
     /// Reads the tap's ring into the analysis.
     let feed: AudioFeed
-    /// The latest read; silent while not listening.
+    /// The latest read, by `readFeatures()`; silent while not listening.
     private(set) var features: AudioFeatures = .silent
 
     /// From `start()` until `stop()`, whether or not the tap is running.
     private var wantsListening = false
     /// Drives `printReading()` and `checkWatchdog()`.
     private var timer: Timer?
-    /// Drives `drain()`. Temporary, until the frame loop takes over at M5.4.
-    private var drainTimer: Timer?
     /// The tap could not be started and is being retried.
     private var tapFailed = false
     private var watchdog = TapWatchdog()
@@ -186,7 +182,6 @@ final class ListeningController {
 
     isolated deinit {
         timer?.invalidate()
-        drainTimer?.invalidate()
         for observer in workspaceObservers {
             observer.center.removeObserver(observer.token)
         }
@@ -217,14 +212,9 @@ final class ListeningController {
         tapFailed = false
         watchdog = TapWatchdog()
 
-        // Both timers run whether or not the tap starts: draining lets the features fall while it
-        // is down, and the watchdog has to be checked with or without stats.
-        let drainTimer = Timer(timeInterval: Self.drainInterval, repeats: true) { [weak self] _ in
-            // Scheduled on the main run loop, so this runs on the main thread.
-            MainActor.assumeIsolated { self?.drain() }
-        }
-        RunLoop.main.add(drainTimer, forMode: .common)
-        self.drainTimer = drainTimer
+        // The timer runs whether or not the tap starts: the watchdog has to be checked with or
+        // without stats. The features are read by the frame loop through `readFeatures()`, which
+        // also reads while the tap is down, so that they fall.
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             // Scheduled on the main run loop, so this runs on the main thread.
             MainActor.assumeIsolated {
@@ -288,16 +278,20 @@ final class ListeningController {
         strongestBeat = 0
     }
 
-    /// Reads what the tap has delivered into the analysis. Called by the 60 Hz timer while listening.
-    /// Also while the tap is down: the feed then gets no samples and feeds itself silence, so the
-    /// features fall instead of freezing.
-    func drain() {
-        guard wantsListening else { return }
+    /// Reads what the tap has delivered into the analysis, keeps the result in `features` and
+    /// returns it. Called by the frame loop, once for each step the scene moves on by. While
+    /// listening it reads also while the tap is down: the feed then gets no samples and feeds itself
+    /// silence, so the features fall instead of freezing. While not listening it returns silence and
+    /// changes nothing.
+    @discardableResult
+    func readFeatures() -> AudioFeatures {
+        guard wantsListening else { return .silent }
         features = feed.read(at: now())
         if features.beat > 0 {
             beatCount += 1
             strongestBeat = max(strongestBeat, features.beat)
         }
+        return features
     }
 
     /// Ticks the watchdog with what the tap heard since the last check. Called by the
@@ -439,14 +433,12 @@ final class ListeningController {
         generation += 1
     }
 
-    /// Listening has stopped: no more readings, draining or watchdog checks, and the features go
-    /// back to silent.
+    /// Listening has stopped: no more readings or watchdog checks, the features are no longer read,
+    /// and they go back to silent.
     private func stopReadings() {
         timer?.invalidate()
         timer = nil
         baseline = nil
-        drainTimer?.invalidate()
-        drainTimer = nil
         features = .silent
         beatCount = 0
         strongestBeat = 0

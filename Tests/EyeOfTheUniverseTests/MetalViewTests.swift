@@ -12,7 +12,7 @@ import Testing
 private func makeView() throws -> (MetalView, Renderer) {
     let device = try #require(MTLCreateSystemDefaultDevice())
     let renderer = try Renderer(device: device)
-    return (MetalView(displayID: 7, renderer: renderer, scene: { .rest }), renderer)
+    return (MetalView(displayID: 7, renderer: renderer, scene: { _ in .rest }), renderer)
 }
 
 @MainActor

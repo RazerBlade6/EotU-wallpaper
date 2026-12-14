@@ -277,3 +277,44 @@ private func length(_ v: SIMD2<Float>) -> Float {
     #expect(system.count == 10)
     #expect(system.sparks().count == 10)
 }
+
+// MARK: - The reach from the displays
+
+/// The reach that covers one display whose longer side is `aspect` times its shorter.
+private func expectedReach(aspect: Double) -> Float {
+    Float((1 + aspect * aspect).squareRoot() * 1.03)
+}
+
+@Test func theReachCoversTheFurthestCornerOfADisplay() {
+    #expect(ParticleSettings.reachMargin == 1.03)
+    let cases: [(SIMD2<Double>, Double)] = [
+        (SIMD2(1728, 1117), 1728.0 / 1117),
+        (SIMD2(1920, 1080), 1920.0 / 1080),
+        (SIMD2(3440, 1440), 3440.0 / 1440),
+        (SIMD2(1080, 1920), 1920.0 / 1080),
+    ]
+    for (size, aspect) in cases {
+        let reach = ParticleSettings.reach(coveringDisplaySizes: [size])
+        #expect(abs(reach - expectedReach(aspect: aspect)) <= 1e-6, "\(size): \(reach)")
+    }
+}
+
+@Test func theReachOfSeveralDisplaysIsTheLargest() {
+    let sizes: [SIMD2<Double>] = [SIMD2(1920, 1080), SIMD2(3440, 1440), SIMD2(1728, 1117)]
+    let reach = ParticleSettings.reach(coveringDisplaySizes: sizes)
+    #expect(abs(reach - expectedReach(aspect: 3440.0 / 1440)) <= 1e-6)
+}
+
+@Test func withNoValidDisplayTheReachIsTheDefault() {
+    #expect(ParticleSettings.reach(coveringDisplaySizes: []) == ParticleSettings().reach)
+    let invalid: [SIMD2<Double>] = [
+        SIMD2(0, 1080), SIMD2(1920, 0), SIMD2(-1920, 1080), SIMD2(1920, -1080),
+        SIMD2(.nan, 1080), SIMD2(1920, .nan), SIMD2(.infinity, 1080), SIMD2(1920, .infinity),
+    ]
+    #expect(ParticleSettings.reach(coveringDisplaySizes: invalid) == ParticleSettings().reach)
+}
+
+@Test func theReachOfASixteenByNineDisplayIsAboutTheDefault() {
+    let reach = ParticleSettings.reach(coveringDisplaySizes: [SIMD2(1920, 1080)])
+    #expect(abs(reach - ParticleSettings().reach) <= 0.01)
+}

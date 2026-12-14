@@ -1,0 +1,77 @@
+import EyeCore
+import Foundation
+
+/// Holds the one scene every display draws and moves it on with the music: each view asks it for
+/// the scene at its frame's timestamp, and the audio features are read only when the scene moves on.
+/// With `--stats` it prints the scene's state about once a second.
+@MainActor
+final class SceneDriver {
+    /// Where stats lines go; standard output in the app.
+    typealias Output = ListeningController.Output
+    /// Reads the latest audio features. Called once for each step the scene moves on by.
+    typealias FeatureReader = @MainActor () -> AudioFeatures
+
+    /// The scene and the Director that makes it.
+    private(set) var live: LiveScene
+    private let readFeatures: FeatureReader
+    private let printsStats: Bool
+    private let output: Output
+    /// The timestamp of the last stats line, or of the first frame before there is one.
+    private var lastStatsTimestamp: Double?
+
+    /// `readFeatures` is called once for each step the scene moves on by. `printsStats` turns on the
+    /// once-a-second line, written to `output`.
+    init(
+        live: LiveScene = LiveScene(),
+        printsStats: Bool = false,
+        output: @escaping Output = ListeningController.writeToStandardOutput,
+        readFeatures: @escaping FeatureReader
+    ) {
+        self.live = live
+        self.printsStats = printsStats
+        self.output = output
+        self.readFeatures = readFeatures
+    }
+
+    /// The distance from the centre, in scene units, at which sparks die: the Director's.
+    var sparkReach: Float {
+        get { live.director.sparkReach }
+        set { live.director.sparkReach = newValue }
+    }
+
+    /// The scene at `timestamp`, in seconds: the live scene moved on to it, which reads the features
+    /// only if it moves on. Prints the stats line if one is due.
+    func scene(at timestamp: Double) -> SceneState {
+        let readFeatures = readFeatures
+        let scene = live.advance(to: timestamp) { readFeatures() }
+        printStatsIfDue(at: timestamp)
+        return scene
+    }
+
+    // MARK: - Stats
+
+    /// Prints the line when a second or more has passed since the last one, by the timestamps given;
+    /// the first timestamp only starts the count.
+    private func printStatsIfDue(at timestamp: Double) {
+        guard printsStats, timestamp.isFinite else { return }
+        guard let last = lastStatsTimestamp else {
+            lastStatsTimestamp = timestamp
+            return
+        }
+        guard timestamp - last >= 1 else { return }
+        lastStatsTimestamp = timestamp
+
+        let director = live.director
+        output(Self.statsLine(
+            swell: director.swell,
+            flowSpeed: director.flowSpeed,
+            sparks: director.scene.sparks.count,
+            wake: director.wake
+        ))
+    }
+
+    nonisolated static func statsLine(swell: Double, flowSpeed: Double, sparks: Int, wake: Double) -> String {
+        let values = String(format: "swell %.2f, flow %.2f", swell, flowSpeed)
+        return "scene: \(values), \(sparks) sparks, " + String(format: "wake %.2f", wake)
+    }
+}

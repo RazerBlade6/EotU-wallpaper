@@ -18,8 +18,9 @@ public struct ParticleSettings: Sendable, Equatable {
     /// The distance a spark travels, in scene units, over which it fades in, so it never appears at
     /// full brightness from nothing.
     public var fadeInDistance: Float
-    /// The distance from the centre, in scene units, at which a spark dies: beyond the furthest corner
-    /// of a 16:9 display, so sparks leave the screen before they go.
+    /// The distance from the centre, in scene units, at which a spark dies, so that sparks leave the
+    /// screen before they go. The default is beyond the furthest corner of a 16:9 display; the app
+    /// sets it from the connected displays, with `reach(coveringDisplaySizes:)`.
     public var reach: Float
     /// The share of `reach` at which a spark starts to fade out, so that it has faded away by the time
     /// it dies.
@@ -48,6 +49,31 @@ public struct ParticleSettings: Sendable, Equatable {
         self.reach = reach
         self.fadeOutStart = fadeOutStart
         self.streakTime = streakTime
+    }
+
+    /// How far beyond the furthest corner of a display the sparks reach, as a multiple of that
+    /// corner's distance.
+    public static let reachMargin: Float = 1.03
+
+    /// The reach that takes the sparks past the furthest corner of every display of `sizes`, each a
+    /// width and a height in any one unit.
+    ///
+    /// The scene's unit is half the display's shorter side and the eye is at its centre, so the
+    /// furthest corner is `sqrt(1 + a * a)` scene units away, with `a` the longer side over the
+    /// shorter. The result is the furthest of these times `reachMargin`. A size whose components are
+    /// not both finite and above 0 is left out; with none left, the result is the default reach.
+    public static func reach(coveringDisplaySizes sizes: [SIMD2<Double>]) -> Float {
+        var furthest: Double?
+        for size in sizes {
+            guard size.x.isFinite, size.y.isFinite, size.x > 0, size.y > 0 else { continue }
+            let aspect = max(size.x, size.y) / min(size.x, size.y)
+            let corner = (1 + aspect * aspect).squareRoot()
+            furthest = max(furthest ?? corner, corner)
+        }
+        guard let furthest else {
+            return ParticleSettings().reach
+        }
+        return Float(furthest * Double(reachMargin))
     }
 }
 

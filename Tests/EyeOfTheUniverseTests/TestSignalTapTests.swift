@@ -211,7 +211,7 @@ private final class ListeningHarness {
         for _ in 0 ..< steps {
             time += step
             tap.pump()
-            controller.drain()
+            controller.readFeatures()
             if controller.features.beat > 0 {
                 beats += 1
             }

@@ -385,7 +385,7 @@ private func tone(count: Int) -> [Float] {
         let piece = samples[start ..< min(start + 512, samples.count)]
         _ = piece.withUnsafeBufferPointer { harness.tap.ring.write($0) }
         harness.time += 512.0 / 48000
-        harness.controller.drain()
+        harness.controller.readFeatures()
         start += 512
     }
     #expect(harness.controller.features.level > 0)
@@ -400,7 +400,7 @@ private func tone(count: Int) -> [Float] {
 
     for _ in 0 ..< 120 {
         harness.time += 1.0 / 60
-        harness.controller.drain()
+        harness.controller.readFeatures()
     }
     #expect(harness.controller.features.isSilent)
 }

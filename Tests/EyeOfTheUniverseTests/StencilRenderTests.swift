@@ -325,7 +325,7 @@ private func checkBlackCentre(width: Int, height: Int) throws {
     try rendered.frame.dumpIfRequested(as: "m4.4-3600x2338.png")
 }
 
-/// The eye at rest, glow and all but without its rays, with the demo's wobble at fixed phases.
+/// The eye at rest, glow and all but without its rays, with a wobble at fixed phases.
 private let restWithAWobble: SceneState = {
     var scene = restWithoutRays
     scene.wobbleStrength = 0.012
@@ -463,15 +463,6 @@ private func checkBulgingEye(width: Int, height: Int) throws -> StencilFrame {
     #expect(notBlackStill >= 1, "without the bulge, all \(inReach) pixels within 1.1 hole radii are black")
 }
 
-/// The demo scene three seconds in, wobble, rings and bulge together, for looking at by eye. Rendered
-/// only when frames are being dumped, and not compared with the reference.
-@MainActor
-@Test func dumpTheDemoScene() throws {
-    guard let path = ProcessInfo.processInfo.environment[RenderedFrame.dumpVariable], !path.isEmpty else { return }
-    let rendered = try renderStencil(DemoScene.scene(at: 3.0), width: 1600, height: 1000)
-    try rendered.frame.dumpIfRequested(as: "m4.5-demo-1600x1000.png")
-}
-
 // MARK: - Rays
 
 /// The largest differences between the rendered and the reference brightness, over the pixels the
@@ -564,18 +555,36 @@ private let restWithSparks: SceneState = {
     #expect(notBlackInHole == 0, "\(notBlackInHole) of \(inHole) pixels in the hole are not black")
 }
 
-/// The demo animation's last scene after six seconds of frames at 60 a second, for looking at by eye.
-/// Rendered only when frames are being dumped, and not compared with the reference.
-@MainActor
-@Test func dumpTheSparks() throws {
-    guard let path = ProcessInfo.processInfo.environment[RenderedFrame.dumpVariable], !path.isEmpty else { return }
-    let animation = DemoAnimation()
-    var scene = SceneState.rest
+// MARK: - The live scene
+
+/// The last scene of a `LiveScene` advanced at 60 frames a second for six seconds, with `features`
+/// giving the features of each frame by its index.
+private func liveScene(_ features: (Int) -> AudioFeatures) -> SceneState {
+    var live = LiveScene()
     for frame in 0 ... 360 {
-        scene = animation.scene(at: Double(frame) / 60)
+        live.advance(to: Double(frame) / 60) { features(frame) }
+    }
+    return live.scene
+}
+
+/// The live scene after six seconds of lively music with a beat on every thirtieth frame, and after
+/// six seconds of silence, for looking at by eye. Rendered only when frames are being dumped, and not
+/// compared with the reference.
+@MainActor
+@Test func dumpTheLiveScene() throws {
+    guard let path = ProcessInfo.processInfo.environment[RenderedFrame.dumpVariable], !path.isEmpty else { return }
+    let live = liveScene { frame in
+        AudioFeatures(
+            level: 0.8, bass: 0.7, mid: 0.5, high: 0.6,
+            beat: frame % 30 == 0 ? 1 : 0, drama: 0.5, isSilent: false
+        )
     }
     for (width, height) in [(1600, 1000), (3600, 2338)] {
-        let rendered = try renderStencil(scene, width: width, height: height)
-        try rendered.frame.dumpIfRequested(as: "m4.7-sparks-\(width)x\(height).png")
+        let rendered = try renderStencil(live, width: width, height: height)
+        try rendered.frame.dumpIfRequested(as: "m5.4-live-\(width)x\(height).png")
     }
+
+    let idle = liveScene { _ in .silent }
+    let rendered = try renderStencil(idle, width: 1600, height: 1000)
+    try rendered.frame.dumpIfRequested(as: "m5.4-idle-1600x1000.png")
 }

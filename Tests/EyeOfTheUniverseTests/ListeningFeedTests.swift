@@ -48,7 +48,7 @@ private final class Harness {
             let piece = samples[start ..< min(start + 512, samples.count)]
             _ = piece.withUnsafeBufferPointer { tap.ring.write($0) }
             time += 512.0 / 48000
-            controller.drain()
+            controller.readFeatures()
             afterDrain(piece)
             start += 512
         }
@@ -97,7 +97,7 @@ private func tone(from start: Int = 0, count: Int) -> [Float] {
 @Test func featuresAreSilentWhileNotListening() {
     let harness = Harness()
     _ = tone(count: 512).withUnsafeBufferPointer { harness.tap.ring.write($0) }
-    harness.controller.drain()
+    harness.controller.readFeatures()
     #expect(harness.controller.features == .silent)
 
     harness.controller.start()
@@ -158,4 +158,28 @@ private func tone(from start: Int = 0, count: Int) -> [Float] {
     #expect(harness.controller.features != .silent)
     #expect(!harness.controller.features.isSilent)
     #expect(harness.lines.isEmpty)
+}
+
+@MainActor
+@Test func readingTheFeaturesWhileNotListeningGivesSilenceAndChangesNothing() {
+    let harness = Harness()
+    _ = tone(count: 4096).withUnsafeBufferPointer { harness.tap.ring.write($0) }
+    harness.time += 1
+    #expect(harness.controller.readFeatures() == .silent)
+    #expect(harness.controller.features == .silent)
+    #expect(harness.tap.ring.availableToRead == 4096)
+
+    harness.controller.start()
+    harness.play(tone(count: 48000))
+    _ = tone(from: 48000, count: 512).withUnsafeBufferPointer { harness.tap.ring.write($0) }
+    harness.time += 512.0 / 48000
+    let read = harness.controller.readFeatures()
+    #expect(read == harness.controller.features)
+    #expect(!read.isSilent)
+
+    harness.controller.stop()
+    _ = tone(count: 4096).withUnsafeBufferPointer { harness.tap.ring.write($0) }
+    harness.time += 1
+    #expect(harness.controller.readFeatures() == .silent)
+    #expect(harness.controller.features == .silent)
 }
