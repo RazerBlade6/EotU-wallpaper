@@ -111,6 +111,17 @@ The Director's drama ceilings (M5.3.3), in the "Drama ceilings" group of `Tuning
 | `dramaWarp` | 2.5 | 1 to 4 | The factor that full drama multiplies the wobble gain, the bulge gain and a ring's launch strength by; 1 is no rise |
 | `dramaExpansion` | 2 | 1 to 4 | The factor that full drama multiplies the breath gain and the ray length gain by; 1 is no rise |
 
+The Director's colour values (M5.3.5), in the "Colour" group of `Tuning`:
+
+| Value | Default | Range | Meaning |
+|---|---|---|---|
+| `hueRange` | 15 degrees | 0 to 30 degrees | The furthest the hue of the eye and of the glow moves either side of its own |
+| `hueGain` | 2 | 0 to 6 | How strongly the balance of the highs against the bass moves the hue: the hue reaches the end of its range when this times the smoothed balance reaches 1 |
+| `hueSmoothing` | 2 s | 0 to 10 s | Time constant with which the balance of the highs against the bass is smoothed; 0 follows it at once |
+| `eyeBrightnessGain` | 0.25 | 0 to 1 | The share of the eye's brightness that a full swell adds; the brightness is held to 1 |
+| `eyeSaturationGain` | 0.2 | 0 to 1 | The share of the eye's saturation that a full swell adds; the saturation is held to 1 |
+| `flashPale` | 0.6 | 0 to 0.9 | The share of the glow's saturation that a full flash removes; it stops short of 1, so a flash is pale and never white; labelled "Flash paleness" |
+
 The Director's idle and rest values (M5.3.4), in the "Idle and rest" group of `Tuning`:
 
 | Value | Default | Range | Meaning |
@@ -145,6 +156,7 @@ Why all were Now: each changes what the shader computes (a mask, a second fallof
 - The Pulse values above (M5.3.2) were also chosen without seeing them, for the same reason, and are to be tuned by the user at M7.3. One limit: the renderer holds a ring's push to half the ring width (0.035 at the default width of 0.07), so the top of the `ringStrength` range only takes effect with wider rings.
 - The Highs and Drama ceilings values above (M5.3.3) were also chosen without seeing them, for the same reason, and are to be tuned by the user at M7.3. One limit: at full drama a full-strength ring's push would be 0.05, which the renderer holds at 0.035 with the default ring width, so rings reach their limit at about half drama.
 - The Loudness swell's fall and the Idle and rest values above (M5.3.4) were also chosen without seeing them, for the same reason, and are to be tuned by the user at M7.3. No new idle motion was added at M5.3.4; if idle looks too still at M5.4, a slow idle breath of the eye's size and glow is the candidate.
+- The Colour values above (M5.3.5) were also chosen without seeing them, for the same reason, and are to be tuned by the user at M7.3. If the glow looks too blue on bass at M5.4 (a full swing towards bass takes it to about 230 degrees, periwinkle), the hue range is to be lowered.
 - An open question from M4.1, still unanswered by the user: whether to move the eye-centre constant from (946, 858) to the measured centre of the hole, (944.5, 859.5). It would shift the black centre's mask and the haze's rim by the same amount.
 
 ## Reference image
