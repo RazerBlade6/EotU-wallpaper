@@ -175,6 +175,24 @@ public struct Tuning: Sendable, Equatable {
     /// What the breath gain and the ray length gain are multiplied by at full drama. 1 is no change.
     public var dramaExpansion: Double = 2
 
+    // MARK: Colour
+
+    /// The furthest the hue of the eye and of the glow moves either side of its own, in degrees.
+    public var hueRange: Double = 15
+    /// How strongly the balance of the highs against the bass moves the hue: the hue reaches the end
+    /// of its range when this times the smoothed balance reaches 1.
+    public var hueGain: Double = 2
+    /// The time constant, in seconds, with which the balance of the highs against the bass is
+    /// smoothed. 0 is none.
+    public var hueSmoothing: Double = 2
+    /// The share of the eye's brightness that a full swell adds. The brightness is held to 1.
+    public var eyeBrightnessGain: Double = 0.25
+    /// The share of the eye's saturation that a full swell adds. The saturation is held to 1.
+    public var eyeSaturationGain: Double = 0.2
+    /// The share of the glow's saturation that a full flash removes. It stops short of 1, so a flash
+    /// is pale and never white.
+    public var flashPale: Double = 0.6
+
     // MARK: Idle and rest
 
     /// How long the scene takes to settle to the rest pose, in seconds.

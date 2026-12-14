@@ -1,6 +1,7 @@
 /// The groups the tuning panel shows the parameters in, in the order it shows them.
 public enum TuningGroup: String, Sendable, CaseIterable {
-    case eye, glow, rays, sparks, warp, loudness, pulse, highs, ceilings, rest, bands, normalisation, beats, drama
+    case eye, glow, rays, sparks, warp, loudness, pulse, highs, ceilings, colour, rest, bands, normalisation, beats,
+        drama
 
     /// The group's heading in the tuning panel.
     public var title: String {
@@ -14,6 +15,7 @@ public enum TuningGroup: String, Sendable, CaseIterable {
         case .pulse: "Pulse"
         case .highs: "Highs"
         case .ceilings: "Drama ceilings"
+        case .colour: "Colour"
         case .rest: "Idle and rest"
         case .bands: "Bands"
         case .normalisation: "Normalisation"
@@ -139,6 +141,14 @@ extension Tuning {
         // Drama ceilings
         TuningParameter("dramaWarp", "Warp at full drama", .ceilings, 1 ... 4, \.dramaWarp),
         TuningParameter("dramaExpansion", "Expansion at full drama", .ceilings, 1 ... 4, \.dramaExpansion),
+
+        // Colour
+        TuningParameter("hueRange", "Hue range", unit: "°", .colour, 0 ... 30, \.hueRange),
+        TuningParameter("hueGain", "Hue gain", .colour, 0 ... 6, \.hueGain),
+        TuningParameter("hueSmoothing", "Hue smoothing", unit: "s", .colour, 0 ... 10, \.hueSmoothing),
+        TuningParameter("eyeBrightnessGain", "Eye brightness gain", .colour, 0 ... 1, \.eyeBrightnessGain),
+        TuningParameter("eyeSaturationGain", "Eye saturation gain", .colour, 0 ... 1, \.eyeSaturationGain),
+        TuningParameter("flashPale", "Flash paleness", .colour, 0 ... 0.9, \.flashPale),
 
         // Idle and rest
         TuningParameter("restEaseOut", "Ease to rest", unit: "s", .rest, 0.1 ... 5, \.restEaseOut),

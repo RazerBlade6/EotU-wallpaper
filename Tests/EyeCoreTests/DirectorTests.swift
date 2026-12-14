@@ -45,13 +45,15 @@ private func withLoudnessAndHighsUndone(_ scene: SceneState, rest: SceneState) -
 }
 
 /// `scene` with every field the Director drives put back to those of `rest`: the ones the loudness
-/// and the highs drive, and the bulge, the eye's size and the rings.
+/// and the highs drive, and the bulge, the eye's size, the rings and the two colours.
 private func withEverythingDrivenUndone(_ scene: SceneState, rest: SceneState) -> SceneState {
     var scene = withLoudnessAndHighsUndone(scene, rest: rest)
     scene.bulge = rest.bulge
     scene.eyeScale = rest.eyeScale
     scene.ringRadii = rest.ringRadii
     scene.ringStrengths = rest.ringStrengths
+    scene.colour = rest.colour
+    scene.glowColour = rest.glowColour
     return scene
 }
 
@@ -313,6 +315,15 @@ private func phases(_ scene: SceneState) -> [Double] {
             #expect(scene.rayShimmerPhase.isFinite)
             #expect(scene.rayShimmerPhase >= 0)
             #expect(Double(scene.rayShimmerPhase) < turn)
+
+            #expect(director.tone.isFinite)
+            #expect((-1 ... 1).contains(director.tone))
+            for i in 0 ..< 3 {
+                #expect(scene.colour[i].isFinite)
+                #expect((0 ... 1).contains(scene.colour[i]))
+                #expect(scene.glowColour[i].isFinite)
+                #expect((0 ... 1).contains(scene.glowColour[i]))
+            }
 
             #expect(scene.sparks.count <= ParticleSystem.hardCap)
             // One check for all the sparks, so that a few thousand of them do not make a few

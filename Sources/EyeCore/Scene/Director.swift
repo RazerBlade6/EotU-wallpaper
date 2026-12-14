@@ -24,6 +24,13 @@ import Foundation
 /// on the expansion, which multiplies the breath gain and the ray length gain. It raises nothing
 /// else.
 ///
+/// The colours stay within the violet family. The hue of the eye and of the glow turns together, by
+/// at most the hue range either side, with the smoothed balance of the highs against the bass, the
+/// tone: towards blue for bass and towards magenta for highs. The eye's brightness and saturation
+/// follow the swell, so that the eye itself does not flicker with each hit. A flash pales the glow's
+/// colour, and with it the rays' and the sparks', towards lavender and never to white. In silence
+/// both colours are the tuning's.
+///
 /// The wobble's and the shimmer's speeds are integrated through `Phase`, so a change of loudness
 /// changes how fast they move without making them jump.
 ///
@@ -70,6 +77,9 @@ public struct Director: Sendable, Equatable {
     public private(set) var breath: Double
     /// The flash, from 0 to 1: the strongest recent beat, fading with the flash decay.
     public private(set) var flash: Double
+    /// The tone: the smoothed balance of the highs against the bass, from -1, all bass, to 1, all
+    /// highs. It is 0 in silence.
+    public private(set) var tone: Double
 
     /// Whether the scene is to rest. While it is true the scene eases to the rest pose; while it is
     /// false it eases back to the live values. Setting it does not change `scene` until the next
@@ -103,7 +113,7 @@ public struct Director: Sendable, Equatable {
     /// The sparks.
     private var particles: ParticleSystem
 
-    /// A Director in silence: no swell, breath or flash, the idle flow and emission, the wobble's
+    /// A Director in silence: no swell, breath, flash or tone, the idle flow and emission, the wobble's
     /// layers and the shimmer at 0, no rings and no sparks yet, and the scene the rest pose of
     /// `tuning` with the idle wobble and the idle shimmer. `seed` seeds the random values of the
     /// sparks.
@@ -118,6 +128,7 @@ public struct Director: Sendable, Equatable {
         swell = 0
         breath = 0
         flash = 0
+        tone = 0
         wake = atRest ? 0 : 1
         flowSpeed = tuning.flowIdle
         emissionRate = tuning.emissionIdle
@@ -209,6 +220,15 @@ public struct Director: Sendable, Equatable {
         // Highs.
         let sparkle = pow(high, tuning.highCurve)
 
+        // Tone: the balance of the highs against the bass, as read and not raised to their curves.
+        let balance = high - bass
+        if tuning.hueSmoothing > 0 {
+            tone += (balance - tone) * (1 - exp(-step / tuning.hueSmoothing))
+        } else {
+            tone = balance
+        }
+        tone = min(max(tone, -1), 1)
+
         // Sparks: a burst on each beat, and a steady stream from the highs.
         if beat > 0 {
             particles.burst(Int((tuning.burstCount * beat).rounded()))
@@ -223,12 +243,13 @@ public struct Director: Sendable, Equatable {
         scene = wake < 1 ? blendedTowardsRest(live) : live
     }
 
-    /// Puts the Director at rest: no swell, breath or flash, no rings or sparks, the idle flow and
-    /// emission, and the scene exactly the rest pose. The phases are left where they are.
+    /// Puts the Director at rest: no swell, breath, flash or tone, no rings or sparks, the idle flow
+    /// and emission, and the scene exactly the rest pose. The phases are left where they are.
     private mutating func settleAtRest() {
         swell = 0
         breath = 0
         flash = 0
+        tone = 0
         for index in rings.indices {
             rings[index] = nil
         }
@@ -238,10 +259,11 @@ public struct Director: Sendable, Equatable {
         scene = restScene
     }
 
-    /// `live` blended towards the rest pose by a smoothstep of `wake`: the eye's size, the glow, the
-    /// wobble's strength, the bulge, the rays' length and shimmer and the rings' strengths move from
-    /// the rest pose's towards the live values, and the sparks' strength from nothing, so that the
-    /// sparks are invisible by the time they are removed. Every other field is the live scene's.
+    /// `live` blended towards the rest pose by a smoothstep of `wake`: the eye's size and colour, the
+    /// glow and its colour, the wobble's strength, the bulge, the rays' length and shimmer and the
+    /// rings' strengths move from the rest pose's towards the live values, each colour component by
+    /// component, and the sparks' strength from nothing, so that the sparks are invisible by the time
+    /// they are removed. Every other field is the live scene's.
     private func blendedTowardsRest(_ live: SceneState) -> SceneState {
         let w = Float(wake * wake * (3 - 2 * wake))
         let rest = restScene
@@ -250,6 +272,8 @@ public struct Director: Sendable, Equatable {
         }
         var scene = live
         scene.eyeScale = blend(rest.eyeScale, live.eyeScale)
+        scene.colour = rest.colour + (live.colour - rest.colour) * w
+        scene.glowColour = rest.glowColour + (live.glowColour - rest.glowColour) * w
         scene.haloStrength = blend(rest.haloStrength, live.haloStrength)
         scene.hazeStrength = blend(rest.hazeStrength, live.hazeStrength)
         scene.wobbleStrength = blend(rest.wobbleStrength, live.wobbleStrength)
@@ -305,10 +329,10 @@ public struct Director: Sendable, Equatable {
     }
 
     /// The rest pose with the wobble, the glow, the rays' length and shimmer, the bulge, the eye's
-    /// size, the rings and the sparks set for the loudness `loud`, the bass `thump` and the highs
-    /// `sparkle`, each raised to its curve and from 0 to 1, the drama's ceilings `warpCeiling` and
-    /// `expansionCeiling`, each 1 or more, and the current swell, phases, breath, flash, rings and
-    /// sparks.
+    /// size, the rings, the sparks and the two colours set for the loudness `loud`, the bass `thump`
+    /// and the highs `sparkle`, each raised to its curve and from 0 to 1, the drama's ceilings
+    /// `warpCeiling` and `expansionCeiling`, each 1 or more, and the current swell, phases, breath,
+    /// flash, tone, rings and sparks.
     private func makeScene(
         loud: Double,
         thump: Double,
@@ -337,6 +361,22 @@ public struct Director: Sendable, Equatable {
         }
         scene.sparks = particles.sparks()
         scene.sparkStrength = Float(tuning.sparkStrength * (1 + tuning.sparkGain * sparkle))
+
+        // Colour: both hues turn with the tone; the eye brightens and saturates with the swell, and a
+        // flash pales the glow. In silence both are the rest pose's, bit for bit.
+        let hueShift = tuning.hueRange * min(max(tuning.hueGain * tone, -1), 1)
+        let eye = SIMD3(tuning.eyeRed, tuning.eyeGreen, tuning.eyeBlue).shifted(
+            hueBy: hueShift,
+            saturationBy: 1 + tuning.eyeSaturationGain * swell,
+            brightnessBy: 1 + tuning.eyeBrightnessGain * swell
+        )
+        let glow = SIMD3(tuning.glowRed, tuning.glowGreen, tuning.glowBlue).shifted(
+            hueBy: hueShift,
+            saturationBy: 1 - tuning.flashPale * flash,
+            brightnessBy: 1
+        )
+        scene.colour = SIMD3(Float(eye.x), Float(eye.y), Float(eye.z))
+        scene.glowColour = SIMD3(Float(glow.x), Float(glow.y), Float(glow.z))
         return scene
     }
 }
