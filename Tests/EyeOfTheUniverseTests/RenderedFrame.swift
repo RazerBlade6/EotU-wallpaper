@@ -45,10 +45,15 @@ struct RenderedFrame {
         )
     }
 
-    /// The eye's coverage of pixel (x, y) when it is drawn in `colour`, measured from the blue
+    /// The brightness of pixel (x, y), k, when the eye is drawn in `colour`, measured from the blue
     /// channel: the channel decoded to linear light, over the colour's own blue in linear light.
-    func coverage(x: Int, y: Int, of colour: SIMD3<Float>) -> Double {
+    func brightness(x: Int, y: Int, of colour: SIMD3<Float>) -> Double {
         Double(SceneUniforms.decode(Float(self[x, y].blue) / 1023)) / Double(SceneUniforms.decode(colour.z))
+    }
+
+    /// The eye's coverage of pixel (x, y) when it is drawn in `colour` without a glow: its brightness.
+    func coverage(x: Int, y: Int, of colour: SIMD3<Float>) -> Double {
+        brightness(x: x, y: y, of: colour)
     }
 
     /// Renders `scene` into a new `width` x `height` texture and reads it back.

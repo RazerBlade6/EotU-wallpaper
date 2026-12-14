@@ -5,7 +5,8 @@ import Metal
 /// The scene's uniforms, as every pass reads them. The layout must match `SceneUniforms` in
 /// `Scene.metal`: `resolution` at offset 0, `artCentre` at 8, `artSize` at 16 (`SIMD2<Float>`, like
 /// `float2`, is 8-byte aligned), `pixelsPerUnit` at 24, `unitsPerSourcePixel` at 28, `edgeSamples`
-/// at 32 and `colour` at 48 (`SIMD4<Float>`, like `float4`, is 16-byte aligned), 64 bytes in all.
+/// at 32, `ditherStep` at 36, `glowStrength` at 40, `glowRadius` at 44 and `colour` at 48
+/// (`SIMD4<Float>`, like `float4`, is 16-byte aligned), 64 bytes in all.
 public struct SceneUniforms: Equatable, Sendable {
     /// The drawable's size in pixels.
     public var resolution: SIMD2<Float>
@@ -20,6 +21,13 @@ public struct SceneUniforms: Equatable, Sendable {
     /// How many taps across and down the edge's coverage is supersampled with, from
     /// `edgeSamples(pixelsPerSourcePixel:)`.
     public var edgeSamples: UInt32
+    /// One code value of the target, from `Renderer.ditherStep(for:)`: the size of the dither added
+    /// to the encoded colour. 0 is no dither.
+    public var ditherStep: Float
+    /// The glow's brightness at the eye's edge, as a fraction of the eye's own; never negative.
+    public var glowStrength: Float
+    /// The distance over which the glow's wide part falls to 1/e, in source pixels.
+    public var glowRadius: Float
     /// The eye's colour in linear light, red, green and blue; the fourth value is unused.
     public var colour: SIMD4<Float>
 
@@ -30,6 +38,9 @@ public struct SceneUniforms: Equatable, Sendable {
         pixelsPerUnit: Float,
         unitsPerSourcePixel: Float,
         edgeSamples: UInt32,
+        ditherStep: Float,
+        glowStrength: Float,
+        glowRadius: Float,
         colour: SIMD4<Float>
     ) {
         self.resolution = resolution
@@ -38,17 +49,21 @@ public struct SceneUniforms: Equatable, Sendable {
         self.pixelsPerUnit = pixelsPerUnit
         self.unitsPerSourcePixel = unitsPerSourcePixel
         self.edgeSamples = edgeSamples
+        self.ditherStep = ditherStep
+        self.glowStrength = glowStrength
+        self.glowRadius = glowRadius
         self.colour = colour
     }
 
     /// The uniforms for drawing `scene` from a field laid out as `geometry`, on a target of `width` x
-    /// `height` pixels.
+    /// `height` pixels, dithered by `ditherStep`.
     ///
     /// One scene unit is half the target's shorter side, and the eye's radius in source pixels is
     /// `scene.eyeScale` scene units, so every display shows the eye at the same relative size. The
     /// scene's colour is gamma-encoded; the uniforms carry it in linear light, where the composite
-    /// pass blends.
-    public init(scene: SceneState, geometry: ArtGeometry, width: Int, height: Int) {
+    /// pass blends. The glow's radius is carried in source pixels, the unit the distance field is
+    /// read in; a radius of zero or less is taken as a tiny one, so the shader never divides by zero.
+    public init(scene: SceneState, geometry: ArtGeometry, width: Int, height: Int, ditherStep: Float = 0) {
         let pixelsPerUnit = 0.5 * Float(min(width, height))
         let unitsPerSourcePixel = scene.eyeScale / geometry.radius
         self.init(
@@ -58,6 +73,9 @@ public struct SceneUniforms: Equatable, Sendable {
             pixelsPerUnit: pixelsPerUnit,
             unitsPerSourcePixel: unitsPerSourcePixel,
             edgeSamples: Self.edgeSamples(pixelsPerSourcePixel: pixelsPerUnit * unitsPerSourcePixel),
+            ditherStep: ditherStep,
+            glowStrength: max(scene.glowStrength, 0),
+            glowRadius: max(scene.glowRadius, 1e-6) / unitsPerSourcePixel,
             colour: SIMD4(
                 Self.decode(scene.colour.x),
                 Self.decode(scene.colour.y),
@@ -84,6 +102,20 @@ public struct SceneUniforms: Equatable, Sendable {
     /// P3 uses the same transfer function as sRGB.
     public static func decode(_ encoded: Float) -> Float {
         encoded <= 0.04045 ? encoded / 12.92 : pow((encoded + 0.055) / 1.055, 2.4)
+    }
+
+    /// A channel encoded from linear light with the sRGB transfer function, the inverse of `decode`,
+    /// as `encode_colour` in `Scene.metal` does it.
+    public static func encode(_ linear: Float) -> Float {
+        linear <= 0.0031308 ? 12.92 * linear : 1.055 * pow(linear, 1 / 2.4) - 0.055
+    }
+
+    /// The soft shoulder on brightness, as `shoulder` in `Scene.metal` applies it to the largest of
+    /// a colour's channels: the identity up to a knee of 0.8, then a curve that leaves it with the
+    /// same slope and approaches 1 without passing it. The shader scales all three channels by the
+    /// ratio this gives the largest, so a colour keeps its hue as it brightens.
+    public static func shoulder(_ value: Float) -> Float {
+        value <= 0.8 ? value : 0.8 + 0.2 * (1 - exp(-(value - 0.8) / 0.2))
     }
 }
 
@@ -116,7 +148,8 @@ public enum RendererError: Error, CustomStringConvertible {
     }
 }
 
-/// Draws the scene: one composite pass into the target, reading the eye's distance field.
+/// Draws the scene: one composite pass into the target, reading the eye's distance field for the eye
+/// and its glow.
 ///
 /// One instance serves every display: pipelines are cached per pixel format, and the field and its
 /// sampler are shared. The field is made in the background and arrives after the renderer; until it
@@ -143,8 +176,9 @@ public final class Renderer {
         guard let queue = device.makeCommandQueue() else {
             throw RendererError.noCommandQueue
         }
-        // Linear filtering places the edge between texels. Clamping repeats the field's border
-        // beyond the artwork, which is empty, rather than wrapping the opposite edge round.
+        // Linear filtering places the edge between texels. The shader reads no further out than the
+        // outermost texels' centres and adds the distance beyond them itself; clamping makes sure
+        // the filter never wraps the opposite edge round.
         let samplerDescriptor = MTLSamplerDescriptor()
         samplerDescriptor.minFilter = .linear
         samplerDescriptor.magFilter = .linear
@@ -181,6 +215,21 @@ public final class Renderer {
             )
         }
         distanceField = texture
+    }
+
+    /// One code value of a target in `pixelFormat`, the size of the dither the composite pass adds
+    /// to the encoded colour: half a step either way breaks a smooth gradient's bands up without
+    /// moving an exact code value. Formats with more steps than that, such as half floats, are
+    /// not dithered.
+    public nonisolated static func ditherStep(for pixelFormat: MTLPixelFormat) -> Float {
+        switch pixelFormat {
+        case .bgr10a2Unorm, .rgb10a2Unorm:
+            1 / 1023
+        case .bgra8Unorm, .rgba8Unorm:
+            1 / 255
+        default:
+            0
+        }
     }
 
     /// Builds the pipeline for `pixelFormat`, or returns the cached one.
@@ -240,7 +289,8 @@ public final class Renderer {
                 scene: scene,
                 geometry: geometry,
                 width: texture.width,
-                height: texture.height
+                height: texture.height,
+                ditherStep: Self.ditherStep(for: texture.pixelFormat)
             )
             encoder.setRenderPipelineState(pipeline)
             encoder.setFragmentBytes(&uniforms, length: MemoryLayout<SceneUniforms>.stride, index: 0)

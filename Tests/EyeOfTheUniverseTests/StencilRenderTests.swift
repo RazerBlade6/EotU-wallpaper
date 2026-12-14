@@ -16,6 +16,13 @@ private let stencil = Result<Stencil, any Error> {
     return Stencil(mask: mask, field: DistanceField(mask: mask))
 }
 
+/// The eye at rest without its glow, so that every pixel's brightness is the eye's coverage alone.
+private let restWithoutGlow: SceneState = {
+    var scene = SceneState.rest
+    scene.glowStrength = 0
+    return scene
+}()
+
 /// The real stencil drawn through the real pipeline, with what the checks need beside it.
 private struct StencilFrame {
     let frame: RenderedFrame
@@ -33,6 +40,10 @@ private struct StencilFrame {
         frame.coverage(x: x, y: y, of: scene.colour)
     }
 
+    func brightness(x: Int, y: Int) -> Double {
+        frame.brightness(x: x, y: y, of: scene.colour)
+    }
+
     /// The largest difference between any pixel's coverage and the reference's.
     func worstDifferenceFromTheReference() -> Double {
         let reference = ReferenceCoverage(field: field, uniforms: uniforms)
@@ -44,11 +55,29 @@ private struct StencilFrame {
         }
         return worst
     }
+
+    /// The largest differences between any pixel's brightness and the reference's: over the pixels
+    /// the reference has no coverage of at all, and over the rest.
+    func worstBrightnessDifferences(from reference: ReferenceCoverage) -> (uncovered: Double, covered: Double) {
+        var uncovered = 0.0
+        var covered = 0.0
+        for y in 0 ..< height {
+            for x in 0 ..< width {
+                let difference = abs(brightness(x: x, y: y) - reference.brightness(x: x, y: y))
+                if reference[x, y] == 0 {
+                    uncovered = max(uncovered, difference)
+                } else {
+                    covered = max(covered, difference)
+                }
+            }
+        }
+        return (uncovered, covered)
+    }
 }
 
 /// Renders `scene` from the real stencil at `width` x `height`.
 @MainActor
-private func renderStencil(_ scene: SceneState = .rest, width: Int, height: Int) throws -> StencilFrame {
+private func renderStencil(_ scene: SceneState, width: Int, height: Int) throws -> StencilFrame {
     let stencil = try stencil.get()
     let device = try #require(MTLCreateSystemDefaultDevice())
     let renderer = try Renderer(device: device)
@@ -62,13 +91,13 @@ private func renderStencil(_ scene: SceneState = .rest, width: Int, height: Int)
     )
 }
 
-/// Renders the eye at rest and checks every pixel against the reference, its area and its hole.
+/// Renders the eye at rest without its glow and checks every pixel against the reference, its area
+/// and its hole.
 @MainActor
 @discardableResult
 private func checkRestingEye(width: Int, height: Int, edgeSamples: UInt32) throws -> StencilFrame {
     let stencil = try stencil.get()
-    let rendered = try renderStencil(width: width, height: height)
-    try rendered.frame.dumpIfRequested(as: "m4.3-\(width)x\(height).png")
+    let rendered = try renderStencil(restWithoutGlow, width: width, height: height)
     #expect(rendered.uniforms.edgeSamples == edgeSamples)
 
     // Every pixel as the reference has it.
@@ -151,7 +180,7 @@ private func checkRestingEye(width: Int, height: Int, edgeSamples: UInt32) throw
         var pixelsPerUnit: Double
     }
     func extents(width: Int, height: Int) throws -> Extents {
-        let rendered = try renderStencil(width: width, height: height)
+        let rendered = try renderStencil(restWithoutGlow, width: width, height: height)
         var low = SIMD2(Int.max, Int.max)
         var high = SIMD2(Int.min, Int.min)
         for y in 0 ..< height {
@@ -189,11 +218,48 @@ private func checkRestingEye(width: Int, height: Int, edgeSamples: UInt32) throw
     }
 }
 
+/// Renders the eye at rest, glow and all, and checks every pixel's brightness against the reference.
+@MainActor
+@discardableResult
+private func checkGlowingEye(width: Int, height: Int) throws -> (rendered: StencilFrame, reference: ReferenceCoverage) {
+    let rendered = try renderStencil(.rest, width: width, height: height)
+    try rendered.frame.dumpIfRequested(as: "m4.4-\(width)x\(height).png")
+    #expect(rendered.uniforms.glowStrength == 0.22)
+    let reference = ReferenceCoverage(field: rendered.field, uniforms: rendered.uniforms)
+    let worst = rendered.worstBrightnessDifferences(from: reference)
+    #expect(worst.uncovered <= 0.005, "off the reference by up to \(worst.uncovered) where it has no coverage")
+    #expect(worst.covered <= 0.03, "off the reference by up to \(worst.covered) elsewhere")
+    return (rendered, reference)
+}
+
+@MainActor
+@Test func glowingEyeOnALandscapeTarget() throws {
+    try checkGlowingEye(width: 720, height: 450)
+}
+
+@MainActor
+@Test func glowingEyeOnALargeTarget() throws {
+    let (rendered, reference) = try checkGlowingEye(width: 1600, height: 1000)
+
+    // The target's centre is in the hole, which the glow reaches.
+    let centre = rendered.frame[800, 500]
+    let k = rendered.brightness(x: 800, y: 500)
+    let expected = reference.brightness(x: 800, y: 500)
+    #expect(!centre.isBlack, "the hole's centre is black")
+    #expect(abs(k - expected) <= 0.005, "the hole's centre: k \(k) against \(expected)")
+
+    // The corners are far enough from the eye for the glow to have died away.
+    for (x, y) in [(0, 0), (1599, 0), (0, 999), (1599, 999)] {
+        let corner = rendered.brightness(x: x, y: y)
+        #expect(corner < 0.002, "(\(x), \(y)): k \(corner)")
+    }
+}
+
 /// The built-in display's drawable size, for looking at by eye. Rendered only when frames are being
 /// dumped, and not compared with the reference.
 @MainActor
 @Test func dumpAtTheBuiltInDisplaysSize() throws {
     guard let path = ProcessInfo.processInfo.environment[RenderedFrame.dumpVariable], !path.isEmpty else { return }
-    let rendered = try renderStencil(width: 3600, height: 2338)
-    try rendered.frame.dumpIfRequested(as: "m4.3-3600x2338.png")
+    let rendered = try renderStencil(.rest, width: 3600, height: 2338)
+    try rendered.frame.dumpIfRequested(as: "m4.4-3600x2338.png")
 }
