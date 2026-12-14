@@ -18,6 +18,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     static let startAtLoginTitle = "Start at Login"
     static let startAtLoginNeedsApprovalTitle = "Start at Login (Needs Approval…)"
     static let startAtLoginHintTitle = "Move the app to the Applications folder to use this"
+    static let saveStillTitle = "Save Still Image…"
 
     let menu: NSMenu
     /// Says why the app paused itself, or that it cannot hear audio; hidden when neither holds.
@@ -26,6 +27,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     let audioAccessItem: NSMenuItem
     /// Opens the tuning panel, through `onShowTuning`. Shown only while Option is held.
     let tuningItem: NSMenuItem
+    /// Saves a still of the rest pose per display, through `onSaveStill`. Shown only while Option is
+    /// held, and enabled only while `canSaveStill` says so.
+    let saveStillItem: NSMenuItem
     /// The app's version, never enabled. Shown only while Option is held.
     let versionItem: NSMenuItem
     /// Divides the Option-only items from Quit, and is hidden with them.
@@ -38,6 +42,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     /// Called when the tuning item is chosen.
     var onShowTuning: (@MainActor () -> Void)?
+    /// Called when the Save Still Image item is chosen.
+    var onSaveStill: (@MainActor () -> Void)?
+    /// Whether a still can be saved now; asked each time the menu opens.
+    var canSaveStill: @MainActor () -> Bool = { false }
     /// Called when the Audio Access item is chosen.
     var onOpenAudioAccess: (@MainActor () -> Void)?
     /// Whether listening has raised its "can't hear audio" condition; asked each time the menu opens.
@@ -60,6 +68,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         menu = NSMenu()
         statusLineItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         tuningItem = NSMenuItem(title: "Tuning…", action: #selector(showTuning(_:)), keyEquivalent: "")
+        saveStillItem = NSMenuItem(title: Self.saveStillTitle, action: #selector(saveStill(_:)), keyEquivalent: "")
         versionItem = NSMenuItem(title: versionTitle, action: nil, keyEquivalent: "")
         optionSeparatorItem = .separator()
         playbackItem = NSMenuItem(title: "", action: #selector(togglePlayback(_:)), keyEquivalent: "")
@@ -74,16 +83,18 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
         menu.delegate = self
         // Each item's enabled state is set by hand: the status line, the hint and the version
-        // never act, Start at Login is disabled by `updateStartAtLoginItems()`, and every other
-        // item keeps the default, enabled.
+        // never act, Start at Login is disabled by `updateStartAtLoginItems()`, Save Still Image
+        // follows `canSaveStill`, and every other item keeps the default, enabled.
         menu.autoenablesItems = false
         tuningItem.target = self
+        saveStillItem.target = self
         playbackItem.target = self
         startAtLoginItem.target = self
         audioAccessItem.target = self
         statusLineItem.isEnabled = false
         startAtLoginHintItem.isEnabled = false
         versionItem.isEnabled = false
+        saveStillItem.isEnabled = canSaveStill()
         updatePlaybackItems()
         updateStartAtLoginItems()
         setOptionItemsShown(false)
@@ -94,8 +105,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         menu.addItem(startAtLoginHintItem)
         menu.addItem(audioAccessItem)
         menu.addItem(.separator())
-        // The Option-only items: Save Still Image… (M6.6) and Copy Diagnostics (M6.7) join them.
+        // The Option-only items: Copy Diagnostics (M6.7) joins them.
         menu.addItem(tuningItem)
+        menu.addItem(saveStillItem)
         menu.addItem(versionItem)
         menu.addItem(optionSeparatorItem)
         // No target: the action goes up the responder chain to the application.
@@ -160,6 +172,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         onShowTuning?()
     }
 
+    @objc func saveStill(_ sender: Any?) {
+        onSaveStill?()
+    }
+
     @objc func togglePlayback(_ sender: Any?) {
         if playback.isPaused {
             playback.resume()
@@ -181,15 +197,17 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     /// Power can pause and resume the wallpaper without the menu, listening raises and clears its
     /// condition by itself, and the login item can be changed in System Settings, so all three are
     /// checked each time the menu opens. So is the Option key: the hidden items are shown when the
-    /// icon is clicked with Option held, and do not follow the key while the menu is open.
+    /// icon is clicked with Option held, and do not follow the key while the menu is open. So is
+    /// whether a still can be saved, which waits for the distance field and for a save under way.
     func menuNeedsUpdate(_ menu: NSMenu) {
         updatePlaybackItems()
         updateStartAtLoginItems()
+        saveStillItem.isEnabled = canSaveStill()
         setOptionItemsShown(isOptionDown())
     }
 
     private func setOptionItemsShown(_ shown: Bool) {
-        for item in [tuningItem, versionItem, optionSeparatorItem] {
+        for item in [tuningItem, saveStillItem, versionItem, optionSeparatorItem] {
             item.isHidden = !shown
         }
     }

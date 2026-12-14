@@ -24,6 +24,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Runs and pauses the wallpaper: the scene's rest, the views' drawing and listening.
     private(set) var playback: PlaybackController?
     private var distanceField: DistanceFieldLoader?
+    /// Saves the stills of the rest pose that the menu's Save Still Image item asks for.
+    private var stillExporter: StillExporter?
     private var previewWindow: NSWindow?
     private var previewCloseObserver: (any NSObjectProtocol)?
 
@@ -148,6 +150,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         driver.sparkReach = Self.sparkReach(covering: WallpaperWindowManager.currentDisplays())
         driver.onSettled = { [weak playback] in playback?.sceneSettled() }
         sceneDriver = driver
+        // The stills are of the rest pose for the tuning in use. Without a renderer, or until the
+        // distance field arrives, the menu item is disabled.
+        let exporter = StillExporter(
+            renderer: renderer,
+            collaborators: StillExporter.Collaborators(
+                displays: StillExporter.screenDisplays,
+                restScene: { [weak driver] in driver?.tuning.restScene ?? Tuning.defaults.restScene },
+                chooseFolder: StillExporter.chooseFolderInPanel,
+                write: StillExporter.writeAtomically,
+                reveal: StillExporter.revealInFinder,
+                showFailure: StillExporter.showFailureAlert,
+                runInBackground: StillExporter.runOnGlobalQueue,
+                runOnMain: StillExporter.runOnMainQueue,
+                now: { ProcessInfo.processInfo.systemUptime }
+            ),
+            printsStats: printsStats
+        )
+        menu.onSaveStill = { [weak exporter] in exporter?.save() }
+        menu.canSaveStill = { [weak exporter] in exporter?.canSave ?? false }
+        stillExporter = exporter
         // Without a renderer the windows are plain black. A view made while paused (a display
         // plugged in) starts paused, and shows the still before its link stops.
         var makeContentView: WallpaperWindowManager.ContentViewFactory?

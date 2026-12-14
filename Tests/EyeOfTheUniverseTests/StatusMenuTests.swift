@@ -45,7 +45,7 @@ private func makeStatusMenu(playback: PlaybackController = makePlayback()) -> St
 @Test func statusMenuHasPauseStartAtLoginAudioAccessAndQuit() throws {
     let statusMenu = makeStatusMenu()
     let menu = statusMenu.menu
-    #expect(menu.items.count == 11)
+    #expect(menu.items.count == 12)
     #expect(menu.items[0] === statusMenu.statusLineItem)
 
     let playback = menu.items[1]
@@ -60,9 +60,10 @@ private func makeStatusMenu(playback: PlaybackController = makePlayback()) -> St
     #expect(menu.items[5] === statusMenu.audioAccessItem)
     #expect(menu.items[6].isSeparatorItem)
     #expect(menu.items[7] === statusMenu.tuningItem)
-    #expect(menu.items[8] === statusMenu.versionItem)
-    #expect(menu.items[9] === statusMenu.optionSeparatorItem)
-    #expect(menu.items[9].isSeparatorItem)
+    #expect(menu.items[8] === statusMenu.saveStillItem)
+    #expect(menu.items[9] === statusMenu.versionItem)
+    #expect(menu.items[10] === statusMenu.optionSeparatorItem)
+    #expect(menu.items[10].isSeparatorItem)
 
     let quit = try #require(menu.items.last)
     #expect(quit.title == "Quit Eye of the Universe")
@@ -97,7 +98,7 @@ private func shownTitles(_ statusMenu: StatusMenu) -> [String] {
     let plain = ["Pause", "-", "Start at Login", "Audio Access…", "-", "Quit Eye of the Universe"]
     let withOption = [
         "Pause", "-", "Start at Login", "Audio Access…", "-",
-        "Tuning…", "Version 1.2.3 (45)", "-", "Quit Eye of the Universe",
+        "Tuning…", "Save Still Image…", "Version 1.2.3 (45)", "-", "Quit Eye of the Universe",
     ]
 
     // Before the menu has ever opened they are hidden, whatever the key.
@@ -134,6 +135,68 @@ private func shownTitles(_ statusMenu: StatusMenu) -> [String] {
     #expect(StatusMenu.versionTitle(shortVersion: "0.1.0", build: "") == "Version 0.1.0")
     #expect(StatusMenu.versionTitle(shortVersion: nil, build: "1") == "Version unknown")
     #expect(StatusMenu.versionTitle(shortVersion: "", build: "1") == "Version unknown")
+}
+
+@MainActor
+@Test func theSaveStillItemFollowsTuningAndSavesThroughOnSaveStill() throws {
+    let statusMenu = makeStatusMenu()
+    let item = statusMenu.saveStillItem
+    #expect(StatusMenu.saveStillTitle == "Save Still Image…")
+    #expect(item.title == "Save Still Image…")
+    #expect(item.target === statusMenu)
+    #expect(item.action == #selector(StatusMenu.saveStill(_:)))
+    #expect(item.keyEquivalent == "")
+    // Directly after Tuning and before the version.
+    let index = try #require(statusMenu.menu.items.firstIndex { $0 === item })
+    #expect(statusMenu.menu.items[index - 1] === statusMenu.tuningItem)
+    #expect(statusMenu.menu.items[index + 1] === statusMenu.versionItem)
+
+    // Option-only, like Tuning.
+    var option = false
+    statusMenu.isOptionDown = { option }
+    #expect(item.isHidden)
+    statusMenu.menuNeedsUpdate(statusMenu.menu)
+    #expect(item.isHidden)
+    option = true
+    statusMenu.menuNeedsUpdate(statusMenu.menu)
+    #expect(!item.isHidden)
+    option = false
+    statusMenu.menuNeedsUpdate(statusMenu.menu)
+    #expect(item.isHidden)
+
+    var calls = 0
+    statusMenu.onSaveStill = { calls += 1 }
+    let target = try #require(item.target as? NSObject)
+    let action = try #require(item.action)
+    _ = target.perform(action, with: item)
+    #expect(calls == 1)
+}
+
+@MainActor
+@Test func theSaveStillItemIsEnabledAsCanSaveStillSaysEachTimeTheMenuOpens() {
+    let statusMenu = makeStatusMenu()
+    let item = statusMenu.saveStillItem
+    // Disabled until the app says otherwise.
+    #expect(!item.isEnabled)
+    statusMenu.menuNeedsUpdate(statusMenu.menu)
+    #expect(!item.isEnabled)
+
+    var canSave = true
+    statusMenu.canSaveStill = { canSave }
+    // The answer changes nothing until the menu opens.
+    #expect(!item.isEnabled)
+    statusMenu.isOptionDown = { true }
+    statusMenu.menu.update()
+    statusMenu.menuNeedsUpdate(statusMenu.menu)
+    #expect(item.isEnabled)
+
+    canSave = false
+    statusMenu.menuNeedsUpdate(statusMenu.menu)
+    #expect(!item.isEnabled)
+
+    canSave = true
+    statusMenu.menuNeedsUpdate(statusMenu.menu)
+    #expect(item.isEnabled)
 }
 
 @MainActor
@@ -506,6 +569,8 @@ private let unavailableLook = StartAtLoginLook(title: "Start at Login", checked:
         #expect(!statusMenu.statusLineItem.isEnabled)
         #expect(statusMenu.tuningItem.isEnabled)
         #expect(!statusMenu.versionItem.isEnabled)
+        // Save Still Image follows `canSaveStill`, false unless the app sets it.
+        #expect(!statusMenu.saveStillItem.isEnabled)
         #expect(statusMenu.startAtLoginItem.isEnabled == isEligibleLocation)
         #expect(!statusMenu.startAtLoginHintItem.isEnabled)
 
