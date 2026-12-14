@@ -45,18 +45,20 @@ private func makeStatusMenu(playback: PlaybackController = makePlayback()) -> St
 @Test func statusMenuHasPauseStartAtLoginAndQuit() throws {
     let statusMenu = makeStatusMenu()
     let menu = statusMenu.menu
-    #expect(menu.items.count == 7)
+    #expect(menu.items.count == 8)
+    #expect(menu.items[0] === statusMenu.statusLineItem)
+    #expect(menu.items[1] === statusMenu.tuningItem)
 
-    let playback = try #require(menu.items.dropFirst().first)
+    let playback = menu.items[2]
     #expect(playback === statusMenu.playbackItem)
     #expect(playback.title == "Pause")
     #expect(playback.action == #selector(StatusMenu.togglePlayback(_:)))
     #expect(playback.target === statusMenu)
 
-    #expect(menu.items[2].isSeparatorItem)
-    #expect(menu.items[3] === statusMenu.startAtLoginItem)
-    #expect(menu.items[4] === statusMenu.startAtLoginHintItem)
-    #expect(menu.items[5].isSeparatorItem)
+    #expect(menu.items[3].isSeparatorItem)
+    #expect(menu.items[4] === statusMenu.startAtLoginItem)
+    #expect(menu.items[5] === statusMenu.startAtLoginHintItem)
+    #expect(menu.items[6].isSeparatorItem)
 
     let quit = try #require(menu.items.last)
     #expect(quit.title == "Quit Eye of the Universe")
@@ -66,9 +68,10 @@ private func makeStatusMenu(playback: PlaybackController = makePlayback()) -> St
 }
 
 @MainActor
-@Test func theTuningItemComesFirst() throws {
+@Test func theTuningItemIsTheFirstShownWhileRunning() throws {
     let statusMenu = makeStatusMenu()
-    let tuning = try #require(statusMenu.menu.items.first)
+    // The status line is above it, and hidden while running.
+    let tuning = try #require(statusMenu.menu.items.first { !$0.isHidden })
     #expect(tuning === statusMenu.tuningItem)
     #expect(tuning.title == "Tuning…")
     #expect(tuning.isEnabled)
@@ -121,6 +124,139 @@ private func makeStatusMenu(playback: PlaybackController = makePlayback()) -> St
     statusMenu.togglePlayback(statusMenu.playbackItem)
     #expect(playback.state == .running)
     #expect(statusMenu.playbackItem.title == "Pause")
+}
+
+// MARK: - The status line and the icon
+
+@MainActor
+@Test func theStatusLineSaysWhyTheAppPausedItself() {
+    #expect(StatusMenu.pausedOnBatteryTitle == "Paused: on battery power")
+    #expect(StatusMenu.pausedByLowPowerModeTitle == "Paused: Low Power Mode")
+
+    let onBattery = PowerConditions(onBattery: true)
+    let lowPowerMode = PowerConditions(lowPowerMode: true)
+    let both = PowerConditions(onBattery: true, lowPowerMode: true)
+    #expect(StatusMenu.statusLine(state: .pausedByPower, power: onBattery) == "Paused: on battery power")
+    #expect(StatusMenu.statusLine(state: .pausedByPower, power: lowPowerMode) == "Paused: Low Power Mode")
+    // With both in force, battery is the one named.
+    #expect(StatusMenu.statusLine(state: .pausedByPower, power: both) == "Paused: on battery power")
+
+    // Running or paused by the user there is no line, whatever the power.
+    for power in [PowerConditions(), onBattery, lowPowerMode, both] {
+        #expect(StatusMenu.statusLine(state: .running, power: power) == nil)
+        #expect(StatusMenu.statusLine(state: .pausedByUser, power: power) == nil)
+    }
+}
+
+@MainActor
+@Test func theStatusLineIsShownOnlyWhilePausedByPower() {
+    let playback = makePlayback()
+    let statusMenu = makeStatusMenu(playback: playback)
+    let line = statusMenu.statusLineItem
+    #expect(line.isHidden)
+    #expect(line.action == nil)
+
+    // Unplugged without the menu: the line is there when the menu next opens.
+    playback.powerChanged(PowerConditions(onBattery: true))
+    statusMenu.menuNeedsUpdate(statusMenu.menu)
+    #expect(!line.isHidden)
+    #expect(line.title == "Paused: on battery power")
+    #expect(!line.isEnabled)
+
+    // Resumed by hand on battery: running, so no line.
+    statusMenu.togglePlayback(statusMenu.playbackItem)
+    #expect(line.isHidden)
+
+    // Paused by hand: no line either; the item reads Resume.
+    statusMenu.togglePlayback(statusMenu.playbackItem)
+    #expect(playback.state == .pausedByUser)
+    #expect(line.isHidden)
+    #expect(statusMenu.playbackItem.title == "Resume")
+}
+
+@MainActor
+@Test func theStatusLineNamesLowPowerModeAtLaunch() {
+    let statusMenu = makeStatusMenu(playback: makePlayback(power: PowerConditions(lowPowerMode: true)))
+    #expect(!statusMenu.statusLineItem.isHidden)
+    #expect(statusMenu.statusLineItem.title == "Paused: Low Power Mode")
+}
+
+@MainActor
+@Test func theIconIsDimmedWhilePaused() {
+    let playback = makePlayback()
+    let statusMenu = makeStatusMenu(playback: playback)
+    #expect(!statusMenu.isIconDimmed)
+
+    statusMenu.togglePlayback(statusMenu.playbackItem)
+    #expect(statusMenu.isIconDimmed)
+    statusMenu.togglePlayback(statusMenu.playbackItem)
+    #expect(!statusMenu.isIconDimmed)
+
+    playback.powerChanged(PowerConditions(onBattery: true))
+    #expect(statusMenu.isIconDimmed)
+    playback.powerChanged(PowerConditions())
+    #expect(!statusMenu.isIconDimmed)
+
+    #expect(makeStatusMenu(playback: makePlayback(power: PowerConditions(onBattery: true))).isIconDimmed)
+}
+
+@MainActor
+@Test func aChangeOfStateWithoutTheMenuUpdatesTheItems() {
+    let playback = makePlayback()
+    let statusMenu = makeStatusMenu(playback: playback)
+    // As the app wires it.
+    playback.onStateChanged = { [weak statusMenu] _ in statusMenu?.playbackStateChanged() }
+
+    playback.powerChanged(PowerConditions(lowPowerMode: true))
+    #expect(statusMenu.playbackItem.title == "Resume")
+    #expect(!statusMenu.statusLineItem.isHidden)
+    #expect(statusMenu.statusLineItem.title == "Paused: Low Power Mode")
+
+    playback.powerChanged(PowerConditions())
+    #expect(statusMenu.playbackItem.title == "Pause")
+    #expect(statusMenu.statusLineItem.isHidden)
+}
+
+// MARK: - The glyph
+
+@MainActor
+@Test func theGlyphIsATemplateImageOfMenuBarSize() {
+    let image = MenuBarGlyph.image()
+    #expect(image.isTemplate)
+    #expect(image.size == CGSize(width: 18, height: 18))
+}
+
+@Test func theGlyphFitsItsRectangleAndKeepsItsHoleOpen() throws {
+    #expect(MenuBarGlyph.spikes.count == 10)
+    let rect = CGRect(x: 0, y: 0, width: 18, height: 18)
+    let path = MenuBarGlyph.path(in: rect)
+    let bounds = path.boundingBoxOfPath
+    #expect(rect.insetBy(dx: -0.001, dy: -0.001).contains(bounds))
+    // It is fitted to the rectangle and centred in it: one side is filled.
+    #expect(abs(bounds.width - 18) < 0.001 || abs(bounds.height - 18) < 0.001)
+    #expect(abs(bounds.midX - 9) < 0.001)
+    #expect(abs(bounds.midY - 9) < 0.001)
+
+    let (centre, scale) = MenuBarGlyph.layout(in: rect)
+    func isInk(_ x: CGFloat, _ y: CGFloat) -> Bool {
+        path.contains(CGPoint(x: centre.x + x * scale, y: centre.y + y * scale), using: .winding)
+    }
+    // The hole is open and the ring around it is ink, in every direction.
+    let ring = (MenuBarGlyph.holeRadius + MenuBarGlyph.coreRadius) / 2
+    #expect(!isInk(0, 0))
+    for step in 0 ..< 36 {
+        let radians = CGFloat(step) * .pi / 18
+        #expect(!isInk(cos(radians) * MenuBarGlyph.holeRadius * 0.9, sin(radians) * MenuBarGlyph.holeRadius * 0.9))
+        #expect(isInk(cos(radians) * ring, sin(radians) * ring))
+    }
+    // Each spike is ink most of the way to its tip, and not beyond it.
+    for tip in MenuBarGlyph.tips {
+        #expect(isInk(tip.x * 0.9, tip.y * 0.9))
+        #expect(!isInk(tip.x * 1.05, tip.y * 1.05))
+    }
+    // The longest spike is the emblem's, up and to the right.
+    let longest = try #require(MenuBarGlyph.spikes.max { $0.length < $1.length })
+    #expect(longest.angle > 0 && longest.angle < 90)
 }
 
 @MainActor
@@ -212,7 +348,8 @@ private let unavailableLook = StartAtLoginLook(title: "Start at Login", checked:
 }
 
 /// The menu enables its items by hand, so nothing but the Start at Login item's state can
-/// disable an item: the playback item and Quit stay enabled in every state.
+/// disable an item: the playback item and Quit stay enabled in every state. The status line and
+/// the hint are never enabled.
 @MainActor
 @Test func onlyStartAtLoginAndItsHintAreEverDisabled() throws {
     let cases: [(LoginItemStatus, Bool)] = [
@@ -230,6 +367,7 @@ private let unavailableLook = StartAtLoginLook(title: "Start at Login", checked:
         statusMenu.menuNeedsUpdate(menu)
 
         #expect(statusMenu.playbackItem.isEnabled)
+        #expect(!statusMenu.statusLineItem.isEnabled)
         #expect(statusMenu.startAtLoginItem.isEnabled == isEligibleLocation)
         #expect(!statusMenu.startAtLoginHintItem.isEnabled)
 

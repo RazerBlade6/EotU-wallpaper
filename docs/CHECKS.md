@@ -463,6 +463,15 @@ M4.1 measurements, on the development Mac (M5 Pro, macOS 26.7.3):
 - The audio assertion goes with the suspension (check 9). The user could not run `pmset` while the Mac was locked, but the system's power log (`pmset -g log`) shows `coreaudiod` releasing its `PreventUserIdleSystemSleep` audio assertion, held for 1 min 12 s, at 16:18:25, the second the app logged the suspension. At 16:21:24, with the app listening again, `pmset -g assertions` showed a new one, "Created for PID" with the app's PID and the resource `audio-in`, held for 2 min 53 s, so made when listening resumed at 16:18:30. The log has no matching entry for the shorter suspension at 16:17:11.
 - Not checked: the Mac actually idle-sleeping with listening suspended; a redraw of the still on a resize and on a tuning change; a second display.
 
+## M6.5.1 live check: the menu bar icon and the status line
+
+**Outcome: partly seen.** On 2026-12-14, at M6.5.1, on the development Mac (M5 Pro, macOS 26.7.3), the app was bundled by `scripts/bundle.sh` (the bundle's self-test passed) and the bundled binary run directly, `--window --test-signal --stats`, for about 8 seconds, on mains power.
+
+- `swift test`: all tests pass (75, 359 and 325 in the three targets).
+- The run launched and printed as before (`power: on mains power, Low Power Mode off`, `playback: running`, `audio: listening started, 48000 Hz 1 ch`), drew at 60 frames a second throughout, and logged no error.
+- The glyph was looked at only as rendered off screen from the same path, at 18 points at 2x and enlarged, on a light and a dark background and dimmed: the core, the hole and the ten spikes read at that size.
+- Not checked, and the user's to check: the icon in the real menu bar, on a light and a dark menu bar; that it dims on Pause and on unplugging, and brightens on Resume and on plugging in, without the menu being opened; and the status line, "Paused: on battery power" after unplugging and "Paused: Low Power Mode" after turning Low Power Mode on while on mains power, absent while running and after a pause by hand. Capturing the screen was not permitted to this session, so none of this was seen.
+
 ## Carried forward from M2
 
 Things found or left open during M2, grouped by the step that closes them.

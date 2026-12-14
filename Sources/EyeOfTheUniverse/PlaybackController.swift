@@ -69,6 +69,9 @@ final class PlaybackController {
 
     private(set) var machine: PlaybackStateMachine
 
+    /// Called after each change of state has been acted on, with the new state. Not called at launch.
+    var onStateChanged: (@MainActor (PlaybackState) -> Void)?
+
     private let collaborators: Collaborators
     private let listens: Bool
     private let printsStats: Bool
@@ -211,6 +214,7 @@ final class PlaybackController {
         } else {
             leavePause()
         }
+        onStateChanged?(state)
     }
 
     private func enterPause() {

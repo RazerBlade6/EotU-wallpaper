@@ -4,6 +4,8 @@ import EyeCore
 /// The app's menu-bar item and its menu.
 @MainActor
 final class StatusMenu: NSObject, NSMenuDelegate {
+    static let pausedOnBatteryTitle = "Paused: on battery power"
+    static let pausedByLowPowerModeTitle = "Paused: Low Power Mode"
     static let pauseTitle = "Pause"
     static let resumeTitle = "Resume"
     static let startAtLoginTitle = "Start at Login"
@@ -11,6 +13,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     static let startAtLoginHintTitle = "Move the app to the Applications folder to use this"
 
     let menu: NSMenu
+    /// Says why the app paused itself; shown only while it is paused by power.
+    let statusLineItem: NSMenuItem
     /// Opens the tuning panel, through `onShowTuning`.
     let tuningItem: NSMenuItem
     /// Pause while running, Resume while paused.
@@ -31,6 +35,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         self.playback = playback
         self.loginItem = loginItem
         menu = NSMenu()
+        statusLineItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         tuningItem = NSMenuItem(title: "Tuning…", action: #selector(showTuning(_:)), keyEquivalent: "")
         playbackItem = NSMenuItem(title: "", action: #selector(togglePlayback(_:)), keyEquivalent: "")
         startAtLoginItem = NSMenuItem(
@@ -40,15 +45,18 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         super.init()
 
         menu.delegate = self
-        // Each item's enabled state is set by hand: Start at Login and its hint are disabled
-        // by `updateStartAtLoginItems()`, and every other item keeps the default, enabled.
+        // Each item's enabled state is set by hand: the status line and the hint never act, Start
+        // at Login is disabled by `updateStartAtLoginItems()`, and every other item keeps the
+        // default, enabled.
         menu.autoenablesItems = false
         tuningItem.target = self
         playbackItem.target = self
         startAtLoginItem.target = self
+        statusLineItem.isEnabled = false
         startAtLoginHintItem.isEnabled = false
-        updatePlaybackItem()
+        updatePlaybackItems()
         updateStartAtLoginItems()
+        menu.addItem(statusLineItem)
         menu.addItem(tuningItem)
         menu.addItem(playbackItem)
         menu.addItem(.separator())
@@ -67,13 +75,30 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         guard statusItem == nil else { return }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
 
-        // The system "eye" symbol is a placeholder until the real glyph arrives in M6.5.1.
-        let image = NSImage(systemSymbolName: "eye", accessibilityDescription: AppIdentity.name)
-        image?.isTemplate = true
+        let image = MenuBarGlyph.image()
+        image.accessibilityDescription = AppIdentity.name
         item.button?.image = image
 
         item.menu = menu
         statusItem = item
+        updateIcon()
+    }
+
+    /// The playback state changed, perhaps without the menu (power pauses and resumes by itself):
+    /// the icon is dimmed while paused, and the items follow.
+    func playbackStateChanged() {
+        updateIcon()
+        updatePlaybackItems()
+    }
+
+    /// Whether the icon is drawn dimmed: while paused, by the user or by power (P11).
+    var isIconDimmed: Bool { playback.isPaused }
+
+    /// The status line for `state` with `power`: why the app paused itself, or `nil` when it did
+    /// not. With both restrictions in force, battery is the one named.
+    static func statusLine(state: PlaybackState, power: PowerConditions) -> String? {
+        guard state == .pausedByPower else { return nil }
+        return power.onBattery ? pausedOnBatteryTitle : pausedByLowPowerModeTitle
     }
 
     @objc func showTuning(_ sender: Any?) {
@@ -86,7 +111,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         } else {
             playback.pause()
         }
-        updatePlaybackItem()
+        playbackStateChanged()
     }
 
     @objc func toggleStartAtLogin(_ sender: Any?) {
@@ -97,12 +122,19 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     /// Power can pause and resume the wallpaper without the menu, and the login item can be changed
     /// in System Settings, so both are checked each time the menu opens.
     func menuNeedsUpdate(_ menu: NSMenu) {
-        updatePlaybackItem()
+        updatePlaybackItems()
         updateStartAtLoginItems()
     }
 
-    private func updatePlaybackItem() {
+    private func updatePlaybackItems() {
         playbackItem.title = playback.isPaused ? Self.resumeTitle : Self.pauseTitle
+        let line = Self.statusLine(state: playback.state, power: playback.machine.power)
+        statusLineItem.title = line ?? ""
+        statusLineItem.isHidden = line == nil
+    }
+
+    private func updateIcon() {
+        statusItem?.button?.appearsDisabled = isIconDimmed
     }
 
     private func updateStartAtLoginItems() {

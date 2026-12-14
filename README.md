@@ -77,7 +77,7 @@ The version number is edited directly in `support/Info.plist` (`CFBundleShortVer
 open "build/Eye of the Universe.app"
 ```
 
-There is no Dock icon and no ordinary window. Each display's desktop shows the eye behind the icons, in place of plain black: the eye sharp and in its violet on black, with a soft glow, at rest while nothing plays, and moving with the audio while it is listening. Clicks still reach Finder. An eye icon appears in the menu bar (a placeholder system symbol for now); its menu has a "Tuning…" item, a "Pause" / "Resume" item, a "Start at Login" item, and "Quit Eye of the Universe", which brings the normal wallpaper back. The lock screen, Mission Control and the widget adding and moving mode show the real macOS wallpaper.
+There is no Dock icon and no ordinary window. Each display's desktop shows the eye behind the icons, in place of plain black: the eye sharp and in its violet on black, with a soft glow, at rest while nothing plays, and moving with the audio while it is listening. Clicks still reach Finder. A small silhouette of the eye appears in the menu bar, dimmed while the wallpaper is paused; its menu has a "Tuning…" item, a "Pause" / "Resume" item, a "Start at Login" item, and "Quit Eye of the Universe", which brings the normal wallpaper back. The lock screen, Mission Control and the widget adding and moving mode show the real macOS wallpaper.
 
 To see the frame rate, run the bundled binary in a terminal with the development flag `--stats`:
 

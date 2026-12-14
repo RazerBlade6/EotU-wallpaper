@@ -112,11 +112,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         power.onChange = { [weak playback] conditions in playback?.powerChanged(conditions) }
         self.playback = playback
 
-        // The menu sets its Pause / Resume item's title each time it opens, so it is right after a
-        // pause or resume by power.
+        // The menu sets its items each time it opens; the icon is told of every change of state,
+        // so it dims and brightens when power pauses and resumes without the menu.
         let menu = StatusMenu(playback: playback, loginItem: loginItem)
         menu.onShowTuning = { [weak self] in self?.showTuningPanel() }
         menu.install()
+        playback.onStateChanged = { [weak menu] _ in menu?.playbackStateChanged() }
         statusMenu = menu
 
         // The shaders are compiled here, on the main thread; the distance field is made in the

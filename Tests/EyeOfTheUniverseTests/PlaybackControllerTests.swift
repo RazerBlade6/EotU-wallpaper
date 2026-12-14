@@ -190,6 +190,31 @@ private final class Harness {
     }
 }
 
+@MainActor
+@Test func everyChangeOfStateIsReportedAfterItIsActedOn() {
+    let harness = Harness()
+    var reports: [PlaybackState] = []
+    var callsAtReport: [[Call]] = []
+    harness.controller.onStateChanged = { [unowned harness] state in
+        reports.append(state)
+        callsAtReport.append(harness.calls)
+    }
+    // The launch is not a change.
+    harness.settle()
+    #expect(reports.isEmpty)
+
+    harness.controller.pause()
+    harness.controller.pause()
+    harness.controller.resume()
+    harness.controller.powerChanged(battery)
+    // The facts change and the state does not: nothing to report.
+    harness.controller.powerChanged(both)
+    harness.controller.powerChanged(mains)
+    #expect(reports == [.pausedByUser, .running, .pausedByPower, .running])
+    // By the time of the first report the pause has already been acted on.
+    #expect(callsAtReport.first == [.setResting(true), .setViewsPaused(true)])
+}
+
 // MARK: - Pausing
 
 @MainActor

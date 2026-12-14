@@ -89,9 +89,9 @@ Sources/
     Shaders/                  .metal source files, declared as .copy("Shaders"): Fullscreen, Scene, Warp (M4.5), Eye (M4.5, moved out of Scene), Light (M4.6), Rays (M4.6), Sparks (M4.7), Composite
   EyeOfTheUniverse/           Executable. AppKit shell and system integration.
     main, AppDelegate, InstanceLock, SelfTest, WallpaperWindowManager, MetalView, AudioTap, TestSignalTap,
-    ListeningController (the capture component, started and stopped by the PlaybackController; holds the rebuild policy and the watchdog), DeferredStart, PowerMonitor, VisibilityMonitor, PlaybackController, StatusMenu,
+    ListeningController (the capture component, started and stopped by the PlaybackController; holds the rebuild policy and the watchdog), DeferredStart, PowerMonitor, VisibilityMonitor, PlaybackController, StatusMenu, MenuBarGlyph (M6.5.1),
     TuningStore, TuningPanelController, TuningRow, TestSignalSwitch and PerformanceReading (all M5.5; PerformanceReading holds the delays from M5.6), StillExporter, Diagnostics, LoginItem, EyeStencil, DistanceFieldLoader, PreviewWindow, SceneDriver (M5.4)
-    Resources/                Eye stencil PNG (a copy of images/eye-of-the-universe.png, guarded by a test), menu bar glyph; declared as .copy("Resources")
+    Resources/                Eye stencil PNG (a copy of images/eye-of-the-universe.png, guarded by a test); declared as .copy("Resources"). The menu bar glyph is drawn in code (MenuBarGlyph), not kept here
 Tests/
   EyeCoreTests/
   EyeRenderTests/
@@ -370,6 +370,8 @@ From M5.5 the menu has a "Tuning…" item, first, plain and always visible; M6.5
 Shown only while Option is held: Tuning…, Save Still Image…, Copy Diagnostics, and the version number.
 
 The icon is a simplified silhouette of the emblem as a template image, drawn dimmed while paused (P11).
+
+Built at M6.5.1: the icon and the status line. `MenuBarGlyph` (`MenuBarGlyph.swift`) draws the icon in code, as an 18-point template image, so there is no image file to keep in step: a round core with an open hole, and the emblem's ten longest spikes at the angles and lengths measured on the artwork, fitted to the square and centred in it (the eye's centre is not the middle of the emblem, so it is not the middle of the icon either). The core and the hole are larger than on the artwork, where they would be a dot at this size, and the fine pattern around the hole is left out. It replaced the placeholder system "eye" symbol. The icon is dimmed whenever playback is paused, by the user or by power, through the status item button's `appearsDisabled`. The menu only refreshed itself when opened, and power pauses and resumes without it, so `PlaybackController` gained `onStateChanged`, called after each change of state has been acted on (not at launch), and the app delegate wires it to `StatusMenu.playbackStateChanged()`, which updates the icon and the items. The status line is the menu's first item, never enabled, and hidden unless the state is `pausedByPower`: it reads "Paused: on battery power" on battery and "Paused: Low Power Mode" otherwise; with both in force, battery is the one named. A pause by the user has no line; the Resume item already says it. The "can't hear audio" warning is M6.5.2. Tests cover the line for every state and power, the item's visibility, the dimming, the callback, and the glyph's shape (fitted and centred, hole open, core and spikes filled). Live check, on 2026-12-14: the bundled app launched and ran with the new icon installed; the icon's look in the menu bar was not seen, because this session may not capture the screen, and is the user's to check (see `docs/CHECKS.md`).
 
 ### 4.15 Tuning panel (P15)
 
