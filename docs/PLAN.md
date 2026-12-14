@@ -79,7 +79,7 @@ Sources/
                               AudioLevel, LevelCounters (M2.3.1)
     FrameRateMeter            Measures a rate over the last second (M2.2)
     Visibility                The rule for when a display's wallpaper is visible (M2.4)
-    Scene/                    SceneState (M4.2, with the warp's fields from M4.5, the rays' from M4.6 and the sparks' from M4.7), ParticleSystem, Spark and SeededGenerator (M4.7), Tuning and TuningParameter (M5.1); Director still to come
+    Scene/                    SceneState (M4.2, with the warp's fields from M4.5, the rays' from M4.6 and the sparks' from M4.7), ParticleSystem, Spark and SeededGenerator (M4.7), Tuning and TuningParameter (M5.1), SceneClock and Phase (M5.2); Director still to come
     Playback/                 PlaybackStateMachine
     Art/                      AlphaMask, DistanceField, EyeArt (the stencil's size, the eye's centre, hole radius and rim radius), ArtGeometry
   EyeRender/                  Metal renderer.
@@ -148,6 +148,8 @@ Per frame, on the first display link callback for a given timestamp: drain the r
 - Each window's view owns a display link from `NSView.displayLink(target:selector:)`, with a preferred frame rate range fixed at 60 (P05). If the range is not honoured on a 120 Hz display, the fallback is to render only when the target timestamp has advanced by at least 1/60 s. Check 7 found the range is honoured on the development Mac's 120 Hz display, so the fallback is not built.
 - The scene exposes `advance(to: timestamp)`. It is monotonic and idempotent: it steps the simulation only if the timestamp is later than the scene's current time. This keeps displays with different refresh rates in step without a master display.
 - The time step is clamped to 1/20 s, so a gap (after being hidden, or after a stall) never produces a jump.
+
+Built at M5.2: `SceneClock`, a value type in `EyeCore/Scene/`, turns display-link timestamps into simulation steps. `advance(to:)` returns the step in seconds. It returns 0 on the first call, which only starts the clock, and 0 for a timestamp no later than the current one, so a second display asking for the same instant reuses the scene and time never runs backwards. Otherwise it returns the time since the last timestamp, at most `maximumStep`, 1/20 s. After a gap the clock jumps to the new timestamp, so the rest of the gap is dropped, not caught up. A timestamp that is not finite is ignored. The clock keeps `time` (the latest timestamp) and `elapsed`, the sum of the steps: the scene's own time, which never jumps over a gap, and from which the rings will take their launch times at M5.3.2. Four decisions, approved by the user on 2026-12-14: (1) `advance(to:)` sits on the clock, not on a scene object as the first bullet words it, because the clock hands a step to the Director; the frame loop at M5.4 gets the step and, if it is above 0, reads the audio and updates the Director by that step, then draws, and the Director is tested with plain steps. (2) There is no master display: displays whose callbacks are offset each advance the scene by the time between them. (3) There is no minimum step. (4) The app is untouched: `--demo` keeps its own timing until the Director replaces it at M5.4, so M5.2 had no live check, and display sync is proven on screen at M5.4.
 
 ### 4.4 Visibility
 
@@ -262,7 +264,7 @@ The Director turns audio features into scene parameters using the tuning values.
 | `drama` | Raises the ceilings on warp strength and expansion from "calm" to "full" |
 | `isSilent` | Cross-fades everything to the idle floors over about 3 s |
 
-- **Speed is integrated, not multiplied.** Each moving quantity keeps a phase and adds `rate × dt` each frame, where the rate depends on `level`. Multiplying time by a changing speed would make the animation jump; integrating does not. This is how "faster when louder" is implemented (the original brief, I07).
+- **Speed is integrated, not multiplied.** Each moving quantity keeps a phase and adds `rate × dt` each frame, where the rate depends on `level`. Multiplying time by a changing speed would make the animation jump; integrating does not. This is how "faster when louder" is implemented (the original brief, I07). Built at M5.2 as `Phase`, a value type in `EyeCore/Scene/` holding one integrated angle. `advance(rate:by:)` adds the rate times the step, in radians; rates may be negative, and inputs that are not finite change nothing. The angle is held as a `Double` wrapped into [0, 2 pi), so it keeps its precision however long the app runs (a test runs eight hours of 60 fps steps and ends within 1e-6 rad of the exact phase), and `radians` gives it as a `Float` always below 2 pi, which is what `SceneState.wobblePhases` takes.
 - **Shockwave rings (P01).** Up to four at once. Each has a launch time and strength, expands outward at a fixed speed and fades.
 - **Colour (I06).** The base hue is that of the artwork (about 262 degrees). The hue may move within about 15 degrees either side; brightness and saturation follow `level`. Flashes move toward pale lavender, not white.
 - **The eye never rotates** (P00).
