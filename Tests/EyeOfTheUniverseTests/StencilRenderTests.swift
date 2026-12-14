@@ -396,3 +396,66 @@ private func checkRingedEye(width: Int, height: Int) throws -> StencilFrame {
     let rendered = try checkRingedEye(width: 1600, height: 1000)
     try rendered.frame.dumpIfRequested(as: "m4.5.2-rings-1600x1000.png")
 }
+
+/// The eye at rest, glow and all, with a bulge.
+private let restWithABulge: SceneState = {
+    var scene = SceneState.rest
+    scene.bulge = 0.25
+    scene.bulgeRadius = 0.3
+    return scene
+}()
+
+/// Renders the eye at rest with a bulge and checks every pixel's brightness against the reference,
+/// which bulges every tap and the glow as the formula says: within 0.005 where the reference has no
+/// coverage at all, and within 0.03 elsewhere.
+@MainActor
+private func checkBulgingEye(width: Int, height: Int) throws -> StencilFrame {
+    let rendered = try renderStencil(restWithABulge, width: width, height: height)
+    #expect(rendered.uniforms.bulge == 0.25)
+    let reference = ReferenceCoverage(field: rendered.field, uniforms: rendered.uniforms)
+    let worst = rendered.worstBrightnessDifferences(from: reference)
+    #expect(worst.uncovered <= 0.005, "\(width) x \(height): off the reference by up to \(worst.uncovered) where it has no coverage")
+    #expect(worst.covered <= 0.03, "\(width) x \(height): off the reference by up to \(worst.covered) elsewhere")
+    return rendered
+}
+
+@MainActor
+@Test func bulgingEyeOnALandscapeTarget() throws {
+    _ = try checkBulgingEye(width: 720, height: 450)
+}
+
+@MainActor
+@Test func bulgingEyeOnALargeTargetHasALargerBlackCentre() throws {
+    let rendered = try checkBulgingEye(width: 1600, height: 1000)
+    try rendered.frame.dumpIfRequested(as: "m4.5.3-bulge-1600x1000.png")
+    let still = try renderStencil(.rest, width: 1600, height: 1000)
+
+    // Within 1.1 hole radii of the centre: black with the bulge, which draws the hole larger, and not
+    // all black without it, where the glow comes back beyond the hole's radius.
+    let centre = SIMD2(Double(rendered.width), Double(rendered.height)) / 2
+    let reach = 1.1 * Double(EyeArt.holeRadius) * rendered.scale
+    var inReach = 0
+    var notBlackBulged = 0
+    var notBlackStill = 0
+    for y in 0 ..< rendered.height {
+        for x in 0 ..< rendered.width {
+            let offset = SIMD2(Double(x) + 0.5, Double(y) + 0.5) - centre
+            guard (offset * offset).sum().squareRoot() <= reach else { continue }
+            inReach += 1
+            if !rendered.frame[x, y].isBlack { notBlackBulged += 1 }
+            if !still.frame[x, y].isBlack { notBlackStill += 1 }
+        }
+    }
+    #expect(inReach > 0)
+    #expect(notBlackBulged == 0, "with the bulge, \(notBlackBulged) of \(inReach) pixels within 1.1 hole radii are not black")
+    #expect(notBlackStill >= 1, "without the bulge, all \(inReach) pixels within 1.1 hole radii are black")
+}
+
+/// The demo scene three seconds in, wobble, rings and bulge together, for looking at by eye. Rendered
+/// only when frames are being dumped, and not compared with the reference.
+@MainActor
+@Test func dumpTheDemoScene() throws {
+    guard let path = ProcessInfo.processInfo.environment[RenderedFrame.dumpVariable], !path.isEmpty else { return }
+    let rendered = try renderStencil(DemoScene.scene(at: 3.0), width: 1600, height: 1000)
+    try rendered.frame.dumpIfRequested(as: "m4.5-demo-1600x1000.png")
+}

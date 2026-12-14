@@ -1,4 +1,5 @@
 import EyeCore
+import Foundation
 
 /// A moving scene for development, drawn in place of the rest pose with `--demo`, so that the warp's
 /// wobble and rings can be seen in motion before the Director exists. Temporary: the Director replaces it at M5.4.
@@ -21,9 +22,15 @@ enum DemoScene {
     static let ringStartStrength = 0.03
     /// The rings' width, in scene units.
     static let ringWidth: Float = 0.07
+    /// The bulge at each ring's launch; it decays by 1/e over `bulgeDecay` seconds.
+    static let bulgePeak = 0.18
+    static let bulgeDecay = 0.25
+    /// The bulge's radius, in scene units.
+    static let bulgeRadius: Float = 0.3
 
     /// The scene `seconds` after launch: the rest pose with a wobble whose phases advance at
-    /// `wobbleRates`, and a ring launched every `ringInterval`. A pure function of the time.
+    /// `wobbleRates`, a ring launched every `ringInterval`, and a bulge that pulses with each launch.
+    /// A pure function of the time.
     static func scene(at seconds: Double) -> SceneState {
         var scene = SceneState.rest
         scene.wobbleStrength = wobbleStrength
@@ -50,6 +57,10 @@ enum DemoScene {
         scene.ringRadii = SIMD4<Float>(radii)
         scene.ringStrengths = SIMD4<Float>(strengths)
         scene.ringWidth = ringWidth
+        // Time since the newest ring's launch, held at 0 or more like the rings' ages.
+        let sinceLaunch = max(seconds - ringInterval * (seconds / ringInterval).rounded(.down), 0)
+        scene.bulge = Float(bulgePeak * exp(-sinceLaunch / bulgeDecay))
+        scene.bulgeRadius = bulgeRadius
         return scene
     }
 

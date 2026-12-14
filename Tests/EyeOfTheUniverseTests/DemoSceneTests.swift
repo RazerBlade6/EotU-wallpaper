@@ -30,6 +30,8 @@ import Testing
         others.ringRadii = SceneState.rest.ringRadii
         others.ringStrengths = SceneState.rest.ringStrengths
         others.ringWidth = SceneState.rest.ringWidth
+        others.bulge = SceneState.rest.bulge
+        others.bulgeRadius = SceneState.rest.bulgeRadius
         #expect(others == SceneState.rest, "\(seconds) s")
     }
 }
@@ -66,5 +68,24 @@ import Testing
             #expect(scene.ringStrengths[slot] >= 0 && scene.ringStrengths[slot] <= 0.03, "\(seconds) s, slot \(slot): \(scene.ringStrengths)")
             #expect(scene.ringRadii[slot] >= 0.07, "\(seconds) s, slot \(slot): \(scene.ringRadii)")
         }
+    }
+}
+
+@Test func demoSceneBulgesWithEachLaunch() {
+    /// The bulge's formula: 0.18 exp(-a / 0.25), a the time since the newest launch.
+    func expected(at seconds: Double) -> Float {
+        let since = seconds - 0.7 * (seconds / 0.7).rounded(.down)
+        return Float(0.18 * exp(-since / 0.25))
+    }
+    #expect(DemoScene.scene(at: 0).bulge == 0.18)
+    for seconds in [0.35, 3.0] {
+        let bulge = DemoScene.scene(at: seconds).bulge
+        #expect(abs(bulge - expected(at: seconds)) <= 1e-5, "\(seconds) s: bulge \(bulge) against \(expected(at: seconds))")
+    }
+    for step in 0 ... 200 {
+        let seconds = Double(step) * 0.1
+        let scene = DemoScene.scene(at: seconds)
+        #expect(scene.bulge >= 0 && scene.bulge <= 0.18, "\(seconds) s: bulge \(scene.bulge)")
+        #expect(scene.bulgeRadius == 0.3)
     }
 }

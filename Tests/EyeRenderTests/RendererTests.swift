@@ -224,12 +224,14 @@ private func expectDisc(
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.holeRadius) == 64)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.hazeOnset) == 68)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.wobbleStrength) == 72)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.bulge) == 76)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.colour) == 80)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.glowColour) == 96)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.wobblePhases) == 112)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.ringRadii) == 128)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.ringStrengths) == 144)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.ringWidth) == 160)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.bulgeRadius) == 164)
 
     // Ask Metal for the shader's own layout of the struct.
     let device = try #require(MTLCreateSystemDefaultDevice())
@@ -252,8 +254,8 @@ private func expectDisc(
         "pixelsPerUnit": 24, "unitsPerSourcePixel": 28, "edgeSamples": 32,
         "ditherStep": 36, "haloStrength": 40, "haloRadius": 44, "hazeStrength": 48,
         "hazeRadius": 52, "hazeReach": 56, "rimRadius": 60, "holeRadius": 64, "hazeOnset": 68,
-        "wobbleStrength": 72, "colour": 80, "glowColour": 96, "wobblePhases": 112,
-        "ringRadii": 128, "ringStrengths": 144, "ringWidth": 160,
+        "wobbleStrength": 72, "bulge": 76, "colour": 80, "glowColour": 96, "wobblePhases": 112,
+        "ringRadii": 128, "ringStrengths": 144, "ringWidth": 160, "bulgeRadius": 164,
     ])
 }
 
@@ -284,12 +286,14 @@ private func expectDisc(
             holeRadius: 0,
             hazeOnset: 0,
             wobbleStrength: 0,
+            bulge: 0,
             colour: linear,
             glowColour: linearGlow,
             wobblePhases: .zero,
             ringRadii: .zero,
             ringStrengths: .zero,
-            ringWidth: 0.07
+            ringWidth: 0.07,
+            bulgeRadius: 0.3
         ), "\(width) x \(height)")
     }
 }
@@ -1481,4 +1485,145 @@ private func discRenderer() throws -> Renderer {
     for (x, y) in [(63, 63), (64, 63), (63, 64), (64, 64)] {
         #expect(frame[x, y].isBlack, "(\(x), \(y)): \(frame[x, y])")
     }
+}
+
+// MARK: - Bulge
+
+@Test func uniformsCarryTheBulge() {
+    var scene = SceneState(eyeScale: 0.5, colour: SIMD3(0.2, 0.5, 0.9), bulge: 0.25, bulgeRadius: 0.4)
+    func uniforms() -> SceneUniforms { SceneUniforms(scene: scene, geometry: geometry, width: 128, height: 96) }
+    // In scene units, as the warp works in them.
+    #expect(uniforms().bulge == 0.25)
+    #expect(uniforms().bulgeRadius == 0.4)
+    // The bulge is held between 0 and 1, and the radius above 0.
+    scene.bulge = -0.1
+    #expect(uniforms().bulge == 0)
+    scene.bulge = 1.7
+    #expect(uniforms().bulge == 1)
+    scene.bulgeRadius = 0
+    #expect(uniforms().bulgeRadius == 1e-6)
+}
+
+@MainActor
+@Test func withoutABulgeItsRadiusChangesNothing() throws {
+    let renderer = try makeRenderer(mask: spokedMask(), geometry: spokedGlowGeometry)
+    // The scales of glowMatchesTheReferenceOnThinShapes: s = 0.22, 0.6, 1.13 and 2.7.
+    let cases: [(eyeScale: Float, width: Int, height: Int)] = [
+        (0.66, 80, 60), (0.9, 160, 120), (1.017, 240, 200), (1.8984, 300, 256),
+    ]
+    for (eyeScale, width, height) in cases {
+        let still = spokedGlowScene(eyeScale: eyeScale, wobbleStrength: 0, wobblePhases: .zero)
+        var wider = still
+        wider.bulgeRadius = 0.5
+        let stillFrame = try render(renderer, scene: still, width: width, height: height)
+        let widerFrame = try render(renderer, scene: wider, width: width, height: height)
+        #expect(widerFrame == stillFrame, "eye scale \(eyeScale): the bulge's radius moved the picture")
+    }
+}
+
+@MainActor
+@Test func bulgeMatchesTheReferenceOnThinShapes() throws {
+    let mask = spokedMask()
+    let renderer = try makeRenderer(mask: mask, geometry: spokedGlowGeometry)
+    let field = try storedField(of: mask, device: renderer.device)
+    // s = 0.6, 1.13 and 2.7, as in glowMatchesTheReferenceOnThinShapes.
+    let cases: [(eyeScale: Float, width: Int, height: Int)] = [
+        (0.9, 160, 120), (1.017, 240, 200), (1.8984, 300, 256),
+    ]
+    for (eyeScale, width, height) in cases {
+        // The bulge alone.
+        var bulged = spokedGlowScene(eyeScale: eyeScale, wobbleStrength: 0, wobblePhases: .zero)
+        bulged.bulge = 0.3
+        bulged.bulgeRadius = 0.3
+        try expectReferenceBounds(renderer, field: field, scene: bulged, width: width, height: height)
+
+        // Everything at once: the bulge, the rings of ringsMatchTheReferenceOnThinShapes and the wobble.
+        var everything = spokedRingScene(
+            eyeScale: eyeScale,
+            radii: SIMD4(0.15, 0.35, 0.6, 0.85),
+            strengths: SIMD4(0.03, 0.025, 0.02, 0.015),
+            wobbleStrength: 0.02,
+            wobblePhases: SIMD3(0.4, 2.1, 4.0)
+        )
+        everything.bulge = 0.2
+        everything.bulgeRadius = 0.3
+        try expectReferenceBounds(renderer, field: field, scene: everything, width: width, height: height)
+    }
+}
+
+@MainActor
+@Test func bulgeMovesADiscsEdgeAsTheFormulaSays() throws {
+    let renderer = try discRenderer()
+    let colour = SIMD3<Float>(0.2, 0.5, 0.9)
+    let still = SceneState(eyeScale: 0.25, colour: colour)
+    var bulged = still
+    bulged.bulge = 0.25
+    bulged.bulgeRadius = 0.3
+    let uniforms = SceneUniforms(scene: bulged, geometry: renderer.geometry, width: 256, height: 256)
+    #expect(uniforms.pixelsPerUnit * uniforms.unitsPerSourcePixel == 1)
+
+    /// The radius of the eye's coverage, as a disc of the same area, in pixels.
+    func radius(_ frame: Frame) -> Double {
+        var area = 0.0
+        for y in 0 ..< frame.height {
+            for x in 0 ..< frame.width {
+                area += frame.coverage(x: x, y: y, of: colour)
+            }
+        }
+        return (area / .pi).squareRoot()
+    }
+    let measured = try radius(render(renderer, scene: bulged, width: 256, height: 256))
+        - radius(render(renderer, scene: still, width: 256, height: 256))
+
+    // The edge is drawn where the radius read at is the disc's, 30 / 128 scene units: bisect for the r
+    // with r / (1 + 0.25 exp(-(r / 0.3)^2)) = 30 / 128, which grows with r.
+    func read(_ r: Double) -> Double {
+        let x = r / 0.3
+        return r / (1 + 0.25 * exp(-x * x))
+    }
+    var low = 30.0 / 128
+    var high = 30.0 / 128 * 1.25
+    for _ in 0 ..< 60 {
+        let middle = (low + high) / 2
+        if read(middle) < 30.0 / 128 { low = middle } else { high = middle }
+    }
+    let predicted = 128 * (low + high) / 2 - 30
+    #expect(abs(measured - predicted) <= 0.1, "grew by \(measured) px against \(predicted)")
+    #expect(measured >= 3, "grew by only \(measured) px")
+}
+
+@MainActor
+@Test func theHoleGrowsWithTheBulgeAndStaysBlack() throws {
+    // The ring with a hole and a gap of noGlowWithinTheHole, with its halo and haze, at s = 1 exactly
+    // and 1 / 64 scene units per source pixel.
+    let mask = hardMask(width: 128, height: 128) { x, y in
+        let dx = Double(x) + 0.5 - 64
+        let dy = Double(y) + 0.5 - 64
+        let distance = (dx * dx + dy * dy).squareRoot()
+        let inGap = dx > 0 && abs(dy) < 3
+        return distance > 20 && distance < 45 && !inGap
+    }
+    let geometry = ArtGeometry(
+        width: 128, height: 128, centre: SIMD2(64, 64), radius: 64, holeRadius: 20, rimRadius: 1e6
+    )
+    let renderer = try makeRenderer(mask: mask, geometry: geometry)
+    let field = try storedField(of: mask, device: renderer.device)
+    let still = SceneState(
+        eyeScale: 1, colour: SIMD3(0.2, 0.5, 0.9),
+        haloStrength: 0.3, haloRadius: 4.0 / 64, hazeStrength: 0.4, hazeRadius: 30.0 / 64
+    )
+    var bulged = still
+    bulged.bulge = 0.6
+    bulged.bulgeRadius = 0.3
+    let uniforms = SceneUniforms(scene: bulged, geometry: geometry, width: 128, height: 128)
+    #expect(uniforms.pixelsPerUnit * uniforms.unitsPerSourcePixel == 1)
+    let (frame, _) = try expectReferenceBounds(renderer, field: field, scene: bulged, width: 128, height: 128)
+
+    // The pixel centred 21.5 pixels left of the centre, on the row just below the centre line: just
+    // inside the ring without the bulge, and inside the grown hole with it.
+    let (x, y) = (42, 64)
+    let stillFrame = try render(renderer, scene: still, width: 128, height: 128)
+    let coverage = stillFrame.coverage(x: x, y: y, of: still.colour)
+    #expect(coverage >= 0.99, "without the bulge: coverage \(coverage)")
+    #expect(frame[x, y].isBlack, "with the bulge: \(frame[x, y])")
 }

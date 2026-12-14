@@ -63,10 +63,13 @@ struct StoredField {
     }
 }
 
-/// The warp, as the formula has it, applied to a scene position p, with r = |p|. First the rings,
-/// up to four, each with a radius R_i and a strength A_i, sharing a width w:
-/// radial = r - sum over the rings with A_i > 0 of A_i exp(-((r - R_i) / w)^2),
-/// p' = p max(radial, 0) / r, or p itself when r is 0, and none of this without a ring strength.
+/// The warp, as the formula has it, applied to a scene position p, with r = |p|. First the bulge, of
+/// strength b and radius B, and the rings, up to four, each with a radius R_i and a strength A_i,
+/// sharing a width w:
+/// bulged = r / (1 + b exp(-(r / B)^2)), or r without a bulge,
+/// radial = bulged - sum over the rings with A_i > 0 of A_i exp(-((r - R_i) / w)^2),
+/// p' = p max(radial, 0) / r, or p itself when r is 0, and none of this without a bulge or a ring
+/// strength.
 /// Then the wobble's three layers of transverse waves, also evaluated at p, added to p':
 /// q = p' + strength * sum over i of share_i n_i sin(2 pi frequency_i k_i . p + phase_i),
 /// with k_i = (cos angle_i, sin angle_i) and n_i = (-sin angle_i, cos angle_i), and the layers'
@@ -117,9 +120,11 @@ struct ReferenceWarp: Sendable {
     private let rings: (Ring, Ring, Ring, Ring)
     private let ringWidth: Double
     private let hasRings: Bool
+    private let bulge: Double
+    private let bulgeRadius: Double
 
     /// The warp the uniforms ask for: a wobble of `wobbleStrength` scene units at the three phases,
-    /// in radians, and the four rings.
+    /// in radians, the four rings and the bulge.
     init(uniforms: SceneUniforms) {
         let phases = uniforms.wobblePhases
         let strength = Double(uniforms.wobbleStrength)
@@ -139,18 +144,27 @@ struct ReferenceWarp: Sendable {
         )
         ringWidth = Double(uniforms.ringWidth)
         hasRings = (0 ..< 4).contains { strengths[$0] > 0 }
+        bulge = Double(uniforms.bulge)
+        bulgeRadius = Double(uniforms.bulgeRadius)
     }
 
     /// The scene position at which the eye is read for scene position (x, y).
     func callAsFunction(x: Double, y: Double) -> (x: Double, y: Double) {
         var qx = x
         var qy = y
-        if hasRings {
+        if hasRings || bulge > 0 {
             let r = (x * x + y * y).squareRoot()
-            let push = rings.0.push(r: r, width: ringWidth) + rings.1.push(r: r, width: ringWidth)
-                + rings.2.push(r: r, width: ringWidth) + rings.3.push(r: r, width: ringWidth)
+            var radial = r
+            if bulge > 0 {
+                let u = r / bulgeRadius
+                radial = r / (1 + bulge * exp(-u * u))
+            }
+            if hasRings {
+                radial -= rings.0.push(r: r, width: ringWidth) + rings.1.push(r: r, width: ringWidth)
+                    + rings.2.push(r: r, width: ringWidth) + rings.3.push(r: r, width: ringWidth)
+            }
             if r > 0 {
-                let scale = max(r - push, 0) / r
+                let scale = max(radial, 0) / r
                 qx = x * scale
                 qy = y * scale
             }

@@ -60,3 +60,12 @@ import Testing
     #expect(SceneState.rest.ringStrengths == .zero)
     #expect(SceneState.rest.ringWidth == 0.07)
 }
+
+@Test func sceneWithoutABulgeHasNone() {
+    let scene = SceneState(eyeScale: 0.5, colour: SIMD3(1, 1, 1))
+    #expect(scene.bulge == 0)
+    #expect(scene.bulgeRadius == 0.3)
+    // The rest pose has no bulge either.
+    #expect(SceneState.rest.bulge == 0)
+    #expect(SceneState.rest.bulgeRadius == 0.3)
+}

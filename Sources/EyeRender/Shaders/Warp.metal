@@ -46,16 +46,27 @@ static float ring_push(float r, constant SceneUniforms &uniforms) {
 // when its strength is zero, so with none set this is p itself, bit for bit, at no cost. Every
 // ingredient is evaluated at p.
 //
-// The radial ingredients come first and set how far from the centre p is read: a ring reads the
-// picture from nearer the centre than p, so near its radius the picture is pushed outward. The
-// radius read at is held at 0 or more, so a ring near the centre cannot fold the picture through
-// it: such points read the eye's centre, which is the hole. The wobble's displacement is added to
-// their result.
+// The radial ingredients come first and set how far from the centre p is read. The bulge reads the
+// picture from nearer the centre by a factor 1 + bulge exp(-(r / bulgeRadius)^2), so the centre is
+// drawn 1 + bulge times larger and the magnification falls back to 1 with distance. A ring, still
+// evaluated at r itself, reads the picture from nearer the centre still, so near its radius the
+// picture is pushed outward. The radius read at is held at 0 or more, so a ring near the centre
+// cannot fold the picture through it: such points read the eye's centre, which is the hole. The
+// wobble's displacement is added to their result.
 static float2 warp(float2 p, constant SceneUniforms &uniforms) {
     float2 q = p;
-    if (any(uniforms.ringStrengths > 0.0)) {
+    bool bulges = uniforms.bulge > 0.0;
+    bool rings = any(uniforms.ringStrengths > 0.0);
+    if (bulges || rings) {
         float r = length(p);
-        float radial = r - ring_push(r, uniforms);
+        float radial = r;
+        if (bulges) {
+            float x = r / uniforms.bulgeRadius;
+            radial = r / (1.0 + uniforms.bulge * exp(-x * x));
+        }
+        if (rings) {
+            radial -= ring_push(r, uniforms);
+        }
         if (r > 0.0) {
             q = p * (max(radial, 0.0) / r);
         }
