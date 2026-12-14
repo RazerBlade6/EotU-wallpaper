@@ -66,7 +66,8 @@ The Director's loudness values (M5.3.1), in the "Loudness" group of `Tuning`:
 | Value | Default | Range | Meaning |
 |---|---|---|---|
 | `loudnessCurve` | 2 | 0.5 to 4 | The power the loudness is raised to before it drives anything; 1 is a straight line |
-| `loudnessSmoothing` | 0.4 s | 0 to 3 s | Time constant of the smoothed loudness (the swell) that drives the flow and the wobble's strength; 0 follows the loudness at once |
+| `loudnessSmoothing` | 0.4 s | 0 to 3 s | Labelled "Swell rise". Time constant with which the smoothed loudness (the swell) that drives the flow and the wobble's strength rises; 0 rises with the loudness at once |
+| `loudnessSettle` | 1 s | 0 to 5 s | Labelled "Swell fall". Time constant with which the swell falls, so the flow and the wobble glide down when the music stops (about 3 s to settle); 0 falls with the loudness at once |
 | `flowIdle` | 0.1 | 0 to 0.5 | Flow speed in silence, in scene units a second |
 | `flowGain` | 0.6 | 0 to 2 | What full swell adds to the flow speed, in scene units a second |
 | `wobbleRate` | 3 | 0 to 12 | Radians the wobble turns per scene unit of flow |
@@ -110,6 +111,13 @@ The Director's drama ceilings (M5.3.3), in the "Drama ceilings" group of `Tuning
 | `dramaWarp` | 2.5 | 1 to 4 | The factor that full drama multiplies the wobble gain, the bulge gain and a ring's launch strength by; 1 is no rise |
 | `dramaExpansion` | 2 | 1 to 4 | The factor that full drama multiplies the breath gain and the ray length gain by; 1 is no rise |
 
+The Director's idle and rest values (M5.3.4), in the "Idle and rest" group of `Tuning`:
+
+| Value | Default | Range | Meaning |
+|---|---|---|---|
+| `restEaseOut` | 1 s | 0.1 to 5 s | How long the scene takes to settle to the rest pose, for pausing; labelled "Ease to rest" |
+| `restEaseIn` | 0.5 s | 0.1 to 5 s | How long the scene takes to return from the rest pose to its live values; labelled "Ease from rest" |
+
 ## Changes
 
 All were asked on 2026-12-14, after M4.4, and all were done at once: T1 to T3 in commit 8347909, T4 and T5 in commit 0b50416 after the user had looked at T1 to T3 on screen. Status: T2 and T3 accepted by the user ("The Glow around the spokes, and the colour of the glow, now look fine"); T1 superseded by T4; T4 and T5 looked at on screen and accepted for now ("This looks good for now, subject to nothing changing my opinion once all the effects are in", 2026-12-14), to be looked at again once all the effects are in.
@@ -136,6 +144,7 @@ Why all were Now: each changes what the shader computes (a mask, a second fallof
 - The Loudness values above (M5.3.1) were chosen without seeing them, because the Director is not joined to the app until M5.4; they are starting points, to be tuned by the user at M7.3.
 - The Pulse values above (M5.3.2) were also chosen without seeing them, for the same reason, and are to be tuned by the user at M7.3. One limit: the renderer holds a ring's push to half the ring width (0.035 at the default width of 0.07), so the top of the `ringStrength` range only takes effect with wider rings.
 - The Highs and Drama ceilings values above (M5.3.3) were also chosen without seeing them, for the same reason, and are to be tuned by the user at M7.3. One limit: at full drama a full-strength ring's push would be 0.05, which the renderer holds at 0.035 with the default ring width, so rings reach their limit at about half drama.
+- The Loudness swell's fall and the Idle and rest values above (M5.3.4) were also chosen without seeing them, for the same reason, and are to be tuned by the user at M7.3. No new idle motion was added at M5.3.4; if idle looks too still at M5.4, a slow idle breath of the eye's size and glow is the candidate.
 - An open question from M4.1, still unanswered by the user: whether to move the eye-centre constant from (946, 858) to the measured centre of the hole, (944.5, 859.5). It would shift the black centre's mask and the haze's rim by the same amount.
 
 ## Reference image
