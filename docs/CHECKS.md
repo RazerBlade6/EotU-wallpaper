@@ -439,11 +439,14 @@ M4.1 measurements, on the development Mac (M5 Pro, macOS 26.7.3):
 
 ## M6.3 live check: pause and resume
 
-**Outcome: the launch passed; the rest is the user's to check.** On 2026-12-14, at M6.3, on the development Mac (M5 Pro, macOS 26.7.3), the app was bundled by `scripts/bundle.sh` (signed with the certificate; the bundle's self-test passed) and the bundled binary run directly, `--window --test-signal --stats`, for 8 seconds, on mains power.
+**Outcome: passed, except a launch on battery, which has not been run.** On 2026-12-14, at M6.3, on the development Mac (M5 Pro, macOS 26.7.3), the app was bundled by `scripts/bundle.sh` (signed with the certificate; the bundle's self-test passed) and the bundled binary run directly, `--window --test-signal --stats`, for 8 seconds, on mains power.
 
 - `swift test`: all tests pass (75, 326 and 325 in the three targets). The controller is tested with fake collaborators, so its tests use no Metal and no tap.
 - The run printed, in order, `audio: test signal in place of the tap`, `power: on mains power, Low Power Mode off`, `playback: running`, the `distance field:` line (ready 96.3 ms into launch), and then `audio: listening started, 48000 Hz 1 ch`, with no flag asking for it. From then on the `scene:` lines followed the signal (swell 0.00 in its opening silence, then 0.15, 0.54, 0.72) with `wake 1.00`, and the display lines read 60.0 callbacks/s and 60.0 frames/s. So listening starts by itself once the wallpaper has drawn.
-- Not checked, and the user's to check: Pause and Resume from the menu (the eye settling over about a second and stopping, and easing back in), a resume during the settle, pausing and resuming by unplugging and plugging in the charger and by Low Power Mode, a launch on battery, the settled line and its time, a pause with the screen locked (the deadline), a second display, and the real tap (the run used the test signal).
+- The user's check, on 2026-12-14, in one run of the bundled app from 15:44:59 to after 15:52:33: Pause and Resume work from the menu; a resume during the settle starts the slowdown and then picks up again without stopping; unplugging pauses and plugging in resumes; and the settled line read `playback: settled 15:50:53 after 1.0 s, listening stopped`.
+- The app's own log of that run agrees. Nine pauses settled, each between 0.98 and 1.01 s after it began (four by the user, five by power), and none at the deadline. A resume by hand on battery was followed by plugging in, and the app kept running. A pause by hand on battery was ended by Resume. At 15:52:00 the charger was unplugged and at 15:52:01 plugged in again: the pause settled at 15:52:01.27 and the app was running again at 15:52:01.37.
+- Not checked: a launch on battery or in Low Power Mode. The log shows every launch so far was on mains power (`Power at launch: on mains power, Low Power Mode off`), so `playback: paused by power` at launch and the still it should show have not been seen.
+- Also not checked: pausing and resuming by Low Power Mode, a pause with the screen locked (the deadline), a second display, whether there is a hitch at the frame where the tap is stopped, and which of the user's trials used the real tap.
 
 ## Carried forward from M2
 
