@@ -24,8 +24,12 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     let statusLineItem: NSMenuItem
     /// Opens the page of System Settings that holds the audio permission, through `onOpenAudioAccess`.
     let audioAccessItem: NSMenuItem
-    /// Opens the tuning panel, through `onShowTuning`.
+    /// Opens the tuning panel, through `onShowTuning`. Shown only while Option is held.
     let tuningItem: NSMenuItem
+    /// The app's version, never enabled. Shown only while Option is held.
+    let versionItem: NSMenuItem
+    /// Divides the Option-only items from Quit, and is hidden with them.
+    let optionSeparatorItem: NSMenuItem
     /// Pause while running, Resume while paused.
     let playbackItem: NSMenuItem
     let startAtLoginItem: NSMenuItem
@@ -38,18 +42,26 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     var onOpenAudioAccess: (@MainActor () -> Void)?
     /// Whether listening has raised its "can't hear audio" condition; asked each time the menu opens.
     var cannotHearAudio: @MainActor () -> Bool = { false }
+    /// Whether the Option key is held; asked each time the menu opens.
+    var isOptionDown: @MainActor () -> Bool = { NSEvent.modifierFlags.contains(.option) }
 
     private let playback: PlaybackController
     private let loginItem: LoginItemController
     private var statusItem: NSStatusItem?
 
     /// Builds the menu only; `install()` puts it in the menu bar, so tests need no status item.
-    init(playback: PlaybackController, loginItem: LoginItemController) {
+    init(
+        playback: PlaybackController,
+        loginItem: LoginItemController,
+        versionTitle: String = StatusMenu.versionTitle(of: .main)
+    ) {
         self.playback = playback
         self.loginItem = loginItem
         menu = NSMenu()
         statusLineItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         tuningItem = NSMenuItem(title: "Tuning…", action: #selector(showTuning(_:)), keyEquivalent: "")
+        versionItem = NSMenuItem(title: versionTitle, action: nil, keyEquivalent: "")
+        optionSeparatorItem = .separator()
         playbackItem = NSMenuItem(title: "", action: #selector(togglePlayback(_:)), keyEquivalent: "")
         startAtLoginItem = NSMenuItem(
             title: Self.startAtLoginTitle, action: #selector(toggleStartAtLogin(_:)), keyEquivalent: ""
@@ -61,9 +73,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         super.init()
 
         menu.delegate = self
-        // Each item's enabled state is set by hand: the status line and the hint never act, Start
-        // at Login is disabled by `updateStartAtLoginItems()`, and every other item keeps the
-        // default, enabled.
+        // Each item's enabled state is set by hand: the status line, the hint and the version
+        // never act, Start at Login is disabled by `updateStartAtLoginItems()`, and every other
+        // item keeps the default, enabled.
         menu.autoenablesItems = false
         tuningItem.target = self
         playbackItem.target = self
@@ -71,16 +83,21 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         audioAccessItem.target = self
         statusLineItem.isEnabled = false
         startAtLoginHintItem.isEnabled = false
+        versionItem.isEnabled = false
         updatePlaybackItems()
         updateStartAtLoginItems()
+        setOptionItemsShown(false)
         menu.addItem(statusLineItem)
-        menu.addItem(tuningItem)
         menu.addItem(playbackItem)
         menu.addItem(.separator())
         menu.addItem(startAtLoginItem)
         menu.addItem(startAtLoginHintItem)
         menu.addItem(audioAccessItem)
         menu.addItem(.separator())
+        // The Option-only items: Save Still Image… (M6.6) and Copy Diagnostics (M6.7) join them.
+        menu.addItem(tuningItem)
+        menu.addItem(versionItem)
+        menu.addItem(optionSeparatorItem)
         // No target: the action goes up the responder chain to the application.
         menu.addItem(
             withTitle: "Quit \(AppIdentity.name)",
@@ -124,6 +141,21 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         }
     }
 
+    /// The version line for a short version and a build number, as in the bundle's Info.plist.
+    nonisolated static func versionTitle(shortVersion: String?, build: String?) -> String {
+        guard let shortVersion, !shortVersion.isEmpty else { return "Version unknown" }
+        guard let build, !build.isEmpty else { return "Version \(shortVersion)" }
+        return "Version \(shortVersion) (\(build))"
+    }
+
+    /// The version line for `bundle`.
+    nonisolated static func versionTitle(of bundle: Bundle) -> String {
+        versionTitle(
+            shortVersion: bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+            build: bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        )
+    }
+
     @objc func showTuning(_ sender: Any?) {
         onShowTuning?()
     }
@@ -148,10 +180,18 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     /// Power can pause and resume the wallpaper without the menu, listening raises and clears its
     /// condition by itself, and the login item can be changed in System Settings, so all three are
-    /// checked each time the menu opens.
+    /// checked each time the menu opens. So is the Option key: the hidden items are shown when the
+    /// icon is clicked with Option held, and do not follow the key while the menu is open.
     func menuNeedsUpdate(_ menu: NSMenu) {
         updatePlaybackItems()
         updateStartAtLoginItems()
+        setOptionItemsShown(isOptionDown())
+    }
+
+    private func setOptionItemsShown(_ shown: Bool) {
+        for item in [tuningItem, versionItem, optionSeparatorItem] {
+            item.isHidden = !shown
+        }
     }
 
     private func updatePlaybackItems() {

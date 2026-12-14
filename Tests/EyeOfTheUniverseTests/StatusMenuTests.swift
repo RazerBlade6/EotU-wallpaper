@@ -38,28 +38,31 @@ private func makePlayback(
 
 @MainActor
 private func makeStatusMenu(playback: PlaybackController = makePlayback()) -> StatusMenu {
-    StatusMenu(playback: playback, loginItem: makeLoginItem())
+    StatusMenu(playback: playback, loginItem: makeLoginItem(), versionTitle: "Version 1.2.3 (45)")
 }
 
 @MainActor
 @Test func statusMenuHasPauseStartAtLoginAudioAccessAndQuit() throws {
     let statusMenu = makeStatusMenu()
     let menu = statusMenu.menu
-    #expect(menu.items.count == 9)
+    #expect(menu.items.count == 11)
     #expect(menu.items[0] === statusMenu.statusLineItem)
-    #expect(menu.items[1] === statusMenu.tuningItem)
 
-    let playback = menu.items[2]
+    let playback = menu.items[1]
     #expect(playback === statusMenu.playbackItem)
     #expect(playback.title == "Pause")
     #expect(playback.action == #selector(StatusMenu.togglePlayback(_:)))
     #expect(playback.target === statusMenu)
 
-    #expect(menu.items[3].isSeparatorItem)
-    #expect(menu.items[4] === statusMenu.startAtLoginItem)
-    #expect(menu.items[5] === statusMenu.startAtLoginHintItem)
-    #expect(menu.items[6] === statusMenu.audioAccessItem)
-    #expect(menu.items[7].isSeparatorItem)
+    #expect(menu.items[2].isSeparatorItem)
+    #expect(menu.items[3] === statusMenu.startAtLoginItem)
+    #expect(menu.items[4] === statusMenu.startAtLoginHintItem)
+    #expect(menu.items[5] === statusMenu.audioAccessItem)
+    #expect(menu.items[6].isSeparatorItem)
+    #expect(menu.items[7] === statusMenu.tuningItem)
+    #expect(menu.items[8] === statusMenu.versionItem)
+    #expect(menu.items[9] === statusMenu.optionSeparatorItem)
+    #expect(menu.items[9].isSeparatorItem)
 
     let quit = try #require(menu.items.last)
     #expect(quit.title == "Quit Eye of the Universe")
@@ -69,15 +72,68 @@ private func makeStatusMenu(playback: PlaybackController = makePlayback()) -> St
 }
 
 @MainActor
-@Test func theTuningItemIsTheFirstShownWhileRunning() throws {
+@Test func theTuningItemOpensThePanel() {
     let statusMenu = makeStatusMenu()
-    // The status line is above it, and hidden while running.
-    let tuning = try #require(statusMenu.menu.items.first { !$0.isHidden })
-    #expect(tuning === statusMenu.tuningItem)
+    let tuning = statusMenu.tuningItem
     #expect(tuning.title == "Tuning…")
     #expect(tuning.isEnabled)
     #expect(tuning.target === statusMenu)
     #expect(tuning.action == #selector(StatusMenu.showTuning(_:)))
+}
+
+// MARK: - The Option-only items
+
+/// The titles of the items shown, with "-" for a separator.
+@MainActor
+private func shownTitles(_ statusMenu: StatusMenu) -> [String] {
+    statusMenu.menu.items.filter { !$0.isHidden }.map { $0.isSeparatorItem ? "-" : $0.title }
+}
+
+@MainActor
+@Test func theHiddenItemsAreShownOnlyWhenTheMenuOpensWithOptionHeld() {
+    let statusMenu = makeStatusMenu()
+    var option = false
+    statusMenu.isOptionDown = { option }
+    let plain = ["Pause", "-", "Start at Login", "Audio Access…", "-", "Quit Eye of the Universe"]
+    let withOption = [
+        "Pause", "-", "Start at Login", "Audio Access…", "-",
+        "Tuning…", "Version 1.2.3 (45)", "-", "Quit Eye of the Universe",
+    ]
+
+    // Before the menu has ever opened they are hidden, whatever the key.
+    #expect(shownTitles(statusMenu) == plain)
+
+    statusMenu.menuNeedsUpdate(statusMenu.menu)
+    #expect(shownTitles(statusMenu) == plain)
+
+    option = true
+    // The key alone changes nothing; the menu has to open.
+    #expect(shownTitles(statusMenu) == plain)
+    statusMenu.menuNeedsUpdate(statusMenu.menu)
+    #expect(shownTitles(statusMenu) == withOption)
+
+    option = false
+    statusMenu.menuNeedsUpdate(statusMenu.menu)
+    #expect(shownTitles(statusMenu) == plain)
+}
+
+@MainActor
+@Test func theVersionItemIsALineThatNeverActs() {
+    let statusMenu = makeStatusMenu()
+    statusMenu.isOptionDown = { true }
+    statusMenu.menuNeedsUpdate(statusMenu.menu)
+    let version = statusMenu.versionItem
+    #expect(version.title == "Version 1.2.3 (45)")
+    #expect(!version.isEnabled)
+    #expect(version.action == nil)
+}
+
+@Test func theVersionLineIsMadeFromTheShortVersionAndTheBuild() {
+    #expect(StatusMenu.versionTitle(shortVersion: "0.1.0", build: "1") == "Version 0.1.0 (1)")
+    #expect(StatusMenu.versionTitle(shortVersion: "0.1.0", build: nil) == "Version 0.1.0")
+    #expect(StatusMenu.versionTitle(shortVersion: "0.1.0", build: "") == "Version 0.1.0")
+    #expect(StatusMenu.versionTitle(shortVersion: nil, build: "1") == "Version unknown")
+    #expect(StatusMenu.versionTitle(shortVersion: "", build: "1") == "Version unknown")
 }
 
 @MainActor
@@ -448,6 +504,8 @@ private let unavailableLook = StartAtLoginLook(title: "Start at Login", checked:
         #expect(statusMenu.playbackItem.isEnabled)
         #expect(statusMenu.audioAccessItem.isEnabled)
         #expect(!statusMenu.statusLineItem.isEnabled)
+        #expect(statusMenu.tuningItem.isEnabled)
+        #expect(!statusMenu.versionItem.isEnabled)
         #expect(statusMenu.startAtLoginItem.isEnabled == isEligibleLocation)
         #expect(!statusMenu.startAtLoginHintItem.isEnabled)
 

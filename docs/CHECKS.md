@@ -489,6 +489,14 @@ M4.1 measurements, on the development Mac (M5 Pro, macOS 26.7.3):
 - From the build folder nothing was registered and nothing stored: the run printed `login item: status not found, location not eligible` and no `first launch` line, and afterwards `defaults read local.eotu.wallpaper` reported that the domain does not exist. The rest of the launch was as before, at 60 frames a second.
 - Not checked, and the user's to check, with the app copied to the Applications folder (no copy was there at the time of this check): the first launch from there turns Start at Login on by itself (the menu item is ticked, the app is listed under Login Items in System Settings, and with `--stats` the line `login item: first launch, registered, status enabled` is printed); a second launch prints no `first launch` line; and after the item is turned off in the menu, the next launch leaves it off.
 
+## M6.5.4 live check: the Option-only items
+
+**Outcome: partly seen.** On 2026-12-14, at M6.5.4, on the development Mac (M5 Pro, macOS 26.7.3), the app was bundled by `scripts/bundle.sh` (the bundle's self-test passed) and the bundled binary run from the build folder, `--window --test-signal --stats`, for 7 seconds.
+
+- `swift test`: all tests pass (75, 370 and 325 in the three targets).
+- The run launched, listened and drew at 60 frames a second as before, with no error. The bundle's `Info.plist` carries version 0.1.0 and build 1, so the version line should read "Version 0.1.0 (1)".
+- Not checked, and the user's to check: a plain click on the icon shows no Tuning… item and no version; holding Option and clicking shows Tuning… and "Version 0.1.0 (1)" above Quit, with a separator under them; Tuning… opens the panel; and the version line is grey and does nothing.
+
 ## Carried forward from M2
 
 Things found or left open during M2, grouped by the step that closes them.
