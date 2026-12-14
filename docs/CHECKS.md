@@ -448,6 +448,18 @@ M4.1 measurements, on the development Mac (M5 Pro, macOS 26.7.3):
 - A launch on battery, the user's check, on 2026-12-14, in a later run with `--test-signal`: the app starts paused by power. Its output was `audio: test signal in place of the tap`, `login item: status not found, location not eligible`, `power: on battery power, Low Power Mode off`, `playback: paused by power`, and the `distance field:` line (ready 97.2 ms into launch). There was no `audio: listening started` line, so nothing listened.
 - Not checked: a launch in Low Power Mode on mains power, pausing and resuming by Low Power Mode, a pause with the screen locked (the deadline), a second display, whether there is a hitch at the frame where the tap is stopped, and which of the user's trials used the real tap.
 
+## M6.4 live check: visibility suspension
+
+**Outcome: partly seen.** On 2026-12-14, at M6.4, on the development Mac (M5 Pro, macOS 26.7.3), the launch, a hidden gap under 2 s and the log-only lock notifications were seen. The 2-second stop of listening, and the rest below, are the user's to check.
+
+- `swift test`: all tests pass (75, 351 and 325 in the three targets).
+- The app was bundled with `scripts/bundle.sh` and the bundled binary run directly in the desktop mode with `--test-signal --stats`, on mains power, for about 22 seconds. At 6 seconds the display was put to sleep with `pmset displaysleepnow`.
+- At launch the new window reported hidden and then visible within the same second, before the first frame, as check 6 found: `visibility: display 1 hidden 16:08:24 (occluded), 0 frames drawn`, then `playback: running`, then `visibility: display 1 visible 16:08:24 after 0.0 s, 0 frames drawn`, then `audio: listening started, 48000 Hz 1 ch`. So with nothing visible at the moment the controller started, no tap was started, and listening began when the display reported visible.
+- The display did not stay asleep: `screens slept` and `screens woke` both arrived at 16:08:30 and the display was hidden for 0.2 s (`visibility: display 1 hidden 16:08:30 (screens asleep), 359 frames drawn`, then `visible 16:08:30 after 0.2 s`). The Mac was in use, which woke it. Listening was not stopped and no `playback:` line was printed, as intended for a gap under 2 s.
+- The lock notifications are printed and hide nothing: `visibility: event 16:08:31: screen locked` and `visibility: event 16:08:31: screen unlocked` arrived with no hidden line of their own; the two hidden and visible pairs at 16:08:31 were `(occluded)`, each 0.0 s.
+- The display lines read 60.0 callbacks/s and 60.0 frames/s, interval 16.7 to 16.7 ms, throughout, before and after.
+- Not checked, and the user's to check: the 2-second stop itself and the restart when a display reappears (the display never stayed hidden for 2 s); a redraw of the still on a resize, at the end of a suspension, or on a tuning change; the real tap, including whether its start causes a stutter when the desktop reappears; the audio assertion going and the Mac idle-sleeping with listening suspended (check 9); a second display.
+
 ## Carried forward from M2
 
 Things found or left open during M2, grouped by the step that closes them.
@@ -456,10 +468,10 @@ Things found or left open during M2, grouped by the step that closes them.
 - M3.5.2 (rebuild triggers and the watchdog): closed. The watchdog treats zeros with the output device idle as the normal silent case. All three rebuild triggers were kept, because other kinds of output device (USB, HDMI or DisplayPort, AirPlay, multi-channel interfaces) are untried and a rebuild costs about a second. The "tap format changed" trigger and a failed rebuild have still never been seen live (see the M3.5.2 live check).
 - M4.1 (distance field): closed. Generation was timed in the self-test, at about 28 ms; the worst total seen, with a cold shader compile, was about 55 ms, against the target of under half a second (check 11). M4.2 timed the launch path and the new shaders (see the M4.2 live check). M4.3 measured a cold compile of 91.8 ms and a worst total of about 122 ms (see the M4.3 live check). M4.4 measured a cold compile of 95.6 ms and a worst total of about 125 ms (see the M4.4 live check). The revised glow measured a cold compile of 94.2 ms and a worst total of about 124 ms (see the M4.4 glow revision live check). M4.5 measured a cold compile of 106.3 ms and a worst total of about 136 ms (see the M4.5 live check). M4.6 measured a cold compile of 99.0 ms and a worst total of about 128 ms (see the M4.6 live check). M4.7 measured a cold compile of 101.0 ms and a worst total of about 130 ms (see the M4.7 live check). Every M4 shader is now in, so that figure is final for M4.
 - M6.4 (visibility suspension):
-  - Stopping capture when nothing is visible is now a requirement for the Mac to idle-sleep, not only a saving (check 9). Until it is built, the development build keeps the Mac awake for as long as it is listening.
-  - Confirm then that the Mac does idle-sleep with capture stopped; that was never observed directly.
-  - Decide whether the two undocumented lock notifications stay as a condition or become log-only: occlusion alone covered lock in every trial (check 6).
-  - Per-display suspension with more than one display is covered by unit tests only.
+  - Stopping capture when nothing is visible is built (M6.4): it stops 2 s after nothing is visible. That stop has not yet been seen live, because the display never stayed hidden for 2 s in the M6.4 live check. It is a requirement for the Mac to idle-sleep, not only a saving (check 9).
+  - Confirm that the Mac does idle-sleep with capture stopped; that is still not observed directly.
+  - The lock notifications question is decided: they are log-only (M6.4), because occlusion alone covered lock in every trial (check 6).
+  - Per-display suspension with more than one display is still covered by unit tests only.
 - M6.5.3 (Start at Login toggle): registering by default at first launch is not built yet. Still unchecked: that it stays off across a log-out, that the registration survives the app being replaced by a newer build, and the needs-approval path (check 8).
 - M7.1 (performance): the built-in display runs in a scaled mode, so the drawable is 3600 x 2338 pixels, larger than the panel's native size, which is 3024 x 1964: about 42% more pixels (PLAN section 1.2).
 - M7.4 (robustness walkthrough): connecting and disconnecting an external display, resolution and arrangement changes (check 5); the screen saver and fast user switching (check 6); other kinds of output device with the rebuild triggers (check 10).

@@ -74,7 +74,7 @@ Description: A music-reactive animated wallpaper for macOS that draws the Eye of
 - [x] 1. Playback state machine, with a test for every transition
 - [x] 2. Power monitor: battery and Low Power Mode, read at launch and on every change
 - [x] 3. Pause and resume: settle to the rest pose, stop drawing and listening, ease back in
-- [ ] 4. Visibility suspension: per-display pause, listening stops when nothing is visible, rest frame redraw
+- [x] 4. Visibility suspension: per-display pause, listening stops when nothing is visible, rest frame redraw
 - [ ] 5. Menu
   - [ ] 5.1. Eye glyph icon, dimmed while paused; Pause/Resume; status lines
   - [ ] 5.2. Audio Access… and the "can't hear audio" warning line
