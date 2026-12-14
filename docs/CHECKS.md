@@ -437,6 +437,14 @@ M4.1 measurements, on the development Mac (M5 Pro, macOS 26.7.3):
 - In the sleep trial one display line read `display 1: n/a callbacks/s, n/a frames/s, interval n/a, screen max 120 Hz, drawable bgr10a2Unorm 1920x1200`; every other one read 60.0 callbacks/s and 60.0 frames/s, interval 16.7 to 16.7 ms. This is expected: the system stops the display link while the display is asleep (check 6), so the second that line covers had no callbacks to measure.
 - Not checked: which signal carried the change in the sleep trial, the power source's own notification or the read at wake. The lines do not say.
 
+## M6.3 live check: pause and resume
+
+**Outcome: the launch passed; the rest is the user's to check.** On 2026-12-14, at M6.3, on the development Mac (M5 Pro, macOS 26.7.3), the app was bundled by `scripts/bundle.sh` (signed with the certificate; the bundle's self-test passed) and the bundled binary run directly, `--window --test-signal --stats`, for 8 seconds, on mains power.
+
+- `swift test`: all tests pass (75, 326 and 325 in the three targets). The controller is tested with fake collaborators, so its tests use no Metal and no tap.
+- The run printed, in order, `audio: test signal in place of the tap`, `power: on mains power, Low Power Mode off`, `playback: running`, the `distance field:` line (ready 96.3 ms into launch), and then `audio: listening started, 48000 Hz 1 ch`, with no flag asking for it. From then on the `scene:` lines followed the signal (swell 0.00 in its opening silence, then 0.15, 0.54, 0.72) with `wake 1.00`, and the display lines read 60.0 callbacks/s and 60.0 frames/s. So listening starts by itself once the wallpaper has drawn.
+- Not checked, and the user's to check: Pause and Resume from the menu (the eye settling over about a second and stopping, and easing back in), a resume during the settle, pausing and resuming by unplugging and plugging in the charger and by Low Power Mode, a launch on battery, the settled line and its time, a pause with the screen locked (the deadline), a second display, and the real tap (the run used the test signal).
+
 ## Carried forward from M2
 
 Things found or left open during M2, grouped by the step that closes them.
