@@ -543,6 +543,15 @@ Last log lines:
 - The user's check, on 2026-12-14: Copy Diagnostics from the menu and the pasted report look good, and the checks asked for were done (the report in desktop mode with the real tap, and one copied while paused), with nothing found wrong and nothing the user wanted left out.
 - Not checked: the report on battery and with a display hidden; an error-level log line and a redacted one in a real report; a second display.
 
+## M6.8 live check: the app icon
+
+**Outcome: partly seen.** On 2026-12-14, at M6.8, on the development Mac (M5 Pro, macOS 26.7.3).
+
+- `scripts/make-icon.sh` made `support/AppIcon.icns` (839 kB, ten sizes from 16 to 1024 pixels). Looked at as PNGs: at 512 pixels the eye with its glow on a black rounded tile; at 64 and 32 pixels still a violet starburst with a dark centre.
+- `scripts/bundle.sh` built the app with `Contents/Resources/AppIcon.icns`; the signature verifies and the bundle's self-test passed. `swift test`: all tests pass (75, 436 and 333 in the three targets); no Swift source changed at this step.
+- Asked for the bundled app's icon with `NSWorkspace.icon(forFile:)`, macOS returned this icon, with its own edge highlight and without the grey tile it puts behind an icon of the wrong shape.
+- Not checked, and the user's to check: the icon as Finder shows it for the app; and the places an app with no Dock icon shows one: Login Items and the Screen & System Audio Recording list in System Settings, the audio permission prompt, and the app's alerts. Those may show the old generic icon until the copy in the Applications folder is replaced with a new build.
+
 ## Carried forward from M2
 
 Things found or left open during M2, grouped by the step that closes them.

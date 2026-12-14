@@ -196,7 +196,9 @@ It should list "Eye of the Universe Signing" with the note `CSSMERR_TP_NOT_TRUST
 - `Sources/EyeOfTheUniverse`: the app.
 - `Tests/`: the tests.
 - `scripts/bundle.sh`: bundles and signs the app.
+- `scripts/make-icon.sh`: makes the app's icon from the artwork; run again only when the artwork or `scripts/make-icon.swift` changes.
 - `support/Info.plist`: the app's Info.plist.
+- `support/AppIcon.icns`: the app's icon, the eye on a black rounded square.
 - `images/`: source artwork.
 - `docs/`: the design, the roadmap, the check outcomes and the tracked changes to the look.
 

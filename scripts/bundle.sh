@@ -41,6 +41,13 @@ if ! plutil -lint -s "$APP/Contents/Info.plist"; then
     exit 1
 fi
 
+# The icon, made by scripts/make-icon.sh and named by CFBundleIconFile in the Info.plist.
+if [ ! -f "support/AppIcon.icns" ]; then
+    echo "error: support/AppIcon.icns is missing; run scripts/make-icon.sh" >&2
+    exit 1
+fi
+cp "support/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+
 # Resource bundles go in Contents/Resources, where Bundle.module looks first.
 found=0
 for bundle in "$BIN_DIR/$BUNDLE_PREFIX"*.bundle; do

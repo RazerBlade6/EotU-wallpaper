@@ -8,6 +8,8 @@
 	<string>Eye of the Universe</string>
 	<key>CFBundleExecutable</key>
 	<string>EyeOfTheUniverse</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>local.eotu.wallpaper</string>
 	<key>CFBundleInfoDictionaryVersion</key>
