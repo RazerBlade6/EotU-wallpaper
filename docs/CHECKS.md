@@ -507,6 +507,41 @@ M4.1 measurements, on the development Mac (M5 Pro, macOS 26.7.3):
 - The user's check, on 2026-12-14: Save Still Image… works from the menu, and with the saved still set as the macOS wallpaper, the change from the system wallpaper to the app's own, paused, at login is seamless. So the 10-bit depth stays; the 8-bit fallback was not needed.
 - Not checked: a second display, and the `still: saved` line with `--stats` in the user's run.
 
+## M6.7 live check: Copy Diagnostics
+
+**Outcome: partly seen.** On 2026-12-14, at M6.7, on the development Mac (M5 Pro, macOS 26.7.3).
+
+- `swift test`: all tests pass (75, 436 and 333 in the three targets).
+- The app was bundled by `scripts/bundle.sh` (the bundle's self-test passed) and the bundled binary run from the build folder, `--window --test-signal --stats --print-diagnostics`, for 9 seconds. Five seconds after launch it printed this report:
+
+```
+Eye of the Universe diagnostics, 2026-12-14 17:57:16
+App: version 0.1.0 (1), running 5 s
+System: macOS 26.7.3 (25G342), Mac17,9, Apple M5 Pro
+Launch flags: --window --test-signal --stats --print-diagnostics
+
+Preview window: 1920x1200 pixels, scale 2, 120 Hz, drawable bgr10a2Unorm, hidden (occluded)
+  drawing 60.0 frames/s, CPU 0.3 ms (worst 0.5), GPU 1.5 ms (worst 2.7)
+
+Playback: running
+Power: mains, Low Power Mode off
+
+Audio: listening, 48000 Hz 1 ch
+  100 callbacks/s, last sound 0.0 s ago, peak -37.0 dBFS over the last 10 s
+  rebuilds: 0, can't hear audio: no
+
+Start at Login: unavailable (status enabled), in the Applications folder: no, signature: certificate
+
+Last log lines:
+  17:57:11 [login] Launch: start at login status enabled, location not eligible
+  17:57:11 [power] Power at launch: on mains power, Low Power Mode off
+  17:57:11 [playback] Playback at launch: running
+```
+
+- It agreed with the `--stats` lines of the same second: the drawable (bgr10a2Unorm 1920x1200), 60.0 frames/s, 100 audio callbacks/s, 48000 Hz 1 ch, and the peak (-37.0 dBFS, the peak of the one second of signal after the test signal's opening silence). The launch flags, mains power, the running playback, the certificate signature, and Start at Login `unavailable` from the build folder with the raw status `enabled` (the copy in the Applications folder is registered) are all as they were. The three log lines are the three the app had logged since launch.
+- One wrinkle seen: the preview window was behind other windows, so the report said `hidden (occluded)` on the first line and `drawing 60.0 frames/s` on the second. Both are true: nothing suspends the `--window` preview, which is a development mode only.
+- Not checked, and the user's to check: the menu item (Option-click, Copy Diagnostics) and the paste, since this session cannot click the menu and did not touch the clipboard; the report in desktop mode with a real `Display N` line; the report while paused, on battery, with a display hidden, and with the real tap; an error-level log line and a redacted one in a real report; a second display.
+
 ## Carried forward from M2
 
 Things found or left open during M2, grouped by the step that closes them.

@@ -77,7 +77,7 @@ The version number is edited directly in `support/Info.plist` (`CFBundleShortVer
 open "build/Eye of the Universe.app"
 ```
 
-There is no Dock icon and no ordinary window. Each display's desktop shows the eye behind the icons, in place of plain black: the eye sharp and in its violet on black, with a soft glow, at rest while nothing plays, and moving with the audio while it is listening. Clicks still reach Finder. A small silhouette of the eye appears in the menu bar, dimmed while the wallpaper is paused; its menu has a "Pause" / "Resume" item, a "Start at Login" item, an "Audio Access…" item that opens the page of System Settings holding the audio permission, and "Quit Eye of the Universe", which brings the normal wallpaper back. Opened with Option held, the menu also shows "Tuning…", "Save Still Image…" and the app's version. The lock screen, Mission Control and the widget adding and moving mode show the real macOS wallpaper.
+There is no Dock icon and no ordinary window. Each display's desktop shows the eye behind the icons, in place of plain black: the eye sharp and in its violet on black, with a soft glow, at rest while nothing plays, and moving with the audio while it is listening. Clicks still reach Finder. A small silhouette of the eye appears in the menu bar, dimmed while the wallpaper is paused; its menu has a "Pause" / "Resume" item, a "Start at Login" item, an "Audio Access…" item that opens the page of System Settings holding the audio permission, and "Quit Eye of the Universe", which brings the normal wallpaper back. Opened with Option held, the menu also shows "Tuning…", "Save Still Image…", "Copy Diagnostics" and the app's version. The lock screen, Mission Control and the widget adding and moving mode show the real macOS wallpaper.
 
 To see the frame rate, run the bundled binary in a terminal with the development flag `--stats`:
 
@@ -150,6 +150,10 @@ The app reads the Mac's power source and Low Power Mode at launch, and again whe
 While it is listening, the app currently keeps the Mac from idle-sleeping. Pause or quit to let it sleep. Listening also stops when no display is visible, and the system then drops the audio assertion that was keeping the Mac awake. The Mac going on to idle-sleep has not been observed directly yet.
 
 Only one instance runs at a time. A second launch exits immediately with status 0 and the message "Eye of the Universe is already running." This also holds between the bare binary and the bundled app, because the guard is a lock file, `~/Library/Application Support/Eye of the Universe/instance.lock`.
+
+## If something is wrong
+
+Hold Option, click the menu bar icon and choose "Copy Diagnostics". A plain-text report is put on the clipboard, to paste into a message. It holds the app and macOS versions and the Mac's model, each display's size and drawing speed, the playback and power state, whether audio is arriving, Start at Login and how the app is signed, and the app's last 20 log lines. It holds no audio, no device or display names and no file paths, and nothing is sent anywhere. To print the same report to the terminal instead, once, five seconds after launch and without touching the clipboard, run with the development flag `--print-diagnostics`.
 
 ## The tuning panel
 

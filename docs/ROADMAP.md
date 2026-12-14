@@ -81,7 +81,7 @@ Description: A music-reactive animated wallpaper for macOS that draws the Eye of
   - [x] 5.3. Start at Login toggle, on by default, with the Applications-folder guard
   - [x] 5.4. Option-only items: Tuning…, Save Still Image…, Copy Diagnostics and the version
 - [x] 6. Save Still Image: the rest pose for each display at its native size
-- [ ] 7. Copy Diagnostics report
+- [x] 7. Copy Diagnostics report
 - [ ] 8. App icon
 
 ## M7 — Tuning and hardening
