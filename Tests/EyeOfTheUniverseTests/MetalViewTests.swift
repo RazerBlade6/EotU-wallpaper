@@ -459,6 +459,19 @@ private let delayTiming = SoundTiming(soundTime: 10, windowCentre: 0.02, hop: 0.
     #expect(view.performance.worstBeatDelay == nil)
 }
 
+@Test func timeStatsLineHasTheAgreedShape() {
+    let line = MetalView.timeStatsLine(
+        displayID: 1, cpuTime: 0.00031, worstCPUTime: 0.00052, gpuTime: 0.00148, worstGPUTime: 0.00271
+    )
+    #expect(line == "display 1 time: CPU 0.31 ms (worst 0.52), GPU 1.48 ms (worst 2.71)")
+    let withoutWorst = MetalView.timeStatsLine(
+        displayID: 1, cpuTime: 0.00031, worstCPUTime: nil, gpuTime: 0.00148, worstGPUTime: nil
+    )
+    #expect(withoutWorst == "display 1 time: CPU 0.31 ms (worst n/a), GPU 1.48 ms (worst n/a)")
+    #expect(MetalView.timeStatsLine(displayID: 1, cpuTime: nil, worstCPUTime: nil, gpuTime: 0.00148, worstGPUTime: 0.00271) == nil)
+    #expect(MetalView.timeStatsLine(displayID: 1, cpuTime: 0.00031, worstCPUTime: 0.00052, gpuTime: nil, worstGPUTime: nil) == nil)
+}
+
 @Test func delayStatsLineHasTheAgreedShape() {
     let reading = PerformanceReading(delay: 0.0481, beatDelay: 0.0587, worstBeatDelay: 0.0716)
     #expect(MetalView.delayStatsLine(displayID: 1, performance: reading) == "display 1 delay: 48 ms, beats 59 ms, worst 72 ms")

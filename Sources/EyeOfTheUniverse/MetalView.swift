@@ -368,9 +368,37 @@ final class MetalView: NSView {
         )
         // Written straight to the descriptor: unbuffered, so nothing is lost when the process is killed.
         FileHandle.standardOutput.write(Data((line + "\n").utf8))
+        let timeLine = Self.timeStatsLine(
+            displayID: displayID,
+            cpuTime: cpuTimes.average,
+            worstCPUTime: cpuTimes.worst,
+            gpuTime: gpuTimes.average,
+            worstGPUTime: gpuTimes.worst
+        )
+        if let timeLine {
+            FileHandle.standardOutput.write(Data((timeLine + "\n").utf8))
+        }
         if let delayLine = Self.delayStatsLine(displayID: displayID, performance: performance) {
             FileHandle.standardOutput.write(Data((delayLine + "\n").utf8))
         }
+    }
+
+    /// The mean and the worst CPU and GPU time of the frames drawn over the last second, in
+    /// milliseconds, as `display 1 time: CPU 0.31 ms (worst 0.52), GPU 1.48 ms (worst 2.71)`; `nil`
+    /// without both means. A worst that is missing reads `n/a`.
+    nonisolated static func timeStatsLine(
+        displayID: CGDirectDisplayID,
+        cpuTime: Double?,
+        worstCPUTime: Double?,
+        gpuTime: Double?,
+        worstGPUTime: Double?
+    ) -> String? {
+        guard let cpuTime, let gpuTime else { return nil }
+        func ms(_ seconds: Double) -> String { String(format: "%.2f", seconds * 1000) }
+        let worstCPU = worstCPUTime.map(ms) ?? "n/a"
+        let worstGPU = worstGPUTime.map(ms) ?? "n/a"
+        return "display \(displayID) time: CPU \(ms(cpuTime)) ms (worst \(worstCPU)), "
+            + "GPU \(ms(gpuTime)) ms (worst \(worstGPU))"
     }
 
     /// The delays from the sound to the screen, in whole milliseconds, as
