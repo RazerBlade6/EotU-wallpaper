@@ -86,9 +86,10 @@ Description: A music-reactive animated wallpaper for macOS that draws the Eye of
 
 ## M7 — Tuning and hardening
 
-- [ ] 1. Performance against the budget: drawing time per frame, a steady 60 fps, sound-to-screen
+- [x] 1. Performance against the budget: drawing time per frame, a steady 60 fps, sound-to-screen
       delay under 100 ms, near-zero cost when paused or hidden
-- [ ] 2. Quality levels, applied only if over budget: rays first, then particles, then glow
+- [x] 2. Quality levels, applied only if over budget: rays first, then particles, then glow
+      (not built: within budget at M7.1)
 - [ ] 3. Look tuning by the user in the panel; sign-off; tuned values baked in as defaults
 - [ ] 4. Robustness walkthrough: sleep and wake, lock, output device switches, Spaces, display hot-plug
 - [ ] 5. Soak: eight hours with flat memory; thirty minutes of music with no fan noise

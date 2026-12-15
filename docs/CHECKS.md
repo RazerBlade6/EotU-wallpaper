@@ -552,6 +552,74 @@ Last log lines:
 - Asked for the bundled app's icon with `NSWorkspace.icon(forFile:)`, macOS returned this icon, with its own edge highlight and without the grey tile it puts behind an icon of the wrong shape.
 - Not checked, and the user's to check: the icon as Finder shows it for the app; and the places an app with no Dock icon shows one: Login Items and the Screen & System Audio Recording list in System Settings, the audio permission prompt, and the app's alerts. Those may show the old generic icon until the copy in the Applications folder is replaced with a new build.
 
+## M7.1 check: performance against the budget
+
+**Outcome: passed, with two criteria reworded with the user**, on 2026-12-15, at M7.1, on the development Mac (M5 Pro, Mac17,9, macOS 26.7.3), built-in display, mains power.
+
+Setup
+
+- A small code change came first (commit `6118d82`): `--stats` now prints one more line per display about once a second, `display 1 time: CPU 0.31 ms (worst 0.52), GPU 1.48 ms (worst 2.71)` (that string is the format example from the test, not a measurement): the mean and worst CPU and GPU time of the frames drawn over the last second. `swift test`: all tests pass (75, 437 and 333 in the three targets).
+- The app was bundled with `scripts/bundle.sh` (signed with the certificate; the bundle's self-test passed) and run in desktop mode with `--stats`, the output kept in a log, and the process sampled every 5 seconds with `top` (CPU, CPU time, memory).
+- The drawable was 3600x2338 (bgr10a2Unorm): the built-in display was in a scaled mode, not its native 3024x1964, so about 1.4 times the pixels the criterion in PLAN section 7 assumed. Screen maximum 120 Hz.
+- A first launch, with the binary run directly from the assistant's shell, heard nothing: the tap delivered all zeros, the watchdog rebuilt it twice (`nothing heard`) and the "can't hear audio" condition was raised, because macOS ties the audio permission to the process that launched the binary. The run that counts was started with `open --stdout`, as the README already says to. The two minutes of the first launch were kept as a reading with the tap delivering zeros: GPU about 4.4 to 4.8 ms a frame, CPU about 5.5 to 6% of one core by `top`.
+- The user drove four stretches: real music, silence, paused from the menu, and hidden behind a full-screen app.
+
+Music, 12:12:25 to 12:27:51 (926 s, 925 once-a-second readings)
+
+- Every one of the 925 display lines read 60.0 callbacks/s and 60.0 frames/s, with the longest interval 16.7 ms. No skipped callback.
+- CPU time per frame: mean 0.30 ms, 95th percentile of the one-second means 0.33 ms, worst single frame 0.88 ms.
+- GPU time per frame: mean 5.36 ms, median 5.34, lowest one-second mean 4.79, 95th percentile 5.66, highest one-second mean 6.29, worst single frame 7.22 ms.
+- Delay from sound to screen: mean 51.5 ms (highest one-second mean 52); beats mean 62.0 ms (highest 63); the worst beat in any second 72 ms, 67 ms on average. As at M5.6 this leaves out the tap's own delay (the plan's estimate is 10 to 20 ms), which was not measured; with it a beat is about 72 to 82 ms on average and about 82 to 92 ms at worst, under 100 ms.
+- CPU by `top`: mean 6.1% of one core (56.37 s of CPU time over 919 s), highest 5-second reading 7.8%.
+- Memory by `top`: 290 MB at the start and at the end of the stretch.
+- Sparks: 838 on average, 1344 at most. Eight of the seconds were silent, probably gaps between tracks.
+
+Silence, 12:27:51 to 12:30:05 (134 s)
+
+- 133 of 134 seconds at 60.0. One second, 12:30:05, read 56.0 frames/s with a longest interval of 54.9 ms. The pause from the menu is logged at 12:30:06, so the menu was probably open; the cause was not investigated.
+- CPU 0.24 ms a frame; GPU mean 4.81 ms (worst frame 8.33); delay 52 ms, beats 62 ms, worst 74 ms; `top` 5.4% of one core; memory 290 to 295 MB.
+- So the GPU cost is nearly the same in silence as with music: it is the full-screen passes, not the sparks.
+
+Paused, 12:30:08 to 12:32:54 (166 s)
+
+- `playback: event 12:30:06: paused by user`, `audio: listening stopped`, `playback: settled 12:30:07 after 1.0 s, listening stopped`. No display, time or delay lines for the whole stretch, so no frames were drawn.
+- CPU: 0.01 s of CPU time over 162 s (0.01% of one core). Memory fell from 224 MB to 161 MB.
+- The system's power log (`pmset -g log`) shows `coreaudiod` releasing the app's `PreventUserIdleSystemSleep` audio assertion at 12:30:07, after 18 min 8 s.
+
+Hidden, 12:33:00 to 12:35:03 (123 s)
+
+- After a resume at 12:32:55, `playback: event 12:32:59: listening suspended, nothing visible`; `listening resumed, a display is visible` at 12:35:04. No display, time or delay lines in between.
+- CPU: 0.09 s of CPU time over 117 s (0.08% of one core). Memory 162 to 180 MB.
+- After the stretch the app drew at 60.0 again (37 seconds read, all 60.0) with memory at 251 MB.
+
+Where the CPU goes
+
+- A 5-second `sample` of the process while drawing in silence found no hot spot. The main thread was idle in about 97% of the samples; `MetalView.step` was in 62 of 3942 (1.6%), about half of that in Metal's encoder set-up inside `Renderer.encodeFrame`. The audio thread was in the app's IOProc in 2 of 3942 samples (under 0.1%). The rest of the 6% is Metal's and Core Animation's own threads submitting and presenting 60 frames a second.
+- The app's own frame work, 0.30 ms a frame at 60 frames a second, is about 1.8% of one core.
+
+GPU share of the chip
+
+- The user ran `sudo powermetrics --samplers gpu_power -i 1000 -n 15` twice. Without the wallpaper running (12:40:06 to 12:40:20): GPU active 1.7% of the time on average, at 338 MHz, 10 mW. With the wallpaper drawing and music playing (12:43:16 to 12:43:30), at 3600x2338: GPU active 48.9% of the time on average, almost all of it at 338 MHz, the lowest of the GPU's clock speeds (the top one listed is 1620 MHz), 750 mW; over the same seconds the app's `time:` lines read GPU 5.33 ms a frame and 60.0 frames/s.
+- So the time per frame is long because the GPU stays at about a fifth of its top clock speed. Scaled by clock speed (338/1620), 5.33 ms is about 1.1 ms at the top speed, and the whole system's GPU activity with the wallpaper drawing is about 10% of the chip (about 7% the wallpaper's own frames; most of the rest is the system compositing the desktop 60 times a second, not measured separately). This scaling assumes GPU throughput is proportional to clock speed, which was not measured.
+- Estimate for the friend's M3 Pro, using the plan's assumption that it is about half as fast: roughly 14 to 20% of its GPU depending on the display's pixel count, at or just under a fifth. The real figure is still to be read from the friend's diagnostics report (check 13).
+
+Against the criteria, decided with the user on 2026-12-15
+
+- A steady 60 fps, the delay under 100 ms, and no frames, no capture and effectively no CPU while paused or hidden: met as written.
+- GPU: 5.36 ms a frame is over the criterion's 2 ms as it was written. The 2 ms figure stood in for "under a fifth of the graphics chip" and assumed a GPU at full speed. The user approved rewording it to 2 ms at the GPU's top clock speed; by that measure the wallpaper is at about 1.1 ms. So quality levels (M7.2) are not needed and were not built.
+- CPU: 6.1% of one core is above "at most a few percent". The user accepted it, since the app's own work is under 2% and the rest is the cost of presenting 60 frames a second, and the criterion was reworded to the measured figure.
+- The user's own observations before the run, from the tuning panel over a long session (the process had been up 12 h 14 min when sampled): 60 fps stable, the largest sound-to-screen delay seen 63 ms and about 50 ms on average, beats about 60 ms on average and about 70 ms at worst, and the battery going from 95% to 94% over about 30 minutes of music on battery power. That process, sampled before the run: 5 min 38 s of CPU time in 12 h 14 min, 7.0 to 7.4% of one core while drawing, memory footprint 331 MB with a peak of 403 MB.
+
+Not checked, or left open
+
+- The tap's own delay (still the plan's estimate).
+- The native 3024x1964 mode; by pixel count the GPU time there would be about 3.8 ms a frame at the lowest clock speed (an estimate).
+- A second display.
+- Whether memory is flat over hours: 290 MB was flat over 15 minutes here, and the 331 MB of the 12-hour process has no launch reading to compare with. This belongs to the soak at M7.5.
+- Seen, for M7.4, not investigated: during the music stretch the power log shows a `PreventUserIdleDisplaySleep` assertion held by `coreaudiod` under the app's audio context for 18 min 8 s and released at the pause at 12:30:07, together with the system-sleep one. In a later listening stretch in silence `pmset -g assertions` showed only the `PreventUserIdleSystemSleep` one (`Created for PID` the app, resource `audio-in`) and no display-sleep assertion. What brings the display-sleep one about is not known.
+- The one slow second at 12:30:05 (above).
+- The M5.6 follow-up on skipped callbacks in windowed runs just after builds: in this desktop-mode run the only readings off 60.0 were the first second after launch (58.0 frames/s, longest interval 49.3 ms) and the one at 12:30:05. The windowed case itself was not rerun.
+
 ## Carried forward from M2
 
 Things found or left open during M2, grouped by the step that closes them.

@@ -129,6 +129,14 @@ scene: swell 0.42, flow 0.35, 212 sparks, wake 1.00
 
 It gives the loudness swell, the flow speed, the number of sparks alive and the wake (1.00 awake, 0.00 at rest).
 
+While it is drawing, `--stats` prints one more line per display about once a second, with the mean and the worst CPU and GPU time of the frames drawn over the last second, in milliseconds. For example:
+
+```
+display 1 time: CPU 0.31 ms (worst 0.52), GPU 1.48 ms (worst 2.71)
+```
+
+The GPU time depends on the GPU's clock speed, so on a lightly loaded GPU, which runs slowly, it overstates the load.
+
 While it is listening, `--stats` also prints one more line per display about once a second, with the delay from sound to screen in whole milliseconds (see the tuning panel below): the mean for the steady features, the mean for beats and the largest beat delay in the last second. For example:
 
 ```
