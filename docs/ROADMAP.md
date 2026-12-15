@@ -90,7 +90,8 @@ Description: A music-reactive animated wallpaper for macOS that draws the Eye of
       delay under 100 ms, near-zero cost when paused or hidden
 - [x] 2. Quality levels, applied only if over budget: rays first, then particles, then glow
       (not built: within budget at M7.1)
-- [ ] 3. Look tuning by the user in the panel; sign-off; tuned values baked in as defaults
+- [x] 3. Look tuning by the user in the panel; Save as Default in the panel, so each Mac keeps its own default
+      (tuned values not baked in, by the user's decision)
 - [ ] 4. Robustness walkthrough: sleep and wake, lock, output device switches, Spaces, display hot-plug
 - [ ] 5. Soak: eight hours with flat memory; thirty minutes of music with no fan noise
 - [ ] 6. Evaluation: the function, look, performance and robustness criteria in PLAN section 7 checked off

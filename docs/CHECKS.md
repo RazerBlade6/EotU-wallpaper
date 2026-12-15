@@ -620,6 +620,22 @@ Not checked, or left open
 - The one slow second at 12:30:05 (above).
 - The M5.6 follow-up on skipped callbacks in windowed runs just after builds: in this desktop-mode run the only readings off 60.0 were the first second after launch (58.0 frames/s, longest interval 49.3 ms) and the one at 12:30:05. The windowed case itself was not rerun.
 
+## M7.3 live check: Save as Default
+
+**Outcome: not yet seen on screen; tests and bundle only.** On 2026-12-15, at M7.3, on the development Mac (M5 Pro, macOS 26.7.3).
+
+- `swift test`: all tests pass (75, 458 and 333 in the three targets). 21 are new: 15 for the store and 6 for the panel. They cover loading with neither, either and both of `tuning.json` and `default-tuning.json`; a bad default file; saving as the default (the file written, `tuning.json` removed, a pending save cancelled, nothing applied); saving when the tuning is the baked values; a failed write changing nothing; both resets with and without a saved default; the round trip through a second store; and, in the panel, the button's title and enabled state, a declined confirmation, the three Reset choices, the bold state against the saved default, and both alerts' strings and button order. No existing assertion changed meaning.
+- The app was bundled by `scripts/bundle.sh`, signed, and the bundle's self-test passed.
+- Layout, measured off screen with a temporary test (since removed): with the checkbox on the buttons' line the content needed 443 points, more than the panel's default width of 440 and its minimum of 380. With the checkbox moved to the right end of the delay line, the content's fitting width is 346 points. At the minimum width the delay text can be cut short at its end.
+
+Not checked, and the user's to check
+
+- The panel on screen: no test shows a window, and the app was not run.
+- The "Save as Default…" button between "Copy as JSON" and "Reset…", and both alerts: "Save the current values as the default?" (Save and Cancel), and "Reset every value to its default?" with its third button, "Original Values", once a default has been saved.
+- The layout at the default width and at the minimum width, including the "Test signal" checkbox at the right end of the delay line.
+- Saving a default on the user's Mac, then changing values and choosing Reset…, which should return to the saved default, and Original Values, which should return to the baked values and keep the saved default.
+- That a label is bold against the saved default and not the baked value.
+
 ## Carried forward from M2
 
 Things found or left open during M2, grouped by the step that closes them.
