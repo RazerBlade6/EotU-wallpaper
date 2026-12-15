@@ -4,10 +4,10 @@ import EyeCore
 import Foundation
 import Testing
 
-// Every panel here is built on a store whose file is in a fresh temporary folder, never in
+// Every panel here is built on a store whose two files are in a fresh temporary folder, never in
 // Application Support, with a scheduler that only keeps the delayed work. The panel is never shown,
 // its meter timer is never scheduled, nothing is put on the pasteboard and no alert is run: copying
-// and confirming a reset go through closures that record their calls.
+// and confirming a save as the default or a reset go through closures that record their calls.
 
 /// Keeps scheduled work without running it.
 @MainActor
@@ -25,6 +25,7 @@ private final class KeepingScheduler {
 private final class PanelHarness {
     let folder: URL
     let fileURL: URL
+    let defaultFileURL: URL
     let scheduler = KeepingScheduler()
     let realTap = FakeTap()
     let testTap = FakeTap()
@@ -33,25 +34,38 @@ private final class PanelHarness {
     var meterReads = 0
     var performanceReads = 0
     var confirms = 0
-    var confirmAnswer = false
+    var resetChoice = TuningPanelController.ResetChoice.cancel
+    /// What each request to confirm a reset was given: whether a default is saved.
+    var resetAskedWithSavedDefault: [Bool] = []
+    var saveConfirms = 0
+    var saveAnswer = false
     var copies: [String] = []
     private(set) var store: TuningStore!
     private(set) var listening: ListeningController!
     private(set) var testSignal: TestSignalSwitch!
     private(set) var panel: TuningPanelController!
 
-    /// `fileText`, if given, is written to the store's file before the store is made. `startsOn`:
-    /// the switch starts with the test signal on.
-    init(fileText: String? = nil, startsOn: Bool = false, schedulesMeterTimer: Bool = false) throws {
+    /// `fileText` and `defaultText`, if given, are written to the store's tuning file and default
+    /// file before the store is made. `startsOn`: the switch starts with the test signal on.
+    init(
+        fileText: String? = nil,
+        defaultText: String? = nil,
+        startsOn: Bool = false,
+        schedulesMeterTimer: Bool = false
+    ) throws {
         folder = FileManager.default.temporaryDirectory
             .appending(path: "TuningPanelTests-\(UUID().uuidString)", directoryHint: .isDirectory)
         fileURL = folder.appending(path: "tuning.json", directoryHint: .notDirectory)
-        if let fileText {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try Data(fileText.utf8).write(to: fileURL)
+        defaultFileURL = folder.appending(path: "default-tuning.json", directoryHint: .notDirectory)
+        for (text, url) in [(fileText, fileURL), (defaultText, defaultFileURL)] {
+            if let text {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try Data(text.utf8).write(to: url)
+            }
         }
         store = TuningStore(
             fileURL: fileURL,
+            defaultFileURL: defaultFileURL,
             schedule: { [unowned self] in self.scheduler.schedule($0, $1) },
             apply: { _ in },
             applyAnalysis: { _ in }
@@ -79,13 +93,31 @@ private final class PanelHarness {
                 self.performanceReads += 1
                 return self.performance
             },
+            confirmSaveAsDefault: { [unowned self] in
+                self.saveConfirms += 1
+                return self.saveAnswer
+            },
             confirmReset: { [unowned self] in
                 self.confirms += 1
-                return self.confirmAnswer
+                self.resetAskedWithSavedDefault.append($0)
+                return self.resetChoice
             },
             copy: { [unowned self] in self.copies.append($0) },
             schedulesMeterTimer: schedulesMeterTimer
         )
+    }
+
+    var defaultFileExists: Bool { FileManager.default.fileExists(atPath: defaultFileURL.path(percentEncoded: false)) }
+
+    /// The keys of the rows whose names are bold, checked against both `isMarkedChanged` and the
+    /// font.
+    func boldKeys() -> [String] {
+        let marked = panel.rows.filter(\.isMarkedChanged).map(\.parameter.key)
+        let bold = panel.rows
+            .filter { $0.nameLabel.font?.fontDescriptor.symbolicTraits.contains(.bold) == true }
+            .map(\.parameter.key)
+        #expect(marked == bold)
+        return marked
     }
 
     func row(_ key: String) throws -> TuningRow {
@@ -232,13 +264,13 @@ private func parameter(_ key: String) throws -> TuningParameter {
     harness.store.set(flowGain, to: 1.5)
     let changed = harness.store.tuning
 
-    harness.confirmAnswer = false
+    harness.resetChoice = .cancel
     try sendAction(of: harness.panel.resetButton)
     #expect(harness.confirms == 1)
     #expect(harness.store.tuning == changed)
     #expect(harness.panel.rows.filter(\.isMarkedChanged).count == 2)
 
-    harness.confirmAnswer = true
+    harness.resetChoice = .toDefault
     try sendAction(of: harness.panel.resetButton)
     #expect(harness.confirms == 2)
     #expect(harness.store.tuning == .defaults)
@@ -393,4 +425,164 @@ private func parameter(_ key: String) throws -> TuningParameter {
     #expect(harness.performanceReads == 1)
     #expect(harness.panel.delayLabel.stringValue == "Sound to screen 48 ms · beats 59 ms · worst 72 ms")
     #expect(harness.panel.performanceLabel.stringValue == "60.0 frames/s · CPU 0.42 ms · GPU 1.10 ms")
+}
+
+// MARK: - Save as Default
+
+@MainActor
+@Test func saveAsDefaultSitsBetweenCopyAndReset() throws {
+    let harness = try PanelHarness()
+    defer { harness.cleanUp() }
+    let panel: TuningPanelController = harness.panel
+    #expect(panel.saveDefaultButton.title == "Save as Default…")
+    #expect(panel.copyButton.title == "Copy as JSON")
+    #expect(panel.resetButton.title == "Reset…")
+    let controls = try #require(panel.saveDefaultButton.superview as? NSStackView)
+    let order = controls.arrangedSubviews
+    let copy = try #require(order.firstIndex { $0 === panel.copyButton })
+    let save = try #require(order.firstIndex { $0 === panel.saveDefaultButton })
+    let reset = try #require(order.firstIndex { $0 === panel.resetButton })
+    #expect(copy + 1 == save)
+    #expect(save + 1 == reset)
+}
+
+@MainActor
+@Test func saveAsDefaultIsEnabledOnlyWhileTheTuningDiffersFromTheDefault() throws {
+    let harness = try PanelHarness()
+    defer { harness.cleanUp() }
+    let button = harness.panel.saveDefaultButton
+    let row = try harness.row("eyeScale")
+    #expect(!button.isEnabled)
+
+    row.slider.doubleValue = 1.1
+    try sendAction(of: row.slider)
+    #expect(button.isEnabled)
+
+    row.slider.doubleValue = row.parameter.defaultValue
+    try sendAction(of: row.slider)
+    #expect(!button.isEnabled)
+
+    row.slider.doubleValue = 1.1
+    try sendAction(of: row.slider)
+    harness.saveAnswer = true
+    try sendAction(of: button)
+    #expect(harness.saveConfirms == 1)
+    #expect(harness.store.defaultTuning.eyeScale == 1.1)
+    #expect(harness.defaultFileExists)
+    #expect(!button.isEnabled)
+
+    harness.store.set(row.parameter, to: 0.5)
+    #expect(button.isEnabled)
+
+    harness.resetChoice = .toDefault
+    try sendAction(of: harness.panel.resetButton)
+    #expect(harness.store.tuning.eyeScale == 1.1)
+    #expect(!button.isEnabled)
+
+    harness.resetChoice = .toBaked
+    try sendAction(of: harness.panel.resetButton)
+    #expect(harness.store.tuning == .defaults)
+    #expect(button.isEnabled)
+}
+
+@MainActor
+@Test func saveAsDefaultSavesNothingUnlessConfirmed() throws {
+    let harness = try PanelHarness()
+    defer { harness.cleanUp() }
+    harness.store.set(try parameter("eyeScale"), to: 1.1)
+    let tuning = harness.store.tuning
+
+    harness.saveAnswer = false
+    try sendAction(of: harness.panel.saveDefaultButton)
+    #expect(harness.saveConfirms == 1)
+    #expect(harness.store.defaultTuning == .defaults)
+    #expect(harness.store.tuning == tuning)
+    #expect(!harness.defaultFileExists)
+    #expect(harness.panel.saveDefaultButton.isEnabled)
+    #expect(harness.boldKeys() == ["eyeScale"])
+}
+
+@MainActor
+@Test func resetOffersTheBakedValuesOnlyWithASavedDefault() throws {
+    let harness = try PanelHarness(defaultText: #"{"eyeScale": 1.2}"#)
+    defer { harness.cleanUp() }
+    let saved = harness.store.defaultTuning
+    #expect(saved.eyeScale == 1.2)
+    harness.store.set(try parameter("flowGain"), to: 1.5)
+    let changed = harness.store.tuning
+
+    harness.resetChoice = .cancel
+    try sendAction(of: harness.panel.resetButton)
+    #expect(harness.store.tuning == changed)
+
+    harness.resetChoice = .toDefault
+    try sendAction(of: harness.panel.resetButton)
+    #expect(harness.store.tuning == saved)
+
+    harness.store.set(try parameter("flowGain"), to: 1.5)
+    harness.resetChoice = .toBaked
+    try sendAction(of: harness.panel.resetButton)
+    #expect(harness.store.tuning == .defaults)
+    #expect(harness.store.defaultTuning == saved)
+    #expect(harness.confirms == 3)
+    #expect(harness.resetAskedWithSavedDefault == [true, true, true])
+
+    let unsaved = try PanelHarness()
+    defer { unsaved.cleanUp() }
+    unsaved.store.set(try parameter("flowGain"), to: 1.5)
+    unsaved.resetChoice = .toDefault
+    try sendAction(of: unsaved.panel.resetButton)
+    #expect(unsaved.store.tuning == .defaults)
+    #expect(unsaved.resetAskedWithSavedDefault == [false])
+}
+
+@MainActor
+@Test func namesAreBoldWhereTheyDifferFromTheSavedDefault() throws {
+    let harness = try PanelHarness(defaultText: #"{"eyeScale": 1.2}"#)
+    defer { harness.cleanUp() }
+    #expect(try harness.row("eyeScale").slider.doubleValue == 1.2)
+    #expect(harness.boldKeys().isEmpty)
+
+    harness.resetChoice = .toBaked
+    try sendAction(of: harness.panel.resetButton)
+    #expect(harness.boldKeys() == ["eyeScale"])
+
+    harness.resetChoice = .toDefault
+    try sendAction(of: harness.panel.resetButton)
+    #expect(harness.boldKeys().isEmpty)
+
+    let flowGain = try harness.row("flowGain")
+    flowGain.slider.doubleValue = 1.5
+    try sendAction(of: flowGain.slider)
+    #expect(harness.boldKeys() == ["flowGain"])
+
+    harness.saveAnswer = true
+    try sendAction(of: harness.panel.saveDefaultButton)
+    #expect(harness.boldKeys().isEmpty)
+
+    harness.resetChoice = .toBaked
+    try sendAction(of: harness.panel.resetButton)
+    #expect(harness.boldKeys() == ["eyeScale", "flowGain"])
+}
+
+@MainActor
+@Test func theAlertsReadAsDescribed() {
+    let save = TuningPanelController.saveAsDefaultAlert()
+    #expect(save.messageText == "Save the current values as the default?")
+    #expect(save.informativeText == "Reset will return to these values from now on.")
+    #expect(save.buttons.map(\.title) == ["Save", "Cancel"])
+
+    let reset = TuningPanelController.resetAlert(hasSavedDefault: false)
+    #expect(reset.messageText == "Reset every value to its default?")
+    #expect(reset.informativeText == "This discards the tuning saved on this Mac.")
+    #expect(reset.buttons.map(\.title) == ["Reset", "Cancel"])
+
+    let resetWithDefault = TuningPanelController.resetAlert(hasSavedDefault: true)
+    #expect(resetWithDefault.messageText == "Reset every value to its default?")
+    #expect(
+        resetWithDefault.informativeText
+            == "Reset returns to the default you saved. Original Values returns to the values the app came with, "
+            + "and keeps your saved default."
+    )
+    #expect(resetWithDefault.buttons.map(\.title) == ["Reset", "Cancel", "Original Values"])
 }

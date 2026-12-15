@@ -52,6 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // the change shows.
         let store = TuningStore(
             fileURL: TuningStore.defaultURL,
+            defaultFileURL: TuningStore.defaultTuningURL,
             apply: { [weak self] tuning in
                 self?.sceneDriver?.tuning = tuning
                 for view in self?.metalViews ?? [] {

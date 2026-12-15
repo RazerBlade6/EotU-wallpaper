@@ -16,7 +16,7 @@ final class TuningRow: NSView {
     static let unitWidth: CGFloat = 24
 
     let parameter: TuningParameter
-    /// The parameter's label, bold while the value differs from its default.
+    /// The parameter's label, bold while the value differs from the default's.
     let nameLabel: NSTextField
     let slider: NSSlider
     /// The value, which can be typed into.
@@ -25,7 +25,8 @@ final class TuningRow: NSView {
 
     private let store: TuningStore
 
-    /// Whether the value differs from the parameter's default, which shows as a bold name.
+    /// Whether the value differs from the default's, the store's `defaultTuning`, which shows as a
+    /// bold name.
     private(set) var isMarkedChanged = false
 
     private static let fontSize = NSFont.systemFontSize(for: .small)
@@ -104,7 +105,7 @@ final class TuningRow: NSView {
         let value = store.tuning[parameter]
         slider.doubleValue = value
         valueField.stringValue = Self.text(for: value, in: parameter.range)
-        isMarkedChanged = value != parameter.defaultValue
+        isMarkedChanged = value != store.defaultTuning[parameter]
         nameLabel.font = isMarkedChanged
             ? .boldSystemFont(ofSize: Self.fontSize)
             : .systemFont(ofSize: Self.fontSize)

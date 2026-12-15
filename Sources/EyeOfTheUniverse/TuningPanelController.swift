@@ -1,8 +1,8 @@
 import AppKit
 import EyeCore
 
-/// The tuning panel: meters for the audio and the frame times, the test-signal switch, Copy as JSON
-/// and Reset, and a slider for every value of the tuning, in its groups.
+/// The tuning panel: meters for the audio and the frame times, the test-signal switch, Copy as JSON,
+/// Save as Default and Reset, and a slider for every value of the tuning, in its groups.
 ///
 /// The panel is built at once but shown only by `show()`. The meters are read by a timer that runs
 /// only while the panel is shown.
@@ -16,6 +16,16 @@ final class TuningPanelController: NSObject, NSWindowDelegate {
     /// The titles of the meters, in the order of `meterBars`.
     static let meterTitles = ["Level", "Bass", "Mid", "High", "Drama", "Beat"]
 
+    /// What was chosen when asked whether to reset.
+    enum ResetChoice {
+        /// Nothing is reset.
+        case cancel
+        /// Back to the default, through the store's `reset()`.
+        case toDefault
+        /// Back to the baked values, through the store's `resetToBaked()`.
+        case toBaked
+    }
+
     let panel: NSPanel
     /// Level, Bass, Mid, High, Drama and Beat, each from 0 to 1.
     let meterBars: [NSLevelIndicator]
@@ -27,6 +37,8 @@ final class TuningPanelController: NSObject, NSWindowDelegate {
     let delayLabel: NSTextField
     let testSignalCheckbox: NSButton
     let copyButton: NSButton
+    /// Enabled only while the tuning differs from the default.
+    let saveDefaultButton: NSButton
     let resetButton: NSButton
     /// One for each `TuningGroup`, in order.
     let groupHeaders: [NSTextField]
@@ -37,7 +49,10 @@ final class TuningPanelController: NSObject, NSWindowDelegate {
     private let testSignal: TestSignalSwitch
     private let readMeters: @MainActor () -> AudioFeatures
     private let readPerformance: @MainActor () -> PerformanceReading
-    private let confirmReset: @MainActor () -> Bool
+    private let confirmSaveAsDefault: @MainActor () -> Bool
+    /// Asks whether to reset, given whether the default is one the user saved, that is, whether it
+    /// differs from the baked values.
+    private let confirmReset: @MainActor (Bool) -> ResetChoice
     private let copy: @MainActor (String) -> Void
     private let schedulesMeterTimer: Bool
     private var meterTimer: Timer?
@@ -54,7 +69,8 @@ final class TuningPanelController: NSObject, NSWindowDelegate {
         testSignal: TestSignalSwitch,
         readMeters: @escaping @MainActor () -> AudioFeatures,
         readPerformance: @escaping @MainActor () -> PerformanceReading,
-        confirmReset: @escaping @MainActor () -> Bool = TuningPanelController.askToReset,
+        confirmSaveAsDefault: @escaping @MainActor () -> Bool = TuningPanelController.askToSaveAsDefault,
+        confirmReset: @escaping @MainActor (Bool) -> ResetChoice = TuningPanelController.askToReset,
         copy: @escaping @MainActor (String) -> Void = TuningPanelController.copyToPasteboard,
         schedulesMeterTimer: Bool = true
     ) {
@@ -62,6 +78,7 @@ final class TuningPanelController: NSObject, NSWindowDelegate {
         self.testSignal = testSignal
         self.readMeters = readMeters
         self.readPerformance = readPerformance
+        self.confirmSaveAsDefault = confirmSaveAsDefault
         self.confirmReset = confirmReset
         self.copy = copy
         self.schedulesMeterTimer = schedulesMeterTimer
@@ -78,6 +95,7 @@ final class TuningPanelController: NSObject, NSWindowDelegate {
         delayLabel = NSTextField(labelWithString: Self.delayText(PerformanceReading()))
         testSignalCheckbox = NSButton(checkboxWithTitle: "Test signal", target: nil, action: nil)
         copyButton = NSButton(title: "Copy as JSON", target: nil, action: nil)
+        saveDefaultButton = NSButton(title: "Save as Default…", target: nil, action: nil)
         resetButton = NSButton(title: "Reset…", target: nil, action: nil)
         groupHeaders = TuningGroup.allCases.map { group in
             let header = NSTextField(labelWithString: group.title)
@@ -100,20 +118,27 @@ final class TuningPanelController: NSObject, NSWindowDelegate {
         testSignalCheckbox.action = #selector(testSignalClicked(_:))
         copyButton.target = self
         copyButton.action = #selector(copyClicked(_:))
+        saveDefaultButton.target = self
+        saveDefaultButton.action = #selector(saveDefaultClicked(_:))
         resetButton.target = self
         resetButton.action = #selector(resetClicked(_:))
         updateTestSignalCheckbox()
+        updateSaveDefaultButton()
 
         panel.contentView = makeContent()
         panel.center()
 
-        store.onChange = { [weak self] in self?.refreshRows() }
+        store.onChange = { [weak self] in
+            self?.refreshRows()
+            self?.updateSaveDefaultButton()
+        }
     }
 
     /// Brings the app and the panel to the front, refreshes everything it shows and starts reading
     /// the meters.
     func show() {
         refreshRows()
+        updateSaveDefaultButton()
         updateTestSignalCheckbox()
         refreshMeters()
         NSApplication.shared.activate()
@@ -154,10 +179,27 @@ final class TuningPanelController: NSObject, NSWindowDelegate {
         copy(store.tuning.jsonText())
     }
 
+    @objc func saveDefaultClicked(_ sender: Any?) {
+        guard confirmSaveAsDefault() else { return }
+        // The store's `onChange` refreshes the rows and this button.
+        store.saveAsDefault()
+    }
+
     @objc func resetClicked(_ sender: Any?) {
-        guard confirmReset() else { return }
-        // The store's `onChange` refreshes the rows.
-        store.reset()
+        // The store's `onChange` refreshes the rows and the Save as Default button.
+        switch confirmReset(store.defaultTuning != .defaults) {
+        case .cancel:
+            break
+        case .toDefault:
+            store.reset()
+        case .toBaked:
+            store.resetToBaked()
+        }
+    }
+
+    /// Enables Save as Default only while the tuning differs from the default.
+    private func updateSaveDefaultButton() {
+        saveDefaultButton.isEnabled = store.tuning != store.defaultTuning
     }
 
     private func updateTestSignalCheckbox() {
@@ -214,14 +256,46 @@ final class TuningPanelController: NSObject, NSWindowDelegate {
         return "Sound to screen \(ms(delay)) · beats \(ms(beatDelay)) · worst \(worst)"
     }
 
-    /// Asks whether to reset every value, in an alert. True if Reset was chosen.
-    static func askToReset() -> Bool {
+    /// Asks whether to save the tuning as the default, in `saveAsDefaultAlert()`. True if Save was
+    /// chosen.
+    static func askToSaveAsDefault() -> Bool {
+        saveAsDefaultAlert().runModal() == .alertFirstButtonReturn
+    }
+
+    /// The alert that asks whether to save the tuning as the default: Save, then Cancel.
+    static func saveAsDefaultAlert() -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = "Save the current values as the default?"
+        alert.informativeText = "Reset will return to these values from now on."
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        return alert
+    }
+
+    /// Asks whether to reset every value, in `resetAlert(hasSavedDefault:)`.
+    static func askToReset(hasSavedDefault: Bool) -> ResetChoice {
+        switch resetAlert(hasSavedDefault: hasSavedDefault).runModal() {
+        case .alertFirstButtonReturn: return .toDefault
+        case .alertThirdButtonReturn: return .toBaked
+        default: return .cancel
+        }
+    }
+
+    /// The alert that asks whether to reset every value: Reset, which goes back to the default, then
+    /// Cancel; and, only when `hasSavedDefault`, Original Values, which goes back to the baked values.
+    static func resetAlert(hasSavedDefault: Bool) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = "Reset every value to its default?"
-        alert.informativeText = "This discards the tuning saved on this Mac."
         alert.addButton(withTitle: "Reset")
         alert.addButton(withTitle: "Cancel")
-        return alert.runModal() == .alertFirstButtonReturn
+        if hasSavedDefault {
+            alert.informativeText = "Reset returns to the default you saved. Original Values returns to "
+                + "the values the app came with, and keeps your saved default."
+            alert.addButton(withTitle: "Original Values")
+        } else {
+            alert.informativeText = "This discards the tuning saved on this Mac."
+        }
+        return alert
     }
 
     /// Puts `text` on the general pasteboard in place of whatever was there.
@@ -274,9 +348,14 @@ final class TuningPanelController: NSObject, NSWindowDelegate {
         delayLabel.textColor = .secondaryLabelColor
         delayLabel.lineBreakMode = .byTruncatingTail
         delayLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // The test-signal switch shares the delay's line, so the three buttons have a line to themselves.
+        testSignalCheckbox.controlSize = .small
+        testSignalCheckbox.font = smallFont
+        let delayLine = NSStackView(views: [delayLabel, NSView(), testSignalCheckbox])
+        delayLine.orientation = .horizontal
 
         // Controls.
-        let controls = NSStackView(views: [testSignalCheckbox, NSView(), copyButton, resetButton])
+        let controls = NSStackView(views: [NSView(), copyButton, saveDefaultButton, resetButton])
         controls.orientation = .horizontal
 
         // Sliders: each group's header, then its rows.
@@ -320,13 +399,13 @@ final class TuningPanelController: NSObject, NSWindowDelegate {
             document.widthAnchor.constraint(equalTo: clip.widthAnchor),
         ])
 
-        let top = NSStackView(views: [meterGrid, statusLine, delayLabel, controls])
+        let top = NSStackView(views: [meterGrid, statusLine, delayLine, controls])
         top.orientation = .vertical
         top.alignment = .leading
         top.spacing = 8
         top.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 8, right: 12)
         top.translatesAutoresizingMaskIntoConstraints = false
-        for view in [meterGrid, statusLine, delayLabel, controls] as [NSView] {
+        for view in [meterGrid, statusLine, delayLine, controls] as [NSView] {
             view.widthAnchor.constraint(equalTo: top.widthAnchor, constant: -24).isActive = true
         }
 
