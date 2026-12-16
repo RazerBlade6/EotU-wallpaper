@@ -12,8 +12,8 @@ This table was drawn up at M2.6 on 2026-12-13. The detail is in each check's sec
 | 2 | Passed | M2.3.2 | A zip sent to the friend (check 13) |
 | 3 | Passed | M1.4 | Nothing |
 | 4 | Passed | M2.3.1 | Nothing |
-| 5 | Passed, with one accepted limitation (widget adding and moving) | M2.1, with a further look at M2.6 | External display and hot-plug (M7.4) |
-| 6 | Passed | M2.4 | A second display; the screen saver; fast user switching (M6.4, M7.4) |
+| 5 | Passed, with one accepted limitation (widget adding and moving) | M2.1, with a further look at M2.6 | External display and hot-plug (M8.1) |
+| 6 | Passed | M2.4 | A second display; the screen saver; fast user switching (M6.4, M8.1) |
 | 7 | Passed | M2.2 | Nothing |
 | 8 | Passed | M2.5 | Staying off across a log-out; surviving an update (M6.5.3) |
 | 9 | Failed; the planned fallback applies | M2.3.3 | The fallback itself (M6.4) |
@@ -96,7 +96,7 @@ No check failed in a way that conflicts with a logged decision, so no choice wen
 - The walkthrough passed for each of: icons staying visible on top of the black; clicks reaching Finder (selecting an icon, drag-selecting on empty desktop, right-clicking empty desktop); Spaces; Show Desktop; Stage Manager; a desktop widget, which renders above the black and responds to clicks once placed; a full-screen app; and Quit, after which the normal wallpaper returns.
 - Limitation: while a widget is being added or moved, macOS shows the real wallpaper behind it instead of the black window. This was accepted on 2026-12-13 as a minor issue. It is in the same class as the lock screen and Mission Control, which also show the real wallpaper, so the saved still that is set as the macOS wallpaper (PLAN 4.16, decision P10) is what will make it match.
 - A further look at M2.6, on 2026-12-13: with Show Desktop triggered, the wallpaper window stayed in place behind the icons. The user saw the test pattern, with its dot still moving, not the real macOS wallpaper. The app logged no visibility signal during it and kept drawing. So Show Desktop is not one of the states that show the real wallpaper.
-- Not checked: connecting and disconnecting an external display, and changing resolution or arrangement, because no external display was to hand. The display-matching logic is covered by unit tests only so far. It remains to be checked on real hardware; the robustness walkthrough at M7.4 includes display hot-plug.
+- Not checked: connecting and disconnecting an external display, and changing resolution or arrangement, because no external display was to hand. The display-matching logic is covered by unit tests only so far. It remains to be checked on real hardware; the robustness walkthrough at M8.1 includes display hot-plug.
 - No change to the window level or collection behaviour was needed.
 
 ## Check 6: `occlusionState` is reliable for a desktop-level window
@@ -615,8 +615,8 @@ Not checked, or left open
 - The tap's own delay (still the plan's estimate).
 - The native 3024x1964 mode; by pixel count the GPU time there would be about 3.8 ms a frame at the lowest clock speed (an estimate).
 - A second display.
-- Whether memory is flat over hours: 290 MB was flat over 15 minutes here, and the 331 MB of the 12-hour process has no launch reading to compare with. This belongs to the soak at M7.5.
-- Seen, for M7.4, not investigated: during the music stretch the power log shows a `PreventUserIdleDisplaySleep` assertion held by `coreaudiod` under the app's audio context for 18 min 8 s and released at the pause at 12:30:07, together with the system-sleep one. In a later listening stretch in silence `pmset -g assertions` showed only the `PreventUserIdleSystemSleep` one (`Created for PID` the app, resource `audio-in`) and no display-sleep assertion. What brings the display-sleep one about is not known.
+- Whether memory is flat over hours: 290 MB was flat over 15 minutes here, and the 331 MB of the 12-hour process has no launch reading to compare with. This belongs to the soak at M8.2.
+- Seen, for M8.1, not investigated: during the music stretch the power log shows a `PreventUserIdleDisplaySleep` assertion held by `coreaudiod` under the app's audio context for 18 min 8 s and released at the pause at 12:30:07, together with the system-sleep one. In a later listening stretch in silence `pmset -g assertions` showed only the `PreventUserIdleSystemSleep` one (`Created for PID` the app, resource `audio-in`) and no display-sleep assertion. What brings the display-sleep one about is not known.
 - The one slow second at 12:30:05 (above).
 - The M5.6 follow-up on skipped callbacks in windowed runs just after builds: in this desktop-mode run the only readings off 60.0 were the first second after launch (58.0 frames/s, longest interval 49.3 ms) and the one at 12:30:05. The windowed case itself was not rerun.
 
@@ -650,6 +650,6 @@ Things found or left open during M2, grouped by the step that closes them.
   - Per-display suspension with more than one display is still covered by unit tests only.
 - M6.5.3 (Start at Login toggle): registering by default at first launch is not built yet. Still unchecked: that it stays off across a log-out, that the registration survives the app being replaced by a newer build, and the needs-approval path (check 8).
 - M7.1 (performance): the built-in display runs in a scaled mode, so the drawable is 3600 x 2338 pixels, larger than the panel's native size, which is 3024 x 1964: about 42% more pixels (PLAN section 1.2).
-- M7.4 (robustness walkthrough): connecting and disconnecting an external display, resolution and arrangement changes (check 5); the screen saver and fast user switching (check 6); other kinds of output device with the rebuild triggers (check 10).
+- M8.1 (robustness walkthrough): connecting and disconnecting an external display, resolution and arrangement changes (check 5); the screen saver and fast user switching (check 6); other kinds of output device with the rebuild triggers (check 10).
 - At the end: checks 13 and 14.
 - Accepted, with no step: while a widget is being added or moved macOS shows the real wallpaper (check 5); a window covering the desktop and Mission Control raise no visibility signal, so the wallpaper keeps drawing behind them (check 6).

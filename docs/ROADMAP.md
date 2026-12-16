@@ -84,7 +84,7 @@ Description: A music-reactive animated wallpaper for macOS that draws the Eye of
 - [x] 7. Copy Diagnostics report
 - [x] 8. App icon
 
-## M7 — Tuning and hardening
+## M7 — Bells and whistles
 
 - [x] 1. Performance against the budget: drawing time per frame, a steady 60 fps, sound-to-screen
       delay under 100 ms, near-zero cost when paused or hidden
@@ -92,13 +92,12 @@ Description: A music-reactive animated wallpaper for macOS that draws the Eye of
       (not built: within budget at M7.1)
 - [x] 3. Look tuning by the user in the panel; Save as Default in the panel, so each Mac keeps its own default
       (tuned values not baked in, by the user's decision)
-- [ ] 4. Robustness walkthrough: sleep and wake, lock, output device switches, Spaces, display hot-plug
-- [ ] 5. Soak: eight hours with flat memory; thirty minutes of music with no fan noise
-- [ ] 6. Evaluation: the function, look, performance and robustness criteria in PLAN section 7 checked off
+- [ ] 4. Effect toggles: every effect switched on or off in the tuning panel
+- [ ] 5. Extra effects (the budget is no longer a hard limit: an effect over it can be switched off)
+- [ ] 6. Extra features
 
-## M8 — Delivery
+## M8 — Hardening
 
-- [ ] 1. `scripts/package.sh`: a zip of the app and the friend's read-me
-- [ ] 2. Install from the zip on the development Mac: Applications, login item, saved still set as wallpaper
-- [ ] 3. Hand over to the friend and first run on their Mac (check 13); fix and resend if needed
-- [ ] 4. Delivery criteria in PLAN section 7 met on both Macs
+- [ ] 1. Robustness walkthrough: sleep and wake, lock, output device switches, Spaces, display hot-plug
+- [ ] 2. Soak: eight hours with flat memory; thirty minutes of music with no fan noise
+- [ ] 3. Evaluation: the function, look, performance and robustness criteria in PLAN section 7 checked off
