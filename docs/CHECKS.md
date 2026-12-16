@@ -636,6 +636,21 @@ Not checked, and the user's to check
 - Saving a default on the user's Mac, then changing values and choosing Reset…, which should return to the saved default, and Original Values, which should return to the baked values and keep the saved default.
 - That a label is bold against the saved default and not the baked value.
 
+## M7.4 live check: effect switches
+
+**Outcome: not yet seen on screen; tests and bundle only.** On 2026-12-17, at M7.4, on the development Mac (M5 Pro, macOS 26.7.3).
+
+- `swift test`: all 904 tests pass (359 in EyeCore, 75 in EyeRender and 470 in the app target), against 866 (333, 75 and 458) before the step. New are `Tests/EyeCoreTests/DirectorSwitchTests.swift` (15 tests) and additions to the tuning, JSON, store and panel tests. They cover what each switch does to the scene when off, all nine off giving exactly the rest pose (`director.scene == tuning.restScene`), the switches in the saved and copied JSON (only a JSON boolean sets one), the store applying a switch at once and saving it without touching the analysis or a pending analysis update, and, in the panel, the nine checkboxes, their bold state and the greying of rows. Two existing tests' expected values changed because of the design: the count of the tuning's stored children (90 to 91, the switches being one stored set) and the member count of the full JSON text (90 to 99). No tolerance changed.
+- The app was bundled by `scripts/bundle.sh`, signed, and the bundle's self-test passed.
+
+Not checked, and the user's to check
+
+- The panel on screen: no test shows a window, and the app was not run. That each of the nine headings (Glow, Rays, Sparks, Warp, Loudness, Pulse, Highs, Drama ceilings and Colour) has an "Enabled" checkbox directly under it, on by default, and that the other groups have none.
+- The greying: with a switch off, its rows (and those of other groups that need it) are greyed, with the value and the bold marking kept; Glow's and Rays' own rows are never greyed.
+- Each switch's effect with music playing: off, the effect holds its rest look and no longer animates or reacts, and the glow and rays stay on screen; on, it moves again at the next frame.
+- All nine off: the wallpaper looks the same as the paused wallpaper (the app still draws and listens, so it does not save power).
+- The switches surviving a relaunch, Reset and Save as Default: an off switch is still off after a relaunch, Reset returns it to the default, and Save as Default keeps it.
+
 ## Carried forward from M2
 
 Things found or left open during M2, grouped by the step that closes them.

@@ -92,7 +92,8 @@ Description: A music-reactive animated wallpaper for macOS that draws the Eye of
       (not built: within budget at M7.1)
 - [x] 3. Look tuning by the user in the panel; Save as Default in the panel, so each Mac keeps its own default
       (tuned values not baked in, by the user's decision)
-- [ ] 4. Effect toggles: every effect switched on or off in the tuning panel
+- [x] 4. Effect toggles: every effect switched on or off in the tuning panel
+      (off means the effect holds its rest look and no longer animates, moves or reacts to the audio; it is not removed)
 - [ ] 5. Extra effects (the budget is no longer a hard limit: an effect over it can be switched off)
 - [ ] 6. Extra features
 
