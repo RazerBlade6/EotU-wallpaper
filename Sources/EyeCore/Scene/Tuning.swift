@@ -1,9 +1,14 @@
-/// Every value of the look and the analysis that the user tunes, in one place.
+/// Every value of the look and the analysis that the user tunes, in one place, and the switches of
+/// the effects.
 ///
 /// Each value is a `Double`, whatever the type of the setting it becomes, and its initial value is
 /// the baked default: `Tuning.defaults` is the look the app ships with. `Tuning.parameters` lists
-/// every value with its label, unit, group and slider range, in the order the tuning panel shows
-/// them; adding a value means adding a property here and its entry there.
+/// every value with its label, unit, group, slider range and needs, in the order the tuning panel
+/// shows them; adding a value means adding a property here and its entry there.
+///
+/// Each `Effect` also has a switch, a `Bool` read and written through `subscript(effect:)`; every
+/// switch is on in the baked values. A switch that is off holds its effect at the look of the rest
+/// pose: the rest pose itself does not depend on the switches.
 ///
 /// The stored values are not checked: they may be out of range or not finite. Writes through the
 /// subscript are clamped, and the derived values (`restScene`, `particleSettings` and `analysis`)
@@ -257,6 +262,11 @@ public struct Tuning: Sendable, Equatable {
     /// The time constant, in seconds, with which the drama falls. 0 is instant.
     public var dramaRelease: Double = 4
 
+    // MARK: Switches
+
+    /// The effects whose switches are off. Empty in the baked values: every switch is on.
+    private var effectsOff: Set<Effect> = []
+
     public init() {}
 
     /// The baked values: the look and the analysis the app ships with.
@@ -274,9 +284,26 @@ public struct Tuning: Sendable, Equatable {
         }
     }
 
+    /// Whether the switch of `effect` is on.
+    public subscript(effect effect: Effect) -> Bool {
+        get { !effectsOff.contains(effect) }
+        set {
+            if newValue {
+                effectsOff.remove(effect)
+            } else {
+                effectsOff.insert(effect)
+            }
+        }
+    }
+
+    /// Whether `parameter` changes the picture: whether every switch it needs is on.
+    public func isLive(_ parameter: TuningParameter) -> Bool {
+        parameter.needs.allSatisfy { self[effect: $0] }
+    }
+
     /// A copy in which every value is held inside its parameter's range, and a value that is not
     /// finite is replaced by the parameter's default. A value already in range is kept as it is,
-    /// bit for bit.
+    /// bit for bit. The switches are kept as they are.
     public func clamped() -> Tuning {
         var copy = self
         for parameter in Self.parameters {

@@ -44,12 +44,12 @@ private func parameter(_ key: String) throws -> TuningParameter {
 @Test func theFullTextHasEveryKeyInTheParametersOrder() throws {
     let text = Tuning.defaults.jsonText()
     let members = try #require(object(text))
-    #expect(members.count == 90)
-    #expect(Set(members.keys) == Set(Tuning.parameters.map(\.key)))
+    #expect(members.count == 99)
+    #expect(Set(members.keys) == Set(Tuning.parameters.map(\.key) + Effect.allCases.map(\.key)))
 
     var searchFrom = text.startIndex
-    for parameter in Tuning.parameters {
-        let found = try #require(text.range(of: "\"\(parameter.key)\":", range: searchFrom ..< text.endIndex))
+    for key in Tuning.parameters.map(\.key) + Effect.allCases.map(\.key) {
+        let found = try #require(text.range(of: "\"\(key)\":", range: searchFrom ..< text.endIndex))
         searchFrom = found.upperBound
     }
     #expect(text.hasSuffix("}\n"))
@@ -90,4 +90,86 @@ private func parameter(_ key: String) throws -> TuningParameter {
     #expect(Tuning.decoding(Data("not json".utf8)) == nil)
     #expect(Tuning.decoding(Data("[1, 2]".utf8)) == nil)
     #expect(Tuning.decoding(Data("{}".utf8)) == .defaults)
+}
+
+// MARK: - Switches
+
+/// `tuning` with the switches of `effects` off.
+private func switchedOff(_ effects: [Effect], in tuning: Tuning = .defaults) -> Tuning {
+    var tuning = tuning
+    for effect in effects {
+        tuning[effect: effect] = false
+    }
+    return tuning
+}
+
+@Test func theSwitchesSurviveARoundTripThroughJSON() {
+    var random = SplitMix64(state: 77)
+    for seed in UInt64(1) ... 20 {
+        let off = Effect.allCases.filter { _ in random.next() & 1 == 0 }
+        let tuning = switchedOff(off, in: randomTuning(seed: seed))
+        #expect(Tuning.decoding(Data(tuning.jsonText().utf8)) == tuning)
+        #expect(Tuning.decoding(Data(tuning.jsonText(changesOnly: true).utf8)) == tuning)
+    }
+    let allOff = switchedOff(Effect.allCases)
+    #expect(Tuning.decoding(Data(allOff.jsonText().utf8)) == allOff)
+    #expect(Tuning.decoding(Data(allOff.jsonText(changesOnly: true).utf8)) == allOff)
+}
+
+@Test func changesOnlyWritesOnlyTheSwitchesThatAreOff() throws {
+    let tuning = switchedOff([.glow, .colour])
+    let text = tuning.jsonText(changesOnly: true)
+    #expect(text == "{\n  \"glowOn\": false,\n  \"colourOn\": false\n}\n")
+    let members = try #require(object(text))
+    #expect(members.count == 2)
+    #expect(members["glowOn"] as? Bool == false)
+    #expect(members["colourOn"] as? Bool == false)
+
+    var mixed = switchedOff([.sparks])
+    mixed.eyeScale = 1.2
+    #expect(mixed.jsonText(changesOnly: true) == "{\n  \"eyeScale\": 1.2,\n  \"sparksOn\": false\n}\n")
+}
+
+@Test func theFullTextListsEverySwitchAfterTheValues() throws {
+    let text = Tuning.defaults.jsonText()
+    #expect(text.hasSuffix(
+        "  \"glowOn\": true,\n  \"raysOn\": true,\n  \"sparksOn\": true,\n  \"warpOn\": true,\n"
+            + "  \"loudnessOn\": true,\n  \"pulseOn\": true,\n  \"highsOn\": true,\n  \"ceilingsOn\": true,\n"
+            + "  \"colourOn\": true\n}\n"
+    ))
+    let members = try #require(object(text))
+    for effect in Effect.allCases {
+        #expect(members[effect.key] as? Bool == true, "\(effect)")
+    }
+
+    let off = try #require(object(switchedOff([.rays, .highs]).jsonText()))
+    #expect(off.count == 99)
+    for effect in Effect.allCases {
+        #expect(off[effect.key] as? Bool == ![.rays, .highs].contains(effect), "\(effect)")
+    }
+}
+
+@Test func decodingSetsTheSwitchesFromBooleans() throws {
+    let json = #"{"glowOn": false, "raysOn": true, "pulseOn": false, "eyeScale": 1.1}"#
+    let decoded = try #require(Tuning.decoding(Data(json.utf8)))
+    var expected = switchedOff([.glow, .pulse])
+    expected.eyeScale = 1.1
+    #expect(decoded == expected)
+}
+
+@Test func decodingIgnoresWhatIsNotABooleanForASwitch() throws {
+    let json = """
+        {
+          "glowOn": 0,
+          "raysOn": 1,
+          "sparksOn": "false",
+          "warpOn": null,
+          "loudnessOn": [false],
+          "pulseOn": {"on": false},
+          "highsOn": 0.0,
+          "eyeScale": false,
+          "flowGain": true
+        }
+        """
+    #expect(Tuning.decoding(Data(json.utf8)) == .defaults)
 }

@@ -31,6 +31,18 @@ import Foundation
 /// colour, and with it the rays' and the sparks', towards lavender and never to white. In silence
 /// both colours are the tuning's.
 ///
+/// Each effect has a switch in the tuning. A switch that is off stops its effect animating, moving
+/// or reacting to the audio, so that it holds the look it has in the rest pose; it takes effect at the
+/// next update, with no ease. Off, the loudness gives no loudness and no swell, so the flow is the
+/// idle flow; the pulse gives no thump, breath, flash, rings or bursts; the highs give no sparkle;
+/// and the drama ceilings stay at 1. The glow keeps the rest pose's strengths, the rays its length
+/// with no shimmer, the sparks none at all (none are emitted, those alive are removed and the
+/// emission rate is 0), the warp no wobble, bulge or rings, and the colour both of the rest pose's
+/// colours, with the tone held at 0. A value moves only when every switch it needs is on, so with
+/// every switch off the scene is the rest pose, whatever the audio. The tone reads the bass and the
+/// highs as they are, so only the colour's switch holds it. The phases may go on turning while their
+/// effects are off, unseen. Resting and waking are the same whatever the switches.
+///
 /// The wobble's and the shimmer's speeds are integrated through `Phase`, so a change of loudness
 /// changes how fast they move without making them jump.
 ///
@@ -186,21 +198,28 @@ public struct Director: Sendable, Equatable {
         let beat = Self.unitValue(features.beat)
         let drama = Self.unitValue(features.drama)
 
-        // Drama: each ceiling runs from 1, calm, at no drama to its full value at full drama.
-        let warpCeiling = 1 + (tuning.dramaWarp - 1) * drama
-        let expansionCeiling = 1 + (tuning.dramaExpansion - 1) * drama
+        // Drama: each ceiling runs from 1, calm, at no drama to its full value at full drama. With the
+        // ceilings switched off both stay at 1.
+        let ceilingsOn = tuning[effect: .ceilings]
+        let warpCeiling = ceilingsOn ? 1 + (tuning.dramaWarp - 1) * drama : 1
+        let expansionCeiling = ceilingsOn ? 1 + (tuning.dramaExpansion - 1) * drama : 1
 
-        // Loudness.
-        let loud = pow(level, tuning.loudnessCurve)
+        // Loudness. Switched off, there is neither loudness nor swell.
+        let loudnessOn = tuning[effect: .loudness]
+        let loud = loudnessOn ? pow(level, tuning.loudnessCurve) : 0
 
-        // The swell rises with one time constant and falls with another, slower one.
-        let tau = loud > swell ? tuning.loudnessSmoothing : tuning.loudnessSettle
-        if tau > 0 {
-            swell += (loud - swell) * (1 - exp(-step / tau))
+        if loudnessOn {
+            // The swell rises with one time constant and falls with another, slower one.
+            let tau = loud > swell ? tuning.loudnessSmoothing : tuning.loudnessSettle
+            if tau > 0 {
+                swell += (loud - swell) * (1 - exp(-step / tau))
+            } else {
+                swell = loud
+            }
+            swell = min(max(swell, 0), 1)
         } else {
-            swell = loud
+            swell = 0
         }
-        swell = min(max(swell, 0), 1)
 
         flowSpeed = tuning.flowIdle + tuning.flowGain * swell
 
@@ -210,49 +229,74 @@ public struct Director: Sendable, Equatable {
         phase2.advance(rate: rates[2] * tuning.wobbleRate * flowSpeed, by: step)
         shimmerPhase.advance(rate: tuning.shimmerRate * flowSpeed, by: step)
 
-        // Bass.
-        let thump = pow(bass, tuning.bassCurve)
+        // Bass. Switched off, the pulse has no thump, breath, flash, rings or bursts.
+        let pulseOn = tuning[effect: .pulse]
+        let thump = pulseOn ? pow(bass, tuning.bassCurve) : 0
 
-        if tuning.breathSmoothing > 0 {
+        if !pulseOn {
+            breath = 0
+        } else if tuning.breathSmoothing > 0 {
             breath += (thump - breath) * (1 - exp(-step / tuning.breathSmoothing))
         } else {
             breath = thump
         }
         breath = min(max(breath, 0), 1)
 
-        // Rings.
-        for index in rings.indices {
-            guard var ring = rings[index] else { continue }
-            ring.age += step
-            rings[index] = ring.age >= tuning.ringLifetime ? nil : ring
-        }
-        if beat > 0, tuning.ringStrength * warpCeiling * beat > 0 {
-            launchRing(strength: tuning.ringStrength * warpCeiling * beat)
+        // Rings: they belong to both the pulse and the warp, and either switched off clears them.
+        if pulseOn, tuning[effect: .warp] {
+            for index in rings.indices {
+                guard var ring = rings[index] else { continue }
+                ring.age += step
+                rings[index] = ring.age >= tuning.ringLifetime ? nil : ring
+            }
+            if beat > 0, tuning.ringStrength * warpCeiling * beat > 0 {
+                launchRing(strength: tuning.ringStrength * warpCeiling * beat)
+            }
+        } else {
+            for index in rings.indices {
+                rings[index] = nil
+            }
         }
 
         // Flash.
-        flash *= exp(-step / tuning.flashDecay)
-        flash = max(flash, beat)
-        flash = min(max(flash, 0), 1)
-
-        // Highs.
-        let sparkle = pow(high, tuning.highCurve)
-
-        // Tone: the balance of the highs against the bass, as read and not raised to their curves.
-        let balance = high - bass
-        if tuning.hueSmoothing > 0 {
-            tone += (balance - tone) * (1 - exp(-step / tuning.hueSmoothing))
+        if pulseOn {
+            flash *= exp(-step / tuning.flashDecay)
+            flash = max(flash, beat)
+            flash = min(max(flash, 0), 1)
         } else {
-            tone = balance
+            flash = 0
         }
-        tone = min(max(tone, -1), 1)
 
-        // Sparks: a burst on each beat, and a steady stream from the highs.
-        if beat > 0 {
-            particles.burst(Int((tuning.burstCount * beat).rounded()))
+        // Highs. Switched off, there is no sparkle.
+        let sparkle = tuning[effect: .highs] ? pow(high, tuning.highCurve) : 0
+
+        // Tone: the balance of the highs against the bass, as read and not raised to their curves, so
+        // that it does not depend on the pulse's or the highs' switch. Switched off with the colour, it
+        // is held at 0.
+        if tuning[effect: .colour] {
+            let balance = high - bass
+            if tuning.hueSmoothing > 0 {
+                tone += (balance - tone) * (1 - exp(-step / tuning.hueSmoothing))
+            } else {
+                tone = balance
+            }
+            tone = min(max(tone, -1), 1)
+        } else {
+            tone = 0
         }
-        emissionRate = tuning.emissionIdle + tuning.emissionGain * sparkle
-        particles.advance(by: Float(step), flowSpeed: Float(flowSpeed), emissionRate: Float(emissionRate))
+
+        // Sparks: a burst on each beat, and a steady stream from the highs. Switched off, none are
+        // emitted and those alive are removed.
+        if tuning[effect: .sparks] {
+            if pulseOn, beat > 0 {
+                particles.burst(Int((tuning.burstCount * beat).rounded()))
+            }
+            emissionRate = tuning.emissionIdle + tuning.emissionGain * sparkle
+            particles.advance(by: Float(step), flowSpeed: Float(flowSpeed), emissionRate: Float(emissionRate))
+        } else {
+            emissionRate = 0
+            particles.removeAll()
+        }
 
         let live = makeScene(
             loud: loud, thump: thump, sparkle: sparkle,
@@ -358,6 +402,11 @@ public struct Director: Sendable, Equatable {
     /// and the highs `sparkle`, each raised to its curve and from 0 to 1, the drama's ceilings
     /// `warpCeiling` and `expansionCeiling`, each 1 or more, and the current swell, phases, breath,
     /// flash, tone, rings and sparks.
+    ///
+    /// The fields of an effect whose switch is off are left as the rest pose has them: the glow's
+    /// strengths for the glow; the rays' length, shimmer and shimmer phase for the rays; the sparks
+    /// and their strength for the sparks; the wobble, the bulge and the rings for the warp; and both
+    /// colours for the colour.
     private func makeScene(
         loud: Double,
         thump: Double,
@@ -366,42 +415,52 @@ public struct Director: Sendable, Equatable {
         expansionCeiling: Double
     ) -> SceneState {
         var scene = restScene
-        scene.wobbleStrength = Float(tuning.wobbleIdle + tuning.wobbleGain * warpCeiling * swell)
-        scene.wobblePhases = SIMD3(phase0.radians, phase1.radians, phase2.radians)
-        scene.haloStrength = Float(tuning.haloStrength * (1 + tuning.glowGain * loud + tuning.flashGain * flash))
-        scene.hazeStrength = Float(tuning.hazeStrength * (1 + tuning.glowGain * loud + tuning.flashGain * flash))
-        scene.rayLength = Float(tuning.rayLength + tuning.rayLengthGain * expansionCeiling * loud)
-        scene.rayShimmer = Float(min(tuning.shimmerIdle + tuning.shimmerGain * sparkle, 1))
-        scene.rayShimmerPhase = shimmerPhase.radians
-        scene.bulge = Float(tuning.bulgeGain * warpCeiling * thump)
-        scene.eyeScale = Float(tuning.eyeScale * (1 + tuning.breathGain * expansionCeiling * breath))
-        for index in rings.indices {
-            if let ring = rings[index] {
-                scene.ringRadii[index] = Float(radius(of: ring))
-                scene.ringStrengths[index] = Float(currentStrength(of: ring))
-            } else {
-                scene.ringRadii[index] = 0
-                scene.ringStrengths[index] = 0
+        if tuning[effect: .warp] {
+            scene.wobbleStrength = Float(tuning.wobbleIdle + tuning.wobbleGain * warpCeiling * swell)
+            scene.wobblePhases = SIMD3(phase0.radians, phase1.radians, phase2.radians)
+            scene.bulge = Float(tuning.bulgeGain * warpCeiling * thump)
+            for index in rings.indices {
+                if let ring = rings[index] {
+                    scene.ringRadii[index] = Float(radius(of: ring))
+                    scene.ringStrengths[index] = Float(currentStrength(of: ring))
+                } else {
+                    scene.ringRadii[index] = 0
+                    scene.ringStrengths[index] = 0
+                }
             }
         }
-        scene.sparks = particles.sparks()
-        scene.sparkStrength = Float(tuning.sparkStrength * (1 + tuning.sparkGain * sparkle))
+        if tuning[effect: .glow] {
+            scene.haloStrength = Float(tuning.haloStrength * (1 + tuning.glowGain * loud + tuning.flashGain * flash))
+            scene.hazeStrength = Float(tuning.hazeStrength * (1 + tuning.glowGain * loud + tuning.flashGain * flash))
+        }
+        if tuning[effect: .rays] {
+            scene.rayLength = Float(tuning.rayLength + tuning.rayLengthGain * expansionCeiling * loud)
+            scene.rayShimmer = Float(min(tuning.shimmerIdle + tuning.shimmerGain * sparkle, 1))
+            scene.rayShimmerPhase = shimmerPhase.radians
+        }
+        scene.eyeScale = Float(tuning.eyeScale * (1 + tuning.breathGain * expansionCeiling * breath))
+        if tuning[effect: .sparks] {
+            scene.sparks = particles.sparks()
+            scene.sparkStrength = Float(tuning.sparkStrength * (1 + tuning.sparkGain * sparkle))
+        }
 
         // Colour: both hues turn with the tone; the eye brightens and saturates with the swell, and a
         // flash pales the glow. In silence both are the rest pose's, bit for bit.
-        let hueShift = tuning.hueRange * min(max(tuning.hueGain * tone, -1), 1)
-        let eye = SIMD3(tuning.eyeRed, tuning.eyeGreen, tuning.eyeBlue).shifted(
-            hueBy: hueShift,
-            saturationBy: 1 + tuning.eyeSaturationGain * swell,
-            brightnessBy: 1 + tuning.eyeBrightnessGain * swell
-        )
-        let glow = SIMD3(tuning.glowRed, tuning.glowGreen, tuning.glowBlue).shifted(
-            hueBy: hueShift,
-            saturationBy: 1 - tuning.flashPale * flash,
-            brightnessBy: 1
-        )
-        scene.colour = SIMD3(Float(eye.x), Float(eye.y), Float(eye.z))
-        scene.glowColour = SIMD3(Float(glow.x), Float(glow.y), Float(glow.z))
+        if tuning[effect: .colour] {
+            let hueShift = tuning.hueRange * min(max(tuning.hueGain * tone, -1), 1)
+            let eye = SIMD3(tuning.eyeRed, tuning.eyeGreen, tuning.eyeBlue).shifted(
+                hueBy: hueShift,
+                saturationBy: 1 + tuning.eyeSaturationGain * swell,
+                brightnessBy: 1 + tuning.eyeBrightnessGain * swell
+            )
+            let glow = SIMD3(tuning.glowRed, tuning.glowGreen, tuning.glowBlue).shifted(
+                hueBy: hueShift,
+                saturationBy: 1 - tuning.flashPale * flash,
+                brightnessBy: 1
+            )
+            scene.colour = SIMD3(Float(eye.x), Float(eye.y), Float(eye.z))
+            scene.glowColour = SIMD3(Float(glow.x), Float(glow.y), Float(glow.z))
+        }
         return scene
     }
 }

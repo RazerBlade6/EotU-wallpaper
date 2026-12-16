@@ -4,13 +4,14 @@ import Foundation
 /// Holds the tuning the user has set, applies each change of it, and keeps it in two JSON files.
 ///
 /// A change reaches the scene at once, through `apply`. The analysis is given its new configuration
-/// through `applyAnalysis` only once the changes have paused for `analysisDelay`, since a new one
-/// makes it learn the level again; and the tuning is saved once they have paused for `saveDelay`.
+/// through `applyAnalysis` only once the changes of values have paused for `analysisDelay`, since a
+/// new one makes it learn the level again; a change of a switch never reaches the analysis. The
+/// tuning is saved once the changes have paused for `saveDelay`.
 ///
 /// The default is the tuning the user saved as the default on this Mac, kept in `defaultFileURL`;
 /// with none saved, it is the baked values, `Tuning.defaults`. The tuning is kept in `fileURL`, and
 /// there is no such file while the tuning is the default. Both files hold only the values that
-/// differ from the baked values, so `{}` is the baked values.
+/// differ from the baked values and the switches that are off, so `{}` is the baked values.
 @MainActor
 final class TuningStore {
     /// How long after the last change the analysis is given its new configuration, in seconds.
@@ -52,10 +53,14 @@ final class TuningStore {
     /// Called after every change of `tuning` or of `defaultTuning`.
     var onChange: (@MainActor () -> Void)?
 
-    /// Bumped by each change and by `reset()` and `resetToBaked()`. Scheduled work cannot be taken
-    /// back from the scheduler, so when it fires it compares this with the value it was scheduled
-    /// under, and only the work of the last change does anything.
-    private var generation = 0
+    /// Bumped by each change of a value and by `reset()` and `resetToBaked()`. Scheduled work cannot
+    /// be taken back from the scheduler, so when the analysis's work fires it compares this with the
+    /// value it was scheduled under, and only the work of the last such change does anything. A
+    /// switch does not bump it, since it leaves the analysis as it is.
+    private var analysisGeneration = 0
+    /// Bumped by each change of a value or a switch and by `reset()` and `resetToBaked()`, and
+    /// compared in the same way by the save's work, so that only the last change's save is made.
+    private var saveGeneration = 0
     /// Whether a save is scheduled and has not yet been made, by itself or by `flush()`, nor
     /// cancelled.
     private var savePending = false
@@ -114,19 +119,42 @@ final class TuningStore {
         tuning = changed
         apply(tuning)
 
-        generation += 1
-        let scheduled = generation
+        analysisGeneration += 1
+        let scheduled = analysisGeneration
         schedule(Self.analysisDelay) { [weak self] in
-            guard let self, self.generation == scheduled else { return }
+            guard let self, self.analysisGeneration == scheduled else { return }
             self.applyAnalysis(self.tuning.analysis)
         }
+        scheduleSave()
+        onChange?()
+    }
+
+    /// Switches `effect` on or off.
+    ///
+    /// If that changes the tuning, it is applied to the scene at once and saved `saveDelay` after the
+    /// last change; then `onChange` is called. The analysis is not given the tuning, since the switches
+    /// do not change it and a new configuration would make it learn the level again; an analysis
+    /// still waiting for an earlier change is left to go ahead.
+    func set(_ effect: Effect, to isOn: Bool) {
+        var changed = tuning
+        changed[effect: effect] = isOn
+        guard changed != tuning else { return }
+        tuning = changed
+        apply(tuning)
+        scheduleSave()
+        onChange?()
+    }
+
+    /// Schedules a save `saveDelay` from now, in place of any save scheduled before.
+    private func scheduleSave() {
+        saveGeneration += 1
+        let scheduled = saveGeneration
         savePending = true
         schedule(Self.saveDelay) { [weak self] in
-            guard let self, self.generation == scheduled, self.savePending else { return }
+            guard let self, self.saveGeneration == scheduled, self.savePending else { return }
             self.savePending = false
             self.save()
         }
-        onChange?()
     }
 
     /// Goes back to the default: applies it to the scene and the analysis at once, cancels any
@@ -135,7 +163,8 @@ final class TuningStore {
         tuning = defaultTuning
         apply(tuning)
         applyAnalysis(tuning.analysis)
-        generation += 1
+        analysisGeneration += 1
+        saveGeneration += 1
         savePending = false
         removeFile()
         onChange?()
@@ -148,17 +177,18 @@ final class TuningStore {
         tuning = .defaults
         apply(tuning)
         applyAnalysis(tuning.analysis)
-        generation += 1
+        analysisGeneration += 1
+        saveGeneration += 1
         savePending = false
         save()
         onChange?()
     }
 
-    /// Makes the tuning the default: writes the values that differ from the baked values to the
-    /// default file, atomically, making its folder if need be, or removes that file if the tuning is
-    /// the baked values. Only if that worked is the tuning made the default, a scheduled save
-    /// cancelled, the tuning file removed, and `onChange` called. Neither `apply` nor
-    /// `applyAnalysis` is called, since the tuning stays as it is.
+    /// Makes the tuning the default: writes the values that differ from the baked values and the
+    /// switches that are off to the default file, atomically, making its folder if need be, or
+    /// removes that file if the tuning is the baked values. Only if that worked is the tuning made
+    /// the default, a scheduled save cancelled, the tuning file removed, and `onChange` called.
+    /// Neither `apply` nor `applyAnalysis` is called, since the tuning stays as it is.
     ///
     /// - Returns: Whether it worked. A failure is logged and changes nothing.
     @discardableResult
@@ -185,9 +215,9 @@ final class TuningStore {
         return true
     }
 
-    /// Writes the values that differ from the baked values to the tuning file, atomically, making
-    /// its folder if need be. While the tuning is the default, the file is removed instead. A
-    /// failure is logged.
+    /// Writes the values that differ from the baked values and the switches that are off to the
+    /// tuning file, atomically, making its folder if need be. While the tuning is the default, the
+    /// file is removed instead. A failure is logged.
     func save() {
         guard tuning != defaultTuning else {
             removeFile()

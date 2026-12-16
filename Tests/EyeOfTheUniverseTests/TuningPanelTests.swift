@@ -586,3 +586,145 @@ private func parameter(_ key: String) throws -> TuningParameter {
     )
     #expect(resetWithDefault.buttons.map(\.title) == ["Reset", "Cancel", "Original Values"])
 }
+
+// MARK: - Effect switches
+
+/// Whether `checkbox`'s title is bold.
+@MainActor
+private func isBold(_ checkbox: NSButton) -> Bool {
+    checkbox.font?.fontDescriptor.symbolicTraits.contains(.bold) == true
+}
+
+@MainActor
+@Test func thereIsAnEnabledCheckboxUnderTheHeadingOfEveryGroupWithAnEffect() throws {
+    let harness = try PanelHarness()
+    defer { harness.cleanUp() }
+    let panel: TuningPanelController = harness.panel
+    #expect(panel.effectCheckboxes.count == 9)
+    #expect(panel.checkboxEffects == Effect.allCases)
+    #expect(panel.effectCheckboxes.allSatisfy { $0.title == "Enabled" })
+    #expect(panel.effectCheckboxes.allSatisfy { $0.state == .on })
+    #expect(panel.effectCheckboxes.allSatisfy { !isBold($0) })
+
+    // Each sits on its own line directly under its group's heading, above the group's rows.
+    let stack = try #require(panel.groupHeaders[0].superview as? NSStackView)
+    let views = stack.arrangedSubviews
+    for (group, header) in zip(TuningGroup.allCases, panel.groupHeaders) {
+        let headerIndex = try #require(views.firstIndex { $0 === header })
+        let firstRow = try #require(panel.rows.first { $0.parameter.group == group })
+        let firstRowIndex = try #require(views.firstIndex { $0 === firstRow })
+        if let effect = group.effect {
+            let checkbox = panel.effectCheckboxes[try #require(Effect.allCases.firstIndex(of: effect))]
+            #expect(views[headerIndex + 1] === checkbox, "\(group)")
+            #expect(firstRowIndex == headerIndex + 2, "\(group)")
+        } else {
+            #expect(firstRowIndex == headerIndex + 1, "\(group)")
+        }
+    }
+}
+
+@MainActor
+@Test func clickingACheckboxSetsTheSwitch() throws {
+    let harness = try PanelHarness()
+    defer { harness.cleanUp() }
+    let panel: TuningPanelController = harness.panel
+    for (index, effect) in Effect.allCases.enumerated() {
+        let checkbox = panel.effectCheckboxes[index]
+        checkbox.state = .off
+        try sendAction(of: checkbox)
+        #expect(!harness.store.tuning[effect: effect], "\(effect)")
+        #expect(checkbox.state == .off, "\(effect)")
+        #expect(isBold(checkbox), "\(effect)")
+        #expect(panel.saveDefaultButton.isEnabled, "\(effect)")
+        // The others are untouched.
+        for (other, otherCheckbox) in zip(Effect.allCases, panel.effectCheckboxes) where other != effect {
+            #expect(otherCheckbox.state == .on, "\(effect), \(other)")
+            #expect(!isBold(otherCheckbox), "\(effect), \(other)")
+        }
+
+        checkbox.state = .on
+        try sendAction(of: checkbox)
+        #expect(harness.store.tuning == .defaults, "\(effect)")
+        #expect(!isBold(checkbox), "\(effect)")
+        #expect(!panel.saveDefaultButton.isEnabled, "\(effect)")
+    }
+}
+
+@MainActor
+@Test func theCheckboxesShowTheStore() throws {
+    let harness = try PanelHarness(fileText: #"{"raysOn": false}"#, defaultText: #"{"colourOn": false}"#)
+    defer { harness.cleanUp() }
+    let panel: TuningPanelController = harness.panel
+    let rays = panel.effectCheckboxes[1]
+    let colour = panel.effectCheckboxes[8]
+    #expect(rays.state == .off)
+    #expect(isBold(rays))
+    // The tuning file is read relative to the baked values, so the colour is on, unlike the default.
+    #expect(colour.state == .on)
+    #expect(isBold(colour))
+
+    // A change made outside the panel is shown.
+    harness.store.set(.colour, to: false)
+    #expect(colour.state == .off)
+    #expect(!isBold(colour))
+
+    harness.resetChoice = .toBaked
+    try sendAction(of: panel.resetButton)
+    #expect(panel.effectCheckboxes.allSatisfy { $0.state == .on })
+    #expect(isBold(colour))
+    #expect(!isBold(rays))
+
+    harness.resetChoice = .toDefault
+    try sendAction(of: panel.resetButton)
+    #expect(colour.state == .off)
+    #expect(rays.state == .on)
+    #expect(panel.effectCheckboxes.allSatisfy { !isBold($0) })
+}
+
+@MainActor
+@Test func rowsAreGreyedWhileASwitchTheyNeedIsOff() throws {
+    let harness = try PanelHarness()
+    defer { harness.cleanUp() }
+    #expect(harness.panel.rows.allSatisfy { !$0.isGreyed && $0.slider.isEnabled && $0.valueField.isEnabled })
+
+    /// Checks that `row` is greyed in every way, or in none.
+    func expectGreyed(_ row: TuningRow, _ greyed: Bool) {
+        let key = row.parameter.key
+        #expect(row.isGreyed == greyed, "\(key)")
+        #expect(row.slider.isEnabled == !greyed, "\(key)")
+        #expect(row.valueField.isEnabled == !greyed, "\(key)")
+        #expect(row.nameLabel.textColor == (greyed ? .disabledControlTextColor : .labelColor), "\(key)")
+        #expect(row.unitLabel.textColor == (greyed ? .disabledControlTextColor : .secondaryLabelColor), "\(key)")
+    }
+
+    harness.store.set(try parameter("glowGain"), to: 2)
+    harness.panel.effectCheckboxes[0].state = .off
+    try sendAction(of: harness.panel.effectCheckboxes[0])
+    #expect(!harness.store.tuning[effect: .glow])
+
+    expectGreyed(try harness.row("glowGain"), true)
+    expectGreyed(try harness.row("flashGain"), true)
+    expectGreyed(try harness.row("haloStrength"), false)
+    expectGreyed(try harness.row("glowRed"), false)
+    expectGreyed(try harness.row("flowGain"), false)
+
+    // A greyed row keeps its value and its bold name.
+    let glowGain = try harness.row("glowGain")
+    #expect(glowGain.slider.doubleValue == 2)
+    #expect(glowGain.valueField.stringValue == TuningRow.text(for: 2, in: glowGain.parameter.range))
+    #expect(glowGain.isMarkedChanged)
+    #expect(glowGain.nameLabel.font?.fontDescriptor.symbolicTraits.contains(.bold) == true)
+
+    // Every row is greyed exactly when a switch it needs is off.
+    harness.store.set(.warp, to: false)
+    for row in harness.panel.rows {
+        let greyed = row.parameter.needs.contains(.glow) || row.parameter.needs.contains(.warp)
+        expectGreyed(row, greyed)
+    }
+
+    harness.store.set(.glow, to: true)
+    harness.store.set(.warp, to: true)
+    for row in harness.panel.rows {
+        expectGreyed(row, false)
+    }
+}

@@ -2,7 +2,8 @@ import AppKit
 import EyeCore
 
 /// The tuning panel: meters for the audio and the frame times, the test-signal switch, Copy as JSON,
-/// Save as Default and Reset, and a slider for every value of the tuning, in its groups.
+/// Save as Default and Reset, and a slider for every value of the tuning, in its groups, with the
+/// switch of the group's effect, where it has one, under its heading.
 ///
 /// The panel is built at once but shown only by `show()`. The meters are read by a timer that runs
 /// only while the panel is shown.
@@ -42,6 +43,12 @@ final class TuningPanelController: NSObject, NSWindowDelegate {
     let resetButton: NSButton
     /// One for each `TuningGroup`, in order.
     let groupHeaders: [NSTextField]
+    /// The "Enabled" checkbox of each group that has an effect, in the order of the groups, which is
+    /// that of `Effect.allCases`. Each sits on its own line under its group's heading, and its title
+    /// is bold while the switch differs from the default's.
+    let effectCheckboxes: [NSButton]
+    /// The effect of each of `effectCheckboxes`, in its order.
+    let checkboxEffects: [Effect]
     /// One for each of `Tuning.parameters`, in its order.
     let rows: [TuningRow]
 
@@ -102,6 +109,12 @@ final class TuningPanelController: NSObject, NSWindowDelegate {
             header.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
             return header
         }
+        checkboxEffects = TuningGroup.allCases.compactMap(\.effect)
+        effectCheckboxes = checkboxEffects.map { _ in
+            let checkbox = NSButton(checkboxWithTitle: "Enabled", target: nil, action: nil)
+            checkbox.controlSize = .small
+            return checkbox
+        }
         rows = Tuning.parameters.map { TuningRow(parameter: $0, store: store) }
         super.init()
 
@@ -122,14 +135,20 @@ final class TuningPanelController: NSObject, NSWindowDelegate {
         saveDefaultButton.action = #selector(saveDefaultClicked(_:))
         resetButton.target = self
         resetButton.action = #selector(resetClicked(_:))
+        for checkbox in effectCheckboxes {
+            checkbox.target = self
+            checkbox.action = #selector(effectClicked(_:))
+        }
         updateTestSignalCheckbox()
         updateSaveDefaultButton()
+        refreshEffectCheckboxes()
 
         panel.contentView = makeContent()
         panel.center()
 
         store.onChange = { [weak self] in
             self?.refreshRows()
+            self?.refreshEffectCheckboxes()
             self?.updateSaveDefaultButton()
         }
     }
@@ -138,6 +157,7 @@ final class TuningPanelController: NSObject, NSWindowDelegate {
     /// the meters.
     func show() {
         refreshRows()
+        refreshEffectCheckboxes()
         updateSaveDefaultButton()
         updateTestSignalCheckbox()
         refreshMeters()
@@ -168,11 +188,34 @@ final class TuningPanelController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// Shows in every effect's checkbox whether its switch is on, its title bold while the switch
+    /// differs from the default's.
+    func refreshEffectCheckboxes() {
+        let fontSize = NSFont.systemFontSize(for: .small)
+        for (checkbox, effect) in zip(effectCheckboxes, checkboxEffects) {
+            let isOn = store.tuning[effect: effect]
+            checkbox.state = isOn ? .on : .off
+            checkbox.font = isOn != store.defaultTuning[effect: effect]
+                ? .boldSystemFont(ofSize: fontSize)
+                : .systemFont(ofSize: fontSize)
+        }
+    }
+
     // MARK: - Controls
 
     @objc func testSignalClicked(_ sender: Any?) {
         testSignal.set(testSignalCheckbox.state == .on)
         updateTestSignalCheckbox()
+    }
+
+    /// Sets the switch of the clicked checkbox's effect through the store, whose `onChange` refreshes
+    /// the checkboxes and the rows, then shows the checkboxes again, for a click that changed nothing.
+    @objc func effectClicked(_ sender: Any?) {
+        guard let checkbox = sender as? NSButton,
+              let index = effectCheckboxes.firstIndex(where: { $0 === checkbox })
+        else { return }
+        store.set(checkboxEffects[index], to: checkbox.state == .on)
+        refreshEffectCheckboxes()
     }
 
     @objc func copyClicked(_ sender: Any?) {
@@ -358,13 +401,16 @@ final class TuningPanelController: NSObject, NSWindowDelegate {
         let controls = NSStackView(views: [NSView(), copyButton, saveDefaultButton, resetButton])
         controls.orientation = .horizontal
 
-        // Sliders: each group's header, then its rows.
+        // Sliders: each group's header, then the switch of its effect if it has one, then its rows.
         var sliderViews: [NSView] = []
         for (group, header) in zip(TuningGroup.allCases, groupHeaders) {
             if !sliderViews.isEmpty {
                 sliderViews.append(Self.makeSpacer(height: 6))
             }
             sliderViews.append(header)
+            if let effect = group.effect, let index = checkboxEffects.firstIndex(of: effect) {
+                sliderViews.append(effectCheckboxes[index])
+            }
             sliderViews.append(contentsOf: rows.filter { $0.parameter.group == group })
         }
         let sliderStack = NSStackView(views: sliderViews)

@@ -1,7 +1,38 @@
+/// The effects that can be switched off, each with a switch in `Tuning`, in the order the tuning
+/// panel shows them.
+///
+/// A switch that is off does not remove its effect: it stops it animating, moving or reacting to the
+/// audio, so that it holds the look it has in the rest pose. With every switch off the scene is the
+/// rest pose.
+public enum Effect: String, CaseIterable, Sendable {
+    case glow, rays, sparks, warp, loudness, pulse, highs, ceilings, colour
+
+    /// The switch's key in the saved JSON, the raw value followed by `On`, such as `glowOn`. It must
+    /// stay the same from one version to the next.
+    public var key: String { rawValue + "On" }
+}
+
 /// The groups the tuning panel shows the parameters in, in the order it shows them.
 public enum TuningGroup: String, Sendable, CaseIterable {
     case eye, glow, rays, sparks, warp, loudness, pulse, highs, ceilings, colour, rest, bands, normalisation, beats,
         drama
+
+    /// The effect whose switch the tuning panel shows under the group's heading: the effect of the
+    /// same name, or `nil` for a group that has none.
+    public var effect: Effect? {
+        switch self {
+        case .glow: .glow
+        case .rays: .rays
+        case .sparks: .sparks
+        case .warp: .warp
+        case .loudness: .loudness
+        case .pulse: .pulse
+        case .highs: .highs
+        case .ceilings: .ceilings
+        case .colour: .colour
+        case .eye, .rest, .bands, .normalisation, .beats, .drama: nil
+        }
+    }
 
     /// The group's heading in the tuning panel.
     public var title: String {
@@ -40,6 +71,10 @@ public struct TuningParameter: Sendable {
     public let range: ClosedRange<Double>
     /// Where the value is stored in a `Tuning`.
     public let keyPath: WritableKeyPath<Tuning, Double> & Sendable
+    /// The switches that must all be on for the value to change the picture: with any of them off it
+    /// changes nothing, and the tuning panel greys it. Empty for a value that always counts, such as
+    /// one that sets the look of the rest pose.
+    public let needs: [Effect]
 
     /// The parameter's baked value: its value in `Tuning.defaults`.
     public var defaultValue: Double { Tuning.defaults[keyPath: keyPath] }
@@ -50,7 +85,8 @@ public struct TuningParameter: Sendable {
         unit: String = "",
         _ group: TuningGroup,
         _ range: ClosedRange<Double>,
-        _ keyPath: WritableKeyPath<Tuning, Double> & Sendable
+        _ keyPath: WritableKeyPath<Tuning, Double> & Sendable,
+        needs: [Effect] = []
     ) {
         self.key = key
         self.label = label
@@ -58,11 +94,17 @@ public struct TuningParameter: Sendable {
         self.group = group
         self.range = range
         self.keyPath = keyPath
+        self.needs = needs
     }
 }
 
 extension Tuning {
     /// Every tuned value, in the order the tuning panel shows them, each group's together.
+    ///
+    /// A value's needs are the switches of every effect it drives. The values of the Eye, Glow and
+    /// Rays groups set the look of the rest pose, which every switch keeps, and those of the Idle and
+    /// rest, Bands, Normalisation, Beats and Drama groups are not effects of their own, so none of
+    /// them needs a switch.
     public static let parameters: [TuningParameter] = [
         // Eye
         TuningParameter("eyeScale", "Rest size", .eye, 0.3 ... 1.2, \.eyeScale),
@@ -87,68 +129,68 @@ extension Tuning {
         TuningParameter("rayOnset", "Onset", .rays, 0 ... 0.15, \.rayOnset),
 
         // Sparks
-        TuningParameter("sparkStrength", "Strength", .sparks, 0 ... 5, \.sparkStrength),
-        TuningParameter("sparkBirthRadius", "Birth radius", .sparks, 0.02 ... 0.3, \.sparkBirthRadius),
-        TuningParameter("sparkAngularJitter", "Angular jitter", unit: "rad", .sparks, 0 ... 1, \.sparkAngularJitter),
-        TuningParameter("sparkSpeedLow", "Lowest speed", .sparks, 0.1 ... 2, \.sparkSpeedLow),
-        TuningParameter("sparkSpeedHigh", "Highest speed", .sparks, 0.1 ... 3, \.sparkSpeedHigh),
-        TuningParameter("sparkSizeSmall", "Smallest size", .sparks, 0.0005 ... 0.01, \.sparkSizeSmall),
-        TuningParameter("sparkSizeLarge", "Largest size", .sparks, 0.0005 ... 0.01, \.sparkSizeLarge),
-        TuningParameter("sparkBrightnessLow", "Lowest brightness", .sparks, 0 ... 1, \.sparkBrightnessLow),
-        TuningParameter("sparkBrightnessHigh", "Highest brightness", .sparks, 0 ... 1, \.sparkBrightnessHigh),
-        TuningParameter("sparkFadeInDistance", "Fade-in distance", .sparks, 0 ... 0.3, \.sparkFadeInDistance),
-        TuningParameter("sparkFadeOutStart", "Fade-out start", .sparks, 0.2 ... 1, \.sparkFadeOutStart),
-        TuningParameter("sparkStreakTime", "Streak time", unit: "s", .sparks, 0 ... 0.15, \.sparkStreakTime),
+        TuningParameter("sparkStrength", "Strength", .sparks, 0 ... 5, \.sparkStrength, needs: [.sparks]),
+        TuningParameter("sparkBirthRadius", "Birth radius", .sparks, 0.02 ... 0.3, \.sparkBirthRadius, needs: [.sparks]),
+        TuningParameter("sparkAngularJitter", "Angular jitter", unit: "rad", .sparks, 0 ... 1, \.sparkAngularJitter, needs: [.sparks]),
+        TuningParameter("sparkSpeedLow", "Lowest speed", .sparks, 0.1 ... 2, \.sparkSpeedLow, needs: [.sparks]),
+        TuningParameter("sparkSpeedHigh", "Highest speed", .sparks, 0.1 ... 3, \.sparkSpeedHigh, needs: [.sparks]),
+        TuningParameter("sparkSizeSmall", "Smallest size", .sparks, 0.0005 ... 0.01, \.sparkSizeSmall, needs: [.sparks]),
+        TuningParameter("sparkSizeLarge", "Largest size", .sparks, 0.0005 ... 0.01, \.sparkSizeLarge, needs: [.sparks]),
+        TuningParameter("sparkBrightnessLow", "Lowest brightness", .sparks, 0 ... 1, \.sparkBrightnessLow, needs: [.sparks]),
+        TuningParameter("sparkBrightnessHigh", "Highest brightness", .sparks, 0 ... 1, \.sparkBrightnessHigh, needs: [.sparks]),
+        TuningParameter("sparkFadeInDistance", "Fade-in distance", .sparks, 0 ... 0.3, \.sparkFadeInDistance, needs: [.sparks]),
+        TuningParameter("sparkFadeOutStart", "Fade-out start", .sparks, 0.2 ... 1, \.sparkFadeOutStart, needs: [.sparks]),
+        TuningParameter("sparkStreakTime", "Streak time", unit: "s", .sparks, 0 ... 0.15, \.sparkStreakTime, needs: [.sparks]),
 
         // Warp
-        TuningParameter("ringWidth", "Ring width", .warp, 0.02 ... 0.25, \.ringWidth),
-        TuningParameter("bulgeRadius", "Bulge radius", .warp, 0.05 ... 0.8, \.bulgeRadius),
+        TuningParameter("ringWidth", "Ring width", .warp, 0.02 ... 0.25, \.ringWidth, needs: [.warp, .pulse]),
+        TuningParameter("bulgeRadius", "Bulge radius", .warp, 0.05 ... 0.8, \.bulgeRadius, needs: [.warp, .pulse]),
 
         // Loudness
-        TuningParameter("loudnessCurve", "Curve", .loudness, 0.5 ... 4, \.loudnessCurve),
-        TuningParameter("loudnessSmoothing", "Swell rise", unit: "s", .loudness, 0 ... 3, \.loudnessSmoothing),
-        TuningParameter("loudnessSettle", "Swell fall", unit: "s", .loudness, 0 ... 5, \.loudnessSettle),
+        TuningParameter("loudnessCurve", "Curve", .loudness, 0.5 ... 4, \.loudnessCurve, needs: [.loudness]),
+        TuningParameter("loudnessSmoothing", "Swell rise", unit: "s", .loudness, 0 ... 3, \.loudnessSmoothing, needs: [.loudness]),
+        TuningParameter("loudnessSettle", "Swell fall", unit: "s", .loudness, 0 ... 5, \.loudnessSettle, needs: [.loudness]),
         TuningParameter("flowIdle", "Flow at idle", .loudness, 0 ... 0.5, \.flowIdle),
-        TuningParameter("flowGain", "Flow gain", .loudness, 0 ... 2, \.flowGain),
-        TuningParameter("wobbleRate", "Wobble rate", .loudness, 0 ... 12, \.wobbleRate),
-        TuningParameter("wobbleIdle", "Wobble at idle", .loudness, 0 ... 0.03, \.wobbleIdle),
-        TuningParameter("wobbleGain", "Wobble gain", .loudness, 0 ... 0.06, \.wobbleGain),
-        TuningParameter("glowGain", "Glow gain", .loudness, 0 ... 3, \.glowGain),
-        TuningParameter("rayLengthGain", "Ray length gain", .loudness, 0 ... 1, \.rayLengthGain),
+        TuningParameter("flowGain", "Flow gain", .loudness, 0 ... 2, \.flowGain, needs: [.loudness]),
+        TuningParameter("wobbleRate", "Wobble rate", .loudness, 0 ... 12, \.wobbleRate, needs: [.warp]),
+        TuningParameter("wobbleIdle", "Wobble at idle", .loudness, 0 ... 0.03, \.wobbleIdle, needs: [.warp]),
+        TuningParameter("wobbleGain", "Wobble gain", .loudness, 0 ... 0.06, \.wobbleGain, needs: [.loudness, .warp]),
+        TuningParameter("glowGain", "Glow gain", .loudness, 0 ... 3, \.glowGain, needs: [.loudness, .glow]),
+        TuningParameter("rayLengthGain", "Ray length gain", .loudness, 0 ... 1, \.rayLengthGain, needs: [.loudness, .rays]),
 
         // Pulse
-        TuningParameter("bassCurve", "Bass curve", .pulse, 0.5 ... 4, \.bassCurve),
-        TuningParameter("bulgeGain", "Bulge gain", .pulse, 0 ... 0.5, \.bulgeGain),
-        TuningParameter("breathSmoothing", "Breath smoothing", unit: "s", .pulse, 0 ... 2, \.breathSmoothing),
-        TuningParameter("breathGain", "Breath gain", .pulse, 0 ... 0.15, \.breathGain),
-        TuningParameter("ringStrength", "Ring strength", .pulse, 0 ... 0.1, \.ringStrength),
-        TuningParameter("ringStartRadius", "Ring start radius", .pulse, 0 ... 0.3, \.ringStartRadius),
-        TuningParameter("ringSpeed", "Ring speed", .pulse, 0.1 ... 2, \.ringSpeed),
-        TuningParameter("ringLifetime", "Ring lifetime", unit: "s", .pulse, 0.3 ... 5, \.ringLifetime),
-        TuningParameter("flashGain", "Flash gain", .pulse, 0 ... 3, \.flashGain),
-        TuningParameter("flashDecay", "Flash decay", unit: "s", .pulse, 0.03 ... 1, \.flashDecay),
-        TuningParameter("burstCount", "Burst count", .pulse, 0 ... 300, \.burstCount),
+        TuningParameter("bassCurve", "Bass curve", .pulse, 0.5 ... 4, \.bassCurve, needs: [.pulse]),
+        TuningParameter("bulgeGain", "Bulge gain", .pulse, 0 ... 0.5, \.bulgeGain, needs: [.pulse, .warp]),
+        TuningParameter("breathSmoothing", "Breath smoothing", unit: "s", .pulse, 0 ... 2, \.breathSmoothing, needs: [.pulse]),
+        TuningParameter("breathGain", "Breath gain", .pulse, 0 ... 0.15, \.breathGain, needs: [.pulse]),
+        TuningParameter("ringStrength", "Ring strength", .pulse, 0 ... 0.1, \.ringStrength, needs: [.pulse, .warp]),
+        TuningParameter("ringStartRadius", "Ring start radius", .pulse, 0 ... 0.3, \.ringStartRadius, needs: [.pulse, .warp]),
+        TuningParameter("ringSpeed", "Ring speed", .pulse, 0.1 ... 2, \.ringSpeed, needs: [.pulse, .warp]),
+        TuningParameter("ringLifetime", "Ring lifetime", unit: "s", .pulse, 0.3 ... 5, \.ringLifetime, needs: [.pulse, .warp]),
+        TuningParameter("flashGain", "Flash gain", .pulse, 0 ... 3, \.flashGain, needs: [.pulse, .glow]),
+        TuningParameter("flashDecay", "Flash decay", unit: "s", .pulse, 0.03 ... 1, \.flashDecay, needs: [.pulse]),
+        TuningParameter("burstCount", "Burst count", .pulse, 0 ... 300, \.burstCount, needs: [.pulse, .sparks]),
 
         // Highs
-        TuningParameter("highCurve", "High curve", .highs, 0.5 ... 4, \.highCurve),
-        TuningParameter("emissionIdle", "Emission at idle", .highs, 0 ... 40, \.emissionIdle),
-        TuningParameter("emissionGain", "Emission gain", .highs, 0 ... 400, \.emissionGain),
-        TuningParameter("sparkGain", "Spark gain", .highs, 0 ... 3, \.sparkGain),
-        TuningParameter("shimmerRate", "Shimmer rate", .highs, 0 ... 20, \.shimmerRate),
-        TuningParameter("shimmerIdle", "Shimmer at idle", .highs, 0 ... 1, \.shimmerIdle),
-        TuningParameter("shimmerGain", "Shimmer gain", .highs, 0 ... 1, \.shimmerGain),
+        TuningParameter("highCurve", "High curve", .highs, 0.5 ... 4, \.highCurve, needs: [.highs]),
+        TuningParameter("emissionIdle", "Emission at idle", .highs, 0 ... 40, \.emissionIdle, needs: [.sparks]),
+        TuningParameter("emissionGain", "Emission gain", .highs, 0 ... 400, \.emissionGain, needs: [.highs, .sparks]),
+        TuningParameter("sparkGain", "Spark gain", .highs, 0 ... 3, \.sparkGain, needs: [.highs, .sparks]),
+        TuningParameter("shimmerRate", "Shimmer rate", .highs, 0 ... 20, \.shimmerRate, needs: [.rays]),
+        TuningParameter("shimmerIdle", "Shimmer at idle", .highs, 0 ... 1, \.shimmerIdle, needs: [.rays]),
+        TuningParameter("shimmerGain", "Shimmer gain", .highs, 0 ... 1, \.shimmerGain, needs: [.highs, .rays]),
 
         // Drama ceilings
-        TuningParameter("dramaWarp", "Warp at full drama", .ceilings, 1 ... 4, \.dramaWarp),
-        TuningParameter("dramaExpansion", "Expansion at full drama", .ceilings, 1 ... 4, \.dramaExpansion),
+        TuningParameter("dramaWarp", "Warp at full drama", .ceilings, 1 ... 4, \.dramaWarp, needs: [.ceilings, .warp]),
+        TuningParameter("dramaExpansion", "Expansion at full drama", .ceilings, 1 ... 4, \.dramaExpansion, needs: [.ceilings]),
 
         // Colour
-        TuningParameter("hueRange", "Hue range", unit: "°", .colour, 0 ... 30, \.hueRange),
-        TuningParameter("hueGain", "Hue gain", .colour, 0 ... 6, \.hueGain),
-        TuningParameter("hueSmoothing", "Hue smoothing", unit: "s", .colour, 0 ... 10, \.hueSmoothing),
-        TuningParameter("eyeBrightnessGain", "Eye brightness gain", .colour, 0 ... 1, \.eyeBrightnessGain),
-        TuningParameter("eyeSaturationGain", "Eye saturation gain", .colour, 0 ... 1, \.eyeSaturationGain),
-        TuningParameter("flashPale", "Flash paleness", .colour, 0 ... 0.9, \.flashPale),
+        TuningParameter("hueRange", "Hue range", unit: "°", .colour, 0 ... 30, \.hueRange, needs: [.colour]),
+        TuningParameter("hueGain", "Hue gain", .colour, 0 ... 6, \.hueGain, needs: [.colour]),
+        TuningParameter("hueSmoothing", "Hue smoothing", unit: "s", .colour, 0 ... 10, \.hueSmoothing, needs: [.colour]),
+        TuningParameter("eyeBrightnessGain", "Eye brightness gain", .colour, 0 ... 1, \.eyeBrightnessGain, needs: [.colour, .loudness]),
+        TuningParameter("eyeSaturationGain", "Eye saturation gain", .colour, 0 ... 1, \.eyeSaturationGain, needs: [.colour, .loudness]),
+        TuningParameter("flashPale", "Flash paleness", .colour, 0 ... 0.9, \.flashPale, needs: [.colour, .pulse]),
 
         // Idle and rest
         TuningParameter("restEaseOut", "Ease to rest", unit: "s", .rest, 0.1 ... 5, \.restEaseOut),

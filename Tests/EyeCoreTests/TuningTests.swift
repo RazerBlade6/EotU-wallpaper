@@ -26,9 +26,12 @@ private func tuning(_ value: (TuningParameter) -> Double) -> Tuning {
 }
 
 @Test func parametersListEveryStoredValueOnce() {
+    // The stored values are the Doubles; the one other stored property holds the switches.
     let children = Mirror(reflecting: Tuning.defaults).children
-    let labels = children.compactMap(\.label)
-    #expect(children.count == 90)
+    let values = children.filter { $0.value is Double }
+    let labels = values.compactMap(\.label)
+    #expect(children.count == 91)
+    #expect(values.count == 90)
     #expect(labels.count == 90)
     #expect(Tuning.parameters.count == 90)
 
@@ -36,8 +39,6 @@ private func tuning(_ value: (TuningParameter) -> Double) -> Tuning {
     #expect(Set(keys).count == keys.count)
     #expect(Set(keys) == Set(labels))
     #expect(Set(Tuning.parameters.map { $0.keyPath as AnyKeyPath }).count == Tuning.parameters.count)
-    // Every stored value is a Double.
-    #expect(children.allSatisfy { $0.value is Double })
 }
 
 @Test func parametersAreGroupedTogetherInTheGroupsOrder() {
@@ -200,4 +201,136 @@ private func expectValid(_ tuning: Tuning) {
     #expect(fixed.highTo == 12000)
     #expect(fixed.rayStrength == 1)
     #expect(fixed.beatThresholdRatio == 1)
+}
+
+// MARK: - Switches
+
+@Test func theEffectsAreInThePanelsOrderWithTheirKeys() {
+    #expect(Effect.allCases == [.glow, .rays, .sparks, .warp, .loudness, .pulse, .highs, .ceilings, .colour])
+    #expect(Effect.allCases.map(\.key) == [
+        "glowOn", "raysOn", "sparksOn", "warpOn", "loudnessOn", "pulseOn", "highsOn", "ceilingsOn", "colourOn",
+    ])
+    // Each group with an effect has the one of its own name, and the groups give them in order.
+    #expect(TuningGroup.allCases.compactMap(\.effect) == Effect.allCases)
+    for group in TuningGroup.allCases {
+        if let effect = group.effect {
+            #expect(effect.rawValue == group.rawValue)
+        }
+    }
+    #expect([TuningGroup.eye, .rest, .bands, .normalisation, .beats, .drama].allSatisfy { $0.effect == nil })
+}
+
+@Test func everySwitchIsOnInTheDefaults() {
+    for effect in Effect.allCases {
+        #expect(Tuning.defaults[effect: effect], "\(effect)")
+        #expect(Tuning()[effect: effect], "\(effect)")
+    }
+}
+
+@Test func theSwitchesAreReadAndWrittenThroughTheSubscript() {
+    for effect in Effect.allCases {
+        var tuning = Tuning.defaults
+        tuning[effect: effect] = false
+        #expect(!tuning[effect: effect], "\(effect)")
+        #expect(tuning != .defaults, "\(effect)")
+        for other in Effect.allCases where other != effect {
+            #expect(tuning[effect: other], "\(effect), \(other)")
+        }
+        tuning[effect: effect] = false
+        #expect(!tuning[effect: effect], "\(effect)")
+        tuning[effect: effect] = true
+        #expect(tuning[effect: effect], "\(effect)")
+        #expect(tuning == .defaults, "\(effect)")
+    }
+}
+
+@Test func clampedKeepsTheSwitches() {
+    var tuning = Tuning.defaults
+    tuning[effect: .glow] = false
+    tuning[effect: .pulse] = false
+    tuning[effect: .colour] = false
+    tuning.rayStrength = 7
+    tuning.hazeRadius = .nan
+    let clamped = tuning.clamped()
+    for effect in Effect.allCases {
+        #expect(clamped[effect: effect] == tuning[effect: effect], "\(effect)")
+    }
+    #expect(clamped.rayStrength == 1)
+
+    var allOff = Tuning.defaults
+    for effect in Effect.allCases {
+        allOff[effect: effect] = false
+    }
+    #expect(allOff.clamped() == allOff)
+}
+
+/// The switches each parameter needs, as the design lists them; a parameter not here needs none.
+private let expectedNeeds: [String: [Effect]] = [
+    "sparkStrength": [.sparks], "sparkBirthRadius": [.sparks], "sparkAngularJitter": [.sparks],
+    "sparkSpeedLow": [.sparks], "sparkSpeedHigh": [.sparks], "sparkSizeSmall": [.sparks],
+    "sparkSizeLarge": [.sparks], "sparkBrightnessLow": [.sparks], "sparkBrightnessHigh": [.sparks],
+    "sparkFadeInDistance": [.sparks], "sparkFadeOutStart": [.sparks], "sparkStreakTime": [.sparks],
+
+    "ringWidth": [.warp, .pulse], "bulgeRadius": [.warp, .pulse],
+
+    "loudnessCurve": [.loudness], "loudnessSmoothing": [.loudness], "loudnessSettle": [.loudness],
+    "flowGain": [.loudness], "wobbleRate": [.warp], "wobbleIdle": [.warp], "wobbleGain": [.loudness, .warp],
+    "glowGain": [.loudness, .glow], "rayLengthGain": [.loudness, .rays],
+
+    "bassCurve": [.pulse], "breathSmoothing": [.pulse], "breathGain": [.pulse], "flashDecay": [.pulse],
+    "bulgeGain": [.pulse, .warp], "ringStrength": [.pulse, .warp], "ringStartRadius": [.pulse, .warp],
+    "ringSpeed": [.pulse, .warp], "ringLifetime": [.pulse, .warp], "flashGain": [.pulse, .glow],
+    "burstCount": [.pulse, .sparks],
+
+    "highCurve": [.highs], "emissionIdle": [.sparks], "emissionGain": [.highs, .sparks],
+    "sparkGain": [.highs, .sparks], "shimmerRate": [.rays], "shimmerIdle": [.rays], "shimmerGain": [.highs, .rays],
+
+    "dramaWarp": [.ceilings, .warp], "dramaExpansion": [.ceilings],
+
+    "hueRange": [.colour], "hueGain": [.colour], "hueSmoothing": [.colour],
+    "eyeBrightnessGain": [.colour, .loudness], "eyeSaturationGain": [.colour, .loudness],
+    "flashPale": [.colour, .pulse],
+]
+
+@Test func everyParameterNeedsTheSwitchesListed() {
+    let keys = Set(Tuning.parameters.map(\.key))
+    #expect(Set(expectedNeeds.keys).isSubset(of: keys))
+    for parameter in Tuning.parameters {
+        #expect(parameter.needs == expectedNeeds[parameter.key, default: []], "\(parameter.key)")
+    }
+    // The rows of the Glow and Rays groups set the static look, so they need no switch.
+    for parameter in Tuning.parameters where [.eye, .glow, .rays].contains(parameter.group) {
+        #expect(parameter.needs.isEmpty, "\(parameter.key)")
+    }
+    #expect(Tuning.parameters.filter { !$0.needs.isEmpty }.count == 49)
+}
+
+@Test func aParameterIsLiveOnlyWhileEverySwitchItNeedsIsOn() throws {
+    for parameter in Tuning.parameters {
+        #expect(Tuning.defaults.isLive(parameter), "\(parameter.key)")
+    }
+
+    var glowOff = Tuning.defaults
+    glowOff[effect: .glow] = false
+    #expect(!glowOff.isLive(try parameter("glowGain")))
+    #expect(!glowOff.isLive(try parameter("flashGain")))
+    #expect(glowOff.isLive(try parameter("haloStrength")))
+    #expect(glowOff.isLive(try parameter("flowGain")))
+
+    var warpOff = Tuning.defaults
+    warpOff[effect: .warp] = false
+    #expect(!warpOff.isLive(try parameter("ringWidth")))
+    #expect(!warpOff.isLive(try parameter("wobbleIdle")))
+    #expect(!warpOff.isLive(try parameter("dramaWarp")))
+    #expect(warpOff.isLive(try parameter("dramaExpansion")))
+    #expect(warpOff.isLive(try parameter("flowIdle")))
+
+    // Every parameter is live exactly when each of its needs is on, one switch off at a time.
+    for effect in Effect.allCases {
+        var tuning = Tuning.defaults
+        tuning[effect: effect] = false
+        for parameter in Tuning.parameters {
+            #expect(tuning.isLive(parameter) == !parameter.needs.contains(effect), "\(effect), \(parameter.key)")
+        }
+    }
 }

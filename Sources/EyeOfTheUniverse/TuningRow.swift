@@ -6,6 +6,10 @@ import EyeCore
 ///
 /// The slider and the field both change the tuning through the store. The row shows what the
 /// tuning holds only when it is refreshed, which the panel does after every change of the store.
+///
+/// While a switch the parameter needs is off the row is greyed: the slider and the field are
+/// disabled and the name and the unit are in the disabled text colour. It still shows its value, and
+/// its name is still bold while the value differs from the default's.
 @MainActor
 final class TuningRow: NSView {
     /// The width of the name, in points.
@@ -28,6 +32,9 @@ final class TuningRow: NSView {
     /// Whether the value differs from the default's, the store's `defaultTuning`, which shows as a
     /// bold name.
     private(set) var isMarkedChanged = false
+
+    /// Whether the row is greyed, since a switch the parameter needs is off.
+    private(set) var isGreyed = false
 
     private static let fontSize = NSFont.systemFontSize(for: .small)
 
@@ -100,7 +107,8 @@ final class TuningRow: NSView {
         fatalError("TuningRow is built in code.")
     }
 
-    /// Shows the value the tuning holds: on the slider, in the field, and as the weight of the name.
+    /// Shows the value the tuning holds: on the slider, in the field, and as the weight of the name;
+    /// and greys the row while the parameter is not live.
     func refresh() {
         let value = store.tuning[parameter]
         slider.doubleValue = value
@@ -109,6 +117,12 @@ final class TuningRow: NSView {
         nameLabel.font = isMarkedChanged
             ? .boldSystemFont(ofSize: Self.fontSize)
             : .systemFont(ofSize: Self.fontSize)
+
+        isGreyed = !store.tuning.isLive(parameter)
+        slider.isEnabled = !isGreyed
+        valueField.isEnabled = !isGreyed
+        nameLabel.textColor = isGreyed ? .disabledControlTextColor : .labelColor
+        unitLabel.textColor = isGreyed ? .disabledControlTextColor : .secondaryLabelColor
     }
 
     @objc func sliderMoved(_ sender: Any?) {

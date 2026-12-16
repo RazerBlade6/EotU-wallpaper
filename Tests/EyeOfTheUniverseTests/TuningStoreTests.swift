@@ -629,3 +629,176 @@ private func parameter(_ key: String) throws -> TuningParameter {
     let again = harness.makeStore()
     #expect(again.tuning == store.defaultTuning)
 }
+
+// MARK: - Switches
+
+@MainActor
+@Test func aSwitchIsAppliedAtOnceAndSavedLaterButNeverReachesTheAnalysis() throws {
+    let harness = Harness()
+    defer { harness.removeFolder() }
+    harness.store.set(.glow, to: false)
+
+    var expected = Tuning.defaults
+    expected[effect: .glow] = false
+    #expect(harness.store.tuning == expected)
+    #expect(harness.applied == [expected])
+    #expect(harness.changes == 1)
+    #expect(harness.scheduler.work.map(\.delay) == [TuningStore.saveDelay])
+    #expect(!harness.fileExists)
+
+    harness.scheduler.fireAll()
+    #expect(try String(contentsOf: harness.fileURL, encoding: .utf8) == "{\n  \"glowOn\": false\n}\n")
+    #expect(harness.appliedAnalyses.isEmpty)
+
+    harness.store.set(.glow, to: true)
+    #expect(harness.store.tuning == .defaults)
+    #expect(harness.applied == [expected, .defaults])
+    #expect(harness.changes == 2)
+    harness.scheduler.fireAll()
+    #expect(!harness.fileExists)
+    #expect(harness.appliedAnalyses.isEmpty)
+}
+
+@MainActor
+@Test func aSwitchThatChangesNothingDoesNothing() {
+    let harness = Harness()
+    defer { harness.removeFolder() }
+    for effect in Effect.allCases {
+        harness.store.set(effect, to: true)
+    }
+    #expect(harness.store.tuning == .defaults)
+    #expect(harness.applied.isEmpty)
+    #expect(harness.changes == 0)
+    #expect(harness.scheduler.work.isEmpty)
+}
+
+@MainActor
+@Test func aSwitchLeavesAPendingAnalysisToGoAhead() throws {
+    let harness = Harness()
+    defer { harness.removeFolder() }
+    harness.store.set(try parameter("bassToMid"), to: 200)
+    harness.store.set(.pulse, to: false)
+    harness.store.set(.sparks, to: false)
+    #expect(harness.appliedAnalyses.isEmpty)
+
+    harness.scheduler.fire(delay: TuningStore.analysisDelay)
+    #expect(harness.appliedAnalyses == [harness.store.tuning.analysis])
+    #expect(harness.store.tuning.bassToMid == 200)
+
+    // The saves of the three changes come to one, with all three in it.
+    var existedBeforeTheLastSave = true
+    harness.scheduler.fire(delay: TuningStore.saveDelay) {
+        existedBeforeTheLastSave = harness.fileExists
+    }
+    #expect(!existedBeforeTheLastSave)
+    #expect(
+        try String(contentsOf: harness.fileURL, encoding: .utf8)
+            == "{\n  \"bassToMid\": 200.0,\n  \"sparksOn\": false,\n  \"pulseOn\": false\n}\n"
+    )
+    #expect(harness.scheduler.work.isEmpty)
+}
+
+@MainActor
+@Test func aLaterValueStillReplacesTheAnalysisOfAnEarlierOne() throws {
+    let harness = Harness()
+    defer { harness.removeFolder() }
+    harness.store.set(try parameter("bassToMid"), to: 200)
+    harness.store.set(.glow, to: false)
+    harness.store.set(try parameter("bassToMid"), to: 250)
+
+    harness.scheduler.fire(delay: TuningStore.analysisDelay)
+    #expect(harness.appliedAnalyses.count == 1)
+    #expect(harness.appliedAnalyses.last == harness.store.tuning.analysis)
+    #expect(harness.store.tuning.bassToMid == 250)
+}
+
+@MainActor
+@Test func aNewStoreLoadsTheSavedSwitches() throws {
+    let harness = Harness()
+    defer { harness.removeFolder() }
+    harness.store.set(.rays, to: false)
+    harness.store.set(.colour, to: false)
+    harness.scheduler.fireAll()
+
+    let reloaded = harness.makeStore()
+    #expect(reloaded.tuning == harness.store.tuning)
+    #expect(!reloaded.tuning[effect: .rays])
+    #expect(!reloaded.tuning[effect: .colour])
+    #expect(reloaded.tuning[effect: .glow])
+}
+
+@MainActor
+@Test func resetSwitchesEveryEffectBackOn() throws {
+    let harness = Harness()
+    defer { harness.removeFolder() }
+    harness.store.set(.glow, to: false)
+    harness.scheduler.fireAll()
+    harness.store.set(.warp, to: false)
+    #expect(harness.fileExists)
+
+    harness.store.reset()
+    #expect(harness.store.tuning == .defaults)
+    #expect(Effect.allCases.allSatisfy { harness.store.tuning[effect: $0] })
+    #expect(harness.applied.last == .defaults)
+    #expect(!harness.fileExists)
+
+    harness.scheduler.fireAll()
+    #expect(!harness.fileExists)
+}
+
+@MainActor
+@Test func saveAsDefaultKeepsTheSwitchesAndResetReturnsToThem() throws {
+    let harness = Harness()
+    defer { harness.removeFolder() }
+    let store: TuningStore = harness.store
+    store.set(.sparks, to: false)
+    store.set(try parameter("eyeScale"), to: 1.2)
+    #expect(store.saveAsDefault())
+    #expect(
+        try String(contentsOf: harness.defaultFileURL, encoding: .utf8)
+            == "{\n  \"eyeScale\": 1.2,\n  \"sparksOn\": false\n}\n"
+    )
+    #expect(!store.defaultTuning[effect: .sparks])
+    #expect(store.tuning == store.defaultTuning)
+
+    // Switched back on, then reset: back to the default, with the sparks off.
+    store.set(.sparks, to: true)
+    store.set(.glow, to: false)
+    #expect(store.tuning != store.defaultTuning)
+    store.reset()
+    #expect(store.tuning == store.defaultTuning)
+    #expect(!store.tuning[effect: .sparks])
+    #expect(store.tuning[effect: .glow])
+
+    // Back at the default, so nothing is saved.
+    harness.scheduler.fireAll()
+    #expect(!harness.fileExists)
+
+    // The baked values have every switch on; the default keeps its own.
+    store.resetToBaked()
+    #expect(store.tuning == .defaults)
+    #expect(!store.defaultTuning[effect: .sparks])
+    #expect(try String(contentsOf: harness.fileURL, encoding: .utf8) == "{}\n")
+
+    let reloaded = harness.makeStore()
+    #expect(!reloaded.defaultTuning[effect: .sparks])
+    #expect(reloaded.tuning == .defaults)
+}
+
+@MainActor
+@Test func aSwitchBackToTheDefaultRemovesTheFile() throws {
+    let harness = Harness()
+    defer { harness.removeFolder() }
+    try harness.writeDefaultFile(#"{"highsOn": false}"#)
+    let store = harness.makeStore()
+    #expect(!store.tuning[effect: .highs])
+
+    store.set(.highs, to: true)
+    harness.scheduler.fireAll()
+    #expect(try String(contentsOf: harness.fileURL, encoding: .utf8) == "{}\n")
+
+    store.set(.highs, to: false)
+    harness.scheduler.fireAll()
+    #expect(store.tuning == store.defaultTuning)
+    #expect(!harness.fileExists)
+}
