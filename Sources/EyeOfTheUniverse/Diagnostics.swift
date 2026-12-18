@@ -125,6 +125,7 @@ struct DiagnosticsReport: Sendable, Equatable {
             "",
         ]
         lines += Self.lines(for: audio)
+        lines.append(Self.voiceLine(audio.voice))
         lines += [
             "",
             "Start at Login: \(Self.loginStateText(startAtLogin.state)) (status \(startAtLogin.status.name)), "
@@ -209,6 +210,16 @@ struct DiagnosticsReport: Sendable, Equatable {
             "  \(rate) callbacks/s, \(lastSound), \(peak) over the last \(window) s",
             "  rebuilds: \(audio.rebuilds), can't hear audio: \(audio.cannotHearAudio ? "yes" : "no")",
         ]
+    }
+
+    /// The sound classifier's line: off, running, or failed with the reason, redacted as the log
+    /// lines are.
+    private static func voiceLine(_ status: VoiceClassifierStatus) -> String {
+        switch status {
+        case .off: "Voice: off"
+        case .running: "Voice: classifier running"
+        case let .failed(reason): "Voice: classifier failed: \(redacted(reason))"
+        }
     }
 
     private static func playbackText(_ state: PlaybackState) -> String {

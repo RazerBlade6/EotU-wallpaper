@@ -165,3 +165,20 @@ private func appendZeros(_ count: Int, inChunksOf chunkSize: Int, to framer: ino
     appendZeros(2560, inChunksOf: 2560, to: &framer)
     #expect(framer.samplesSinceLastFrame == 0)
 }
+
+@Test func samplesToNextFrameCountsDownToEachFrame() {
+    var framer = HopFramer()
+    #expect(framer.samplesToNextFrame == 2048)
+    appendZeros(2000, inChunksOf: 2000, to: &framer)
+    #expect(framer.samplesToNextFrame == 48)
+    var frames = 0
+    let zeros = [Float](repeating: 0, count: 48)
+    zeros.withUnsafeBufferPointer { framer.append($0) { _ in frames += 1 } }
+    #expect(frames == 1)
+    // After a frame only a hop is needed.
+    #expect(framer.samplesToNextFrame == 512)
+    appendZeros(511, inChunksOf: 100, to: &framer)
+    #expect(framer.samplesToNextFrame == 1)
+    framer.reset()
+    #expect(framer.samplesToNextFrame == 2048)
+}

@@ -6,6 +6,10 @@ import Foundation
 /// samples into the analysis, watches for a tap that hears nothing while something plays, and with
 /// `--stats` prints its level and features once a second and what happened to it.
 ///
+/// It also runs the sound classifier while listening with the voice enabled: started with the tap's
+/// rate and the configured window, handed the mono samples as the feed reads them, and its confidence
+/// handed to the feed before each read.
+///
 /// Listening is wanted from `start()` until `stop()`, whatever happens to the tap in between: a
 /// tap that cannot be started is retried, never given up.
 ///
@@ -116,6 +120,14 @@ final class ListeningController {
         /// Rebuilds carried out since launch.
         var rebuilds: Int
         var cannotHearAudio: Bool
+        /// The sound classifier's: off while it is not running.
+        var voice: VoiceClassifierStatus = .off
+    }
+
+    /// What the sound classifier was started with.
+    private struct ClassifierSettings: Equatable {
+        var sampleRate: Double
+        var window: Double
     }
 
     /// Why the "can't hear audio" condition was raised.
@@ -143,6 +155,8 @@ final class ListeningController {
 
     /// The tap listened to. Changed only by `replaceTap(_:)`.
     private(set) var tap: any AudioTapping
+    /// Listens for singing while the voice is enabled.
+    let classifier: any VoiceClassifying
     private let printsStats: Bool
     private let rebuildsOnTriggers: Bool
     private let output: Output
@@ -162,6 +176,8 @@ final class ListeningController {
 
     /// From `start()` until `stop()`, whether or not the tap is running.
     private var wantsListening = false
+    /// What the classifier was last started with; `nil` while it is stopped.
+    private var classifierSettings: ClassifierSettings?
     /// Drives `printReading()` and `checkWatchdog()`.
     private var timer: Timer?
     /// The tap could not be started and is being retried.
@@ -193,6 +209,7 @@ final class ListeningController {
         printsStats: Bool,
         rebuildsOnTriggers: Bool = true,
         analysis: FeatureExtractor.Configuration = .init(),
+        classifier: any VoiceClassifying = VoiceClassifier(),
         output: @escaping Output = ListeningController.writeToStandardOutput,
         now: @escaping Clock = { ProcessInfo.processInfo.systemUptime },
         wallClock: @escaping WallClock = { Date() },
@@ -201,11 +218,13 @@ final class ListeningController {
         self.tap = tap
         self.printsStats = printsStats
         self.rebuildsOnTriggers = rebuildsOnTriggers
+        self.classifier = classifier
         self.output = output
         self.now = now
         self.wallClock = wallClock
         self.schedule = schedule
-        feed = AudioFeed(ring: tap.ring, configuration: analysis)
+        feed = AudioFeed(ring: tap.ring, sideRing: tap.sideRing, configuration: analysis)
+        setUpFeed()
         observeTriggers(of: tap)
     }
 
@@ -230,7 +249,8 @@ final class ListeningController {
             secondsSinceLastSound: health.secondsSinceLastSound(at: time),
             peak: health.peak(at: time),
             rebuilds: rebuildCount,
-            cannotHearAudio: cannotHearAudio
+            cannotHearAudio: cannotHearAudio,
+            voice: classifier.status
         )
     }
 
@@ -239,10 +259,26 @@ final class ListeningController {
     var cannotHearAudio: Bool { tapFailed || watchdog.isRaised }
 
     /// The analysis's configuration: the feed's. A new one takes effect at once, and the analysis
-    /// starts over with it if a stream has started.
+    /// starts over with it if a stream has started. A new classifier window restarts the classifier.
     var analysis: FeatureExtractor.Configuration {
         get { feed.configuration }
-        set { feed.reconfigure(newValue) }
+        set {
+            feed.reconfigure(newValue)
+            updateClassifier()
+        }
+    }
+
+    /// Whether the voice is followed: the Voice switch. Off, the voice reads 0 and the classifier is
+    /// not run. Off until it is set: the app sets it from the tuning before listening starts.
+    var isVoiceEnabled = false {
+        didSet {
+            guard isVoiceEnabled != oldValue else { return }
+            feed.isVoiceEnabled = isVoiceEnabled
+            if !isVoiceEnabled {
+                feed.voiceConfidence = 0
+            }
+            updateClassifier()
+        }
     }
 
     /// Listens to `newTap` from now on, with a new feed on its ring and the same analysis
@@ -259,11 +295,47 @@ final class ListeningController {
         }
         tap.onTrigger = nil
         tap = newTap
-        feed = AudioFeed(ring: newTap.ring, configuration: feed.configuration)
+        feed = AudioFeed(ring: newTap.ring, sideRing: newTap.sideRing, configuration: feed.configuration)
+        setUpFeed()
         observeTriggers(of: newTap)
         if wasListening {
             start()
         }
+    }
+
+    /// Gives the feed the voice's switch, and has it hand the samples it reads to the classifier.
+    private func setUpFeed() {
+        feed.isVoiceEnabled = isVoiceEnabled
+        feed.onSamples = { [weak self] samples in
+            // The feed is read only by `readFeatures()`, on the main thread.
+            MainActor.assumeIsolated { self?.handToClassifier(samples) }
+        }
+    }
+
+    /// Hands samples the feed has read to the classifier, while it runs.
+    private func handToClassifier(_ samples: UnsafeBufferPointer<Float>) {
+        guard classifierSettings != nil else { return }
+        classifier.analyse(samples)
+    }
+
+    /// Starts, stops or restarts the classifier, so that it runs while listening with the voice
+    /// enabled and the tap's format known, at the tap's rate and with the configured window. Called
+    /// whenever one of those may have changed: when the tap starts or is rebuilt, when listening stops,
+    /// and when the switch or the analysis is set. A tap that goes down while a rebuild is tried
+    /// leaves it as it is until the tap starts again.
+    private func updateClassifier() {
+        var wanted: ClassifierSettings?
+        if wantsListening, isVoiceEnabled, let format = tap.format {
+            wanted = ClassifierSettings(sampleRate: format.sampleRate, window: feed.configuration.voiceWindow)
+        }
+        guard wanted != classifierSettings else { return }
+        if classifierSettings != nil {
+            classifier.stop()
+        }
+        if let wanted {
+            classifier.start(sampleRate: wanted.sampleRate, window: wanted.window)
+        }
+        classifierSettings = wanted
     }
 
     /// Sends `tap`'s triggers to `handle(_:)`.
@@ -323,6 +395,7 @@ final class ListeningController {
         wantsListening = false
         cancelPendingRebuild()
         tap.stop()
+        updateClassifier()
         stopReadings()
         tapFailed = false
         watchdog = TapWatchdog()
@@ -360,10 +433,18 @@ final class ListeningController {
     /// listening it reads also while the tap is down: the feed then gets no samples and feeds itself
     /// silence, so the features fall instead of freezing. While not listening it returns silence and
     /// changes nothing.
+    ///
+    /// The feed is given the classifier's confidence first. While the features read silent the
+    /// classifier's confidence is cleared, so that a stale answer cannot open the voice gate when the
+    /// sound returns.
     @discardableResult
     func readFeatures() -> AudioFeatures {
         guard wantsListening else { return .silent }
+        feed.voiceConfidence = classifierSettings != nil ? classifier.confidence : 0
         features = feed.read(at: now())
+        if features.isSilent, classifierSettings != nil {
+            classifier.clear()
+        }
         if features.beat > 0 {
             beatCount += 1
             strongestBeat = max(strongestBeat, features.beat)
@@ -393,6 +474,7 @@ final class ListeningController {
     /// The tap has just started or been rebuilt.
     private func tapStarted() {
         startFeed()
+        updateClassifier()
         // The next reading covers only the time since the start, with or without stats, since the
         // diagnostics' record is fed from the readings too.
         let snapshot = tap.counters.snapshot()
@@ -569,9 +651,9 @@ final class ListeningController {
         case let .features(features, beats, strongest):
             guard !features.isSilent else { return "audio: features silent" }
             let values = String(
-                format: "level %.2f, bass %.2f, mid %.2f, high %.2f, drama %.2f",
+                format: "level %.2f, bass %.2f, mid %.2f, high %.2f, drama %.2f, singing %.2f, voice %.2f",
                 Double(features.level), Double(features.bass), Double(features.mid),
-                Double(features.high), Double(features.drama)
+                Double(features.high), Double(features.drama), Double(features.singing), Double(features.voice)
             )
             let strongestText = String(format: "%.2f", Double(strongest))
             let beatText = switch beats {

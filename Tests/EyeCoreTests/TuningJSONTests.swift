@@ -44,7 +44,7 @@ private func parameter(_ key: String) throws -> TuningParameter {
 @Test func theFullTextHasEveryKeyInTheParametersOrder() throws {
     let text = Tuning.defaults.jsonText()
     let members = try #require(object(text))
-    #expect(members.count == 114)
+    #expect(members.count == 119)
     #expect(Set(members.keys) == Set(Tuning.parameters.map(\.key) + Effect.allCases.map(\.key)))
 
     var searchFrom = text.startIndex
@@ -135,7 +135,7 @@ private func switchedOff(_ effects: [Effect], in tuning: Tuning = .defaults) -> 
     #expect(text.hasSuffix(
         "  \"glowOn\": true,\n  \"raysOn\": true,\n  \"sparksOn\": true,\n  \"embersOn\": true,\n"
             + "  \"warpOn\": true,\n  \"loudnessOn\": true,\n  \"pulseOn\": true,\n  \"highsOn\": true,\n"
-            + "  \"ceilingsOn\": true,\n  \"colourOn\": true\n}\n"
+            + "  \"voiceOn\": true,\n  \"ceilingsOn\": true,\n  \"colourOn\": true\n}\n"
     ))
     let members = try #require(object(text))
     for effect in Effect.allCases {
@@ -143,7 +143,7 @@ private func switchedOff(_ effects: [Effect], in tuning: Tuning = .defaults) -> 
     }
 
     let off = try #require(object(switchedOff([.rays, .highs]).jsonText()))
-    #expect(off.count == 114)
+    #expect(off.count == 119)
     for effect in Effect.allCases {
         #expect(off[effect.key] as? Bool == ![.rays, .highs].contains(effect), "\(effect)")
     }

@@ -391,6 +391,143 @@ private func dirtyRing() -> RingBuffer {
     #expect(ring.latestArrival?.time == 1_000_000_000 * AudioTap.hostTimeSeconds)
 }
 
+// MARK: - The side signal
+
+/// Mixes `samples`, one interleaved buffer of `channels` channels, into `ring` as the side signal.
+private func sideInterleaved(_ samples: [Float], channels: Int, into ring: RingBuffer) {
+    let format = AudioTapFormat(sampleRate: 48000, channelCount: channels, isInterleaved: true)
+    var samples = samples
+    samples.withUnsafeMutableBytes { bytes in
+        var list = AudioBufferList(
+            mNumberBuffers: 1,
+            mBuffers: AudioBuffer(
+                mNumberChannels: UInt32(channels), mDataByteSize: UInt32(bytes.count), mData: bytes.baseAddress
+            )
+        )
+        AudioTap.mixSide(&list, format: format, into: ring)
+    }
+}
+
+@Test func theSideIsHalfTheDifferenceOfInterleavedChannels() {
+    let ring = RingBuffer(capacity: 16)
+    // Frames (0.5, 0.25), (1, -0.5), (0, 0), (-1, -1).
+    sideInterleaved([0.5, 0.25, 1, -0.5, 0, 0, -1, -1], channels: 2, into: ring)
+    #expect(drain(ring) == [0.125, 0.75, 0, 0])
+}
+
+@Test func theSideOfMoreThanTwoInterleavedChannelsIsOfTheFirstTwo() {
+    let ring = RingBuffer(capacity: 16)
+    // Frames (1, 0.5, 9, 9), (-0.5, 0.5, -9, 9).
+    sideInterleaved([1, 0.5, 9, 9, -0.5, 0.5, -9, 9], channels: 4, into: ring)
+    #expect(drain(ring) == [0.25, -0.5])
+}
+
+@Test func theSideOfOneChannelIsZeros() {
+    let ring = dirtyRing()
+    sideInterleaved([0.1, -0.7, 0.333, 1, -1], channels: 1, into: ring)
+    #expect(drain(ring) == [0, 0, 0, 0, 0])
+
+    let format = AudioTapFormat(sampleRate: 48000, channelCount: 1, isInterleaved: false)
+    var samples: [Float] = [0.5, 1, -1]
+    let other = dirtyRing()
+    samples.withUnsafeMutableBytes { bytes in
+        var list = AudioBufferList(
+            mNumberBuffers: 1,
+            mBuffers: AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(bytes.count), mData: bytes.baseAddress)
+        )
+        AudioTap.mixSide(&list, format: format, into: other)
+    }
+    #expect(drain(other) == [0, 0, 0])
+}
+
+/// Mixes the non-interleaved streams `first` and `second`, either of which may be disabled, into a
+/// ring as the side signal and returns what it holds.
+private func sideNonInterleaved(_ first: [Float]?, _ second: [Float]?, frames: Int) -> [Float] {
+    let format = AudioTapFormat(sampleRate: 48000, channelCount: 2, isInterleaved: false)
+    let ring = dirtyRing()
+    let list = AudioBufferList.allocate(maximumBuffers: 2)
+    defer { free(list.unsafeMutablePointer) }
+    var firstSamples = first ?? []
+    var secondSamples = second ?? []
+    let size = UInt32(frames * MemoryLayout<Float>.size)
+    firstSamples.withUnsafeMutableBytes { firstBytes in
+        secondSamples.withUnsafeMutableBytes { secondBytes in
+            let firstData = first == nil ? nil : firstBytes.baseAddress
+            let secondData = second == nil ? nil : secondBytes.baseAddress
+            list[0] = AudioBuffer(mNumberChannels: 1, mDataByteSize: size, mData: firstData)
+            list[1] = AudioBuffer(mNumberChannels: 1, mDataByteSize: size, mData: secondData)
+            AudioTap.mixSide(list.unsafePointer, format: format, into: ring)
+        }
+    }
+    return drain(ring)
+}
+
+@Test func theSideIsHalfTheDifferenceOfNonInterleavedChannels() {
+    #expect(sideNonInterleaved([0.5, 1, -1], [0.5, 0, 0.5], frames: 3) == [0, 0.5, -0.75])
+    // A disabled stream counts as zeros.
+    #expect(sideNonInterleaved([0.5, 1, -1], nil, frames: 3) == [0.25, 0.5, -0.5])
+    #expect(sideNonInterleaved(nil, [0.5, 0, 0.5], frames: 3) == [-0.25, 0, -0.25])
+    #expect(sideNonInterleaved(nil, nil, frames: 3) == [0, 0, 0])
+}
+
+@Test func theSideOfAnInterleavedBufferWithNoDataIsZeros() {
+    let format = AudioTapFormat(sampleRate: 48000, channelCount: 2, isInterleaved: true)
+    let ring = dirtyRing()
+    var list = AudioBufferList(
+        mNumberBuffers: 1,
+        mBuffers: AudioBuffer(mNumberChannels: 2, mDataByteSize: 40, mData: nil)
+    )
+    AudioTap.mixSide(&list, format: format, into: ring)
+    #expect(drain(ring) == [0, 0, 0, 0, 0])
+}
+
+@Test func theSideWritesAcrossTheEndOfTheRing() {
+    let ring = RingBuffer(capacity: 8)
+    _ = [Float](repeating: 7, count: 6).withUnsafeBufferPointer { ring.write($0) }
+    #expect(drain(ring).count == 6)
+
+    sideInterleaved([0.5, 0.5, 1, 0, -0.5, -0.25, 0.25, 0.75], channels: 2, into: ring)
+    #expect(drain(ring) == [0, 0.5, -0.125, -0.25])
+}
+
+@Test func theIOBlockWritesTheSideAndTheMono() {
+    let format = AudioTapFormat(sampleRate: 48000, channelCount: 2, isInterleaved: true)
+    let counters = LevelCounters()
+    let ring = RingBuffer(capacity: 16)
+    let sideRing = RingBuffer(capacity: 16)
+    let block = AudioTap.makeIOBlock(counters: counters, ring: ring, sideRing: sideRing, format: format)
+
+    var samples: [Float] = [0.5, 0.25, 1, -0.5, 0, 0, -1, -1]
+    var now = AudioTimeStamp()
+    now.mHostTime = 1_000_000_000
+    var inputTime = AudioTimeStamp()
+    var outputTime = AudioTimeStamp()
+    var output = AudioBufferList(mNumberBuffers: 0, mBuffers: AudioBuffer())
+    samples.withUnsafeMutableBytes { bytes in
+        var input = AudioBufferList(
+            mNumberBuffers: 1,
+            mBuffers: AudioBuffer(mNumberChannels: 2, mDataByteSize: UInt32(bytes.count), mData: bytes.baseAddress)
+        )
+        block(&now, &input, &inputTime, &output, &outputTime)
+    }
+
+    #expect(counters.snapshot().frames == 4)
+    // The mono ring is stamped as before; the side ring is not.
+    #expect(ring.latestArrival?.written == 4)
+    #expect(sideRing.latestArrival == nil)
+    #expect(drain(ring) == [0.375, 0.25, 0, -1])
+    #expect(drain(sideRing) == [0.125, 0.75, 0, 0])
+}
+
+@MainActor
+@Test func theRealTapHasASideRingAndTheTestSignalHasNone() throws {
+    let tap = AudioTap()
+    let sideRing = try #require(tap.sideRing)
+    #expect(sideRing !== tap.ring)
+    #expect(sideRing.capacity == tap.ring.capacity)
+    #expect(TestSignalTap().sideRing == nil)
+}
+
 // MARK: - The output device
 
 @Test func transportKinds() {

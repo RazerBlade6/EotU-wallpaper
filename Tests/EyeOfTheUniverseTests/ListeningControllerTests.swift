@@ -13,6 +13,8 @@ final class FakeTap: AudioTapping {
     private(set) var format: AudioTapFormat?
     let counters = LevelCounters()
     let ring = RingBuffer()
+    /// None unless a test sets one, so tests that write only `ring` read a side of zeros.
+    var sideRing: RingBuffer?
     var onTrigger: (@MainActor (AudioTapTrigger) -> Void)?
     /// What `outputDeviceDescription()` returns; unreadable unless a test sets it.
     var outputDevice: String?

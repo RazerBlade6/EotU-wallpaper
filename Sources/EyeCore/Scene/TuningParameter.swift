@@ -4,8 +4,11 @@
 /// A switch that is off does not remove its effect: it stops it animating, moving or reacting to the
 /// audio, so that it holds the look it has in the rest pose. With every switch off the scene is the
 /// rest pose.
+///
+/// The Voice switch drives nothing in the scene yet: off, the voice reads 0 and the sound
+/// classifier is not run.
 public enum Effect: String, CaseIterable, Sendable {
-    case glow, rays, sparks, embers, warp, loudness, pulse, highs, ceilings, colour
+    case glow, rays, sparks, embers, warp, loudness, pulse, highs, voice, ceilings, colour
 
     /// The switch's key in the saved JSON, the raw value followed by `On`, such as `glowOn`. It must
     /// stay the same from one version to the next.
@@ -14,8 +17,8 @@ public enum Effect: String, CaseIterable, Sendable {
 
 /// The groups the tuning panel shows the parameters in, in the order it shows them.
 public enum TuningGroup: String, Sendable, CaseIterable {
-    case eye, glow, rays, sparks, embers, warp, loudness, pulse, highs, ceilings, colour, rest, bands, normalisation,
-        beats, drama
+    case eye, glow, rays, sparks, embers, warp, loudness, pulse, highs, voice, ceilings, colour, rest, bands,
+        normalisation, beats, drama
 
     /// The effect whose switch the tuning panel shows under the group's heading: the effect of the
     /// same name, or `nil` for a group that has none.
@@ -29,6 +32,7 @@ public enum TuningGroup: String, Sendable, CaseIterable {
         case .loudness: .loudness
         case .pulse: .pulse
         case .highs: .highs
+        case .voice: .voice
         case .ceilings: .ceilings
         case .colour: .colour
         case .eye, .rest, .bands, .normalisation, .beats, .drama: nil
@@ -47,6 +51,7 @@ public enum TuningGroup: String, Sendable, CaseIterable {
         case .loudness: "Loudness"
         case .pulse: "Pulse"
         case .highs: "Highs"
+        case .voice: "Voice"
         case .ceilings: "Drama ceilings"
         case .colour: "Colour"
         case .rest: "Idle and rest"
@@ -197,6 +202,12 @@ extension Tuning {
         TuningParameter("shimmerRate", "Shimmer rate", .highs, 0 ... 20, \.shimmerRate, needs: [.rays]),
         TuningParameter("shimmerIdle", "Shimmer at idle", .highs, 0 ... 1, \.shimmerIdle, needs: [.rays]),
         TuningParameter("shimmerGain", "Shimmer gain", .highs, 0 ... 1, \.shimmerGain, needs: [.highs, .rays]),
+
+        // Voice
+        TuningParameter("voiceOpenAt", "Gate opens at", .voice, 0.05 ... 0.9, \.voiceOpenAt, needs: [.voice]),
+        TuningParameter("voiceStayAt", "Gate stays open above", .voice, 0.02 ... 0.5, \.voiceStayAt, needs: [.voice]),
+        TuningParameter("voiceHold", "Gate hold", unit: "s", .voice, 0 ... 5, \.voiceHold, needs: [.voice]),
+        TuningParameter("voiceWindow", "Classifier window", unit: "s", .voice, 0.5 ... 1.0, \.voiceWindow, needs: [.voice]),
 
         // Drama ceilings
         TuningParameter("dramaWarp", "Warp at full drama", .ceilings, 1 ... 4, \.dramaWarp, needs: [.ceilings, .warp]),

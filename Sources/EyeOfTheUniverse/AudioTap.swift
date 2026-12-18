@@ -12,6 +12,9 @@ protocol AudioTapping: AnyObject {
     var counters: LevelCounters { get }
     /// The mono samples the IOProc writes, for the main thread to read.
     var ring: RingBuffer { get }
+    /// The side samples, half the difference of the first two channels, frame for frame with `ring`
+    /// and written before it; `nil` for a tap that has none, whose side is then zeros.
+    var sideRing: RingBuffer? { get }
     /// Called on the main thread when something happens that may need the tap rebuilt. The tap
     /// only reports; deciding what to do is the caller's job.
     var onTrigger: (@MainActor (AudioTapTrigger) -> Void)? { get set }
@@ -147,7 +150,8 @@ struct AudioTapFormat: Sendable, Equatable {
 }
 
 /// A Core Audio process tap on everything the Mac plays, except this app, read through a private
-/// aggregate device. Its IOProc adds to `counters` and writes the mono mix to `ring`.
+/// aggregate device. Its IOProc adds to `counters`, writes the side signal to `sideRing` and then
+/// the mono mix to `ring`.
 @MainActor
 final class AudioTap: AudioTapping {
     private static let logger = AppLog(category: "audio")
@@ -155,6 +159,9 @@ final class AudioTap: AudioTapping {
     let counters = LevelCounters()
     /// Made once and kept across rebuilds, so the reader never has to be handed a new one.
     let ring = RingBuffer()
+    /// Made once and kept across rebuilds, as `ring` is.
+    private let side = RingBuffer()
+    var sideRing: RingBuffer? { side }
     private(set) var format: AudioTapFormat?
     var isRunning: Bool { deviceStarted }
     var onTrigger: (@MainActor (AudioTapTrigger) -> Void)?
@@ -252,7 +259,7 @@ final class AudioTap: AudioTapping {
 
         // 6.
         var newIOProc: AudioDeviceIOProcID?
-        let block = Self.makeIOBlock(counters: counters, ring: ring, format: streamFormat)
+        let block = Self.makeIOBlock(counters: counters, ring: ring, sideRing: side, format: streamFormat)
         try Self.check(AudioDeviceCreateIOProcIDWithBlock(&newIOProc, aggregateID, nil, block), .createIOProc)
         ioProcID = newIOProc
         try Self.check(AudioDeviceStart(aggregateID, ioProcID), .startDevice)
@@ -381,15 +388,17 @@ final class AudioTap: AudioTapping {
 
     /// The IOProc. Built here, in a nonisolated function, on purpose: a closure formed inside a
     /// main-actor method inherits main-actor isolation, and Swift 6 then traps when Core Audio calls
-    /// it on its own IO thread. It captures only `Sendable` values: the counters, the ring, the format
+    /// it on its own IO thread. It captures only `Sendable` values: the counters, the rings, the format
     /// and the timebase.
     ///
-    /// Each callback's samples are stamped with the callback's current time, in seconds on the
-    /// `mach_absolute_time` clock, or with that clock read in the callback if Core Audio gives no host
-    /// time.
+    /// The side samples, with a `sideRing`, are written before the mono ones, so a reader that reads
+    /// the mono ring first always finds at least as many side frames. Each callback's mono samples are
+    /// stamped with the callback's current time, in seconds on the `mach_absolute_time` clock, or
+    /// with that clock read in the callback if Core Audio gives no host time.
     nonisolated static func makeIOBlock(
         counters: LevelCounters,
         ring: RingBuffer,
+        sideRing: RingBuffer? = nil,
         format: AudioTapFormat
     ) -> AudioDeviceIOBlock {
         let secondsPerTick = hostTimeSeconds
@@ -397,6 +406,9 @@ final class AudioTap: AudioTapping {
             accumulate(inputData, format: format, into: counters)
             let hostTime = inNow.pointee.mHostTime
             let time = Double(hostTime != 0 ? hostTime : mach_absolute_time()) * secondsPerTick
+            if let sideRing {
+                mixSide(inputData, format: format, into: sideRing)
+            }
             mixDown(inputData, format: format, into: ring, at: time)
         }
     }
@@ -500,6 +512,61 @@ final class AudioTap: AudioTapping {
                 if !started {
                     vDSP_vclr(target, 1, vDSP_Length(count))
                 }
+            }
+        }
+    }
+
+    /// Writes one callback's input to `ring` as the side signal: half the difference of the first two
+    /// channels, straight into the ring's storage, one frame for each frame `mixDown` writes. With one
+    /// channel the side is zeros. Runs on the real-time thread: it allocates nothing, takes no locks
+    /// and logs nothing. A disabled stream, whose data pointer is null, counts as zeros. No buffer is
+    /// read past its own size. With a `time`, in seconds, the write is stamped with it.
+    nonisolated static func mixSide(
+        _ inputData: UnsafePointer<AudioBufferList>,
+        format: AudioTapFormat,
+        into ring: RingBuffer,
+        at time: Double? = nil
+    ) {
+        let buffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inputData))
+        guard buffers.count > 0 else { return }
+        let frames = Int(buffers[0].mDataByteSize) / format.bytesPerFrame
+        let channels = format.channelCount
+        ring.write(count: frames, at: time) { destination, offset in
+            guard let target = destination.baseAddress else { return }
+            let count = destination.count
+            vDSP_vclr(target, 1, vDSP_Length(count))
+            guard channels > 1 else { return }
+            var half: Float = 0.5
+            var minusHalf: Float = -0.5
+
+            /// How many of this region's frames `buffer` holds.
+            func available(in buffer: AudioBuffer) -> Int {
+                let held = Int(buffer.mDataByteSize) / format.bytesPerFrame
+                return max(0, min(count, held - offset))
+            }
+
+            if format.isInterleaved {
+                // Channel `c` of frame `i` is at `i * channels + c`.
+                let buffer = buffers[0]
+                guard let data = buffer.mData else { return }
+                let filled = available(in: buffer)
+                guard filled > 0 else { return }
+                let source = data.assumingMemoryBound(to: Float.self) + offset * channels
+                let stride = vDSP_Stride(channels)
+                vDSP_vsmul(source, stride, &half, target, 1, vDSP_Length(filled))
+                vDSP_vsma(source + 1, stride, &minusHalf, target, 1, target, 1, vDSP_Length(filled))
+            } else {
+                /// Adds `scale` times the stream at `index` to the zeros, as far as it holds frames.
+                func add(_ index: Int, _ scale: inout Float) {
+                    guard index < buffers.count, let data = buffers[index].mData else { return }
+                    let taken = available(in: buffers[index])
+                    guard taken > 0 else { return }
+                    let source = data.assumingMemoryBound(to: Float.self) + offset
+                    vDSP_vsma(source, 1, &scale, target, 1, target, 1, vDSP_Length(taken))
+                }
+                // One stream per channel: the first adds, the second takes away.
+                add(0, &half)
+                add(1, &minusHalf)
             }
         }
     }

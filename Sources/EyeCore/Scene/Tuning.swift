@@ -206,6 +206,20 @@ public struct Tuning: Sendable, Equatable {
     /// What full highs add to the depth of the rays' shimmer. The depth is held to 1.
     public var shimmerGain: Double = 0.5
 
+    // MARK: Voice
+
+    /// The sound classifier's confidence that it hears singing, from 0 to 1, at or above which the
+    /// closed voice gate opens.
+    public var voiceOpenAt: Double = 0.25
+    /// The confidence, from 0 to 1, at or above which the open voice gate counts as still hearing
+    /// singing. It is taken as no more than `voiceOpenAt`.
+    public var voiceStayAt: Double = 0.10
+    /// How long the open voice gate stays open after the confidence was last at or above
+    /// `voiceStayAt`, in seconds.
+    public var voiceHold: Double = 2.5
+    /// The window the sound classifier listens in, in seconds.
+    public var voiceWindow: Double = 1.0
+
     // MARK: Drama ceilings
 
     /// What the wobble gain, the bulge gain and a ring's strength are multiplied by at full drama. 1 is
@@ -460,7 +474,13 @@ public struct Tuning: Sendable, Equatable {
                 beatMemory: tuning.dramaBeatMemory,
                 attack: tuning.dramaAttack,
                 release: tuning.dramaRelease
-            )
+            ),
+            voiceGate: VoiceGate.Configuration(
+                openAt: Float(tuning.voiceOpenAt),
+                stayAt: Float(tuning.voiceStayAt),
+                hold: tuning.voiceHold
+            ),
+            voiceWindow: tuning.voiceWindow
         )
     }
 }

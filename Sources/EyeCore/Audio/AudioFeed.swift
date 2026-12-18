@@ -1,8 +1,15 @@
 /// Reads the ring buffer into the analysis once per frame.
 ///
-/// It is the ring's one reader. Samples go to a `FeatureExtractor` as they arrive; when none have
-/// arrived for a while, the time without them is fed as silence, so that a tap that stops calling
-/// back (as one can when nothing plays) reads as silence rather than as the last sound held.
+/// It is the ring's one reader, and the side ring's, if it has one. Samples go to a
+/// `FeatureExtractor` as they arrive; when none have arrived for a while, the time without them is
+/// fed as silence, so that a tap that stops calling back (as one can when nothing plays) reads as
+/// silence rather than as the last sound held.
+///
+/// The side ring holds the side signal frame for frame with the mono ring, and its writer writes it
+/// first, so the mono ring is always read first: each chunk read from it is matched by as many
+/// frames read from the side ring. Without a side ring the side is zeros, and silence made up is
+/// zeros for both. A side ring that cannot supply as many frames breaks the stream, as dropped
+/// frames in either ring do.
 ///
 /// Not `Sendable` and not isolated to an actor: one thread (the main thread) owns a feed and calls it.
 public final class AudioFeed {
@@ -15,6 +22,8 @@ public final class AudioFeed {
     private static let scratchSize = 4096
 
     public let ring: RingBuffer
+    /// The side samples, frame for frame with `ring`; `nil` when there are none, and the side is zeros.
+    public let sideRing: RingBuffer?
     public private(set) var configuration: FeatureExtractor.Configuration
     /// The running stream's sample rate; nil before the first start.
     public private(set) var sampleRate: Double?
@@ -25,9 +34,24 @@ public final class AudioFeed {
     /// stream broken or fed silence, and when the stamps do not cover the analysed samples.
     public private(set) var soundTiming: SoundTiming?
 
+    /// The sound classifier's latest confidence that it hears singing, handed to the analysis and
+    /// held until the next is set.
+    public var voiceConfidence: Float = 0 {
+        didSet { extractor?.voiceConfidence = voiceConfidence }
+    }
+    /// Whether the analysis follows the voice; handed to it.
+    public var isVoiceEnabled = true {
+        didSet { extractor?.isVoiceEnabled = isVoiceEnabled }
+    }
+    /// Called with each chunk of mono samples read from the ring, once it has been analysed; not with
+    /// silence made up. The pointer is valid only during the call.
+    public var onSamples: ((UnsafeBufferPointer<Float>) -> Void)?
+
     private var extractor: FeatureExtractor?
     /// `ring.droppedFrames` as last seen; a change means the stream broke.
     private var lastDropped: UInt64 = 0
+    /// `sideRing.droppedFrames` as last seen, 0 without a side ring; a change means the stream broke.
+    private var lastSideDropped: UInt64 = 0
     /// When samples last arrived, or the stream last began.
     private var lastSampleTime = 0.0
     /// The time up to which the analysis has been fed, with samples or with silence.
@@ -35,19 +59,28 @@ public final class AudioFeed {
 
     /// Allocated here, so that `read(at:)` allocates nothing.
     private let scratch: UnsafeMutableBufferPointer<Float>
+    private let sideScratch: UnsafeMutableBufferPointer<Float>
     private let zeros: UnsafeMutableBufferPointer<Float>
 
-    public init(ring: RingBuffer, configuration: FeatureExtractor.Configuration = .init()) {
+    public init(
+        ring: RingBuffer,
+        sideRing: RingBuffer? = nil,
+        configuration: FeatureExtractor.Configuration = .init()
+    ) {
         self.ring = ring
+        self.sideRing = sideRing
         self.configuration = configuration
         scratch = .allocate(capacity: Self.scratchSize)
         scratch.initialize(repeating: 0)
+        sideScratch = .allocate(capacity: Self.scratchSize)
+        sideScratch.initialize(repeating: 0)
         zeros = .allocate(capacity: Self.scratchSize)
         zeros.initialize(repeating: 0)
     }
 
     deinit {
         scratch.deallocate()
+        sideScratch.deallocate()
         zeros.deallocate()
     }
 
@@ -57,12 +90,11 @@ public final class AudioFeed {
     /// only reset, keeping what it has learnt of the level; at a new rate it starts over, since that
     /// adaptation was made at the old rate.
     public func start(sampleRate: Double, at time: Double) {
-        ring.discardAll()
-        lastDropped = ring.droppedFrames
+        discardBoth()
         if let extractor, sampleRate == self.sampleRate {
             extractor.reset()
         } else {
-            extractor = FeatureExtractor(sampleRate: sampleRate, configuration: configuration)
+            extractor = makeExtractor(sampleRate: sampleRate)
         }
         self.sampleRate = sampleRate
         lastSampleTime = time
@@ -79,8 +111,38 @@ public final class AudioFeed {
         guard configuration != self.configuration else { return }
         self.configuration = configuration
         if let sampleRate {
-            extractor = FeatureExtractor(sampleRate: sampleRate, configuration: configuration)
+            extractor = makeExtractor(sampleRate: sampleRate)
         }
+    }
+
+    /// A new analysis at `sampleRate` with the configuration, given the voice's confidence and switch.
+    private func makeExtractor(sampleRate: Double) -> FeatureExtractor {
+        let extractor = FeatureExtractor(sampleRate: sampleRate, configuration: configuration)
+        extractor.voiceConfidence = voiceConfidence
+        extractor.isVoiceEnabled = isVoiceEnabled
+        return extractor
+    }
+
+    /// Drops what both rings hold, the mono ring's first, and takes their dropped counts as seen.
+    ///
+    /// The writer writes the side first, so a callback caught between its two writes can leave the
+    /// mono ring holding frames whose side was discarded here, but never the other way round; the
+    /// side ring then cannot match the next read, which breaks the stream again until both agree.
+    private func discardBoth() {
+        ring.discardAll()
+        sideRing?.discardAll()
+        lastDropped = ring.droppedFrames
+        lastSideDropped = sideRing?.droppedFrames ?? 0
+    }
+
+    /// The stream is broken: what is buffered is stale, and nothing more is analysed this read.
+    private func breakStream(at time: Double, _ extractor: FeatureExtractor) -> AudioFeatures {
+        discardBoth()
+        extractor.reset()
+        lastSampleTime = time
+        accountedTime = time
+        soundTiming = nil
+        return extractor.take()
     }
 
     /// Drains the ring into the analysis and returns the features; call once per frame.
@@ -92,23 +154,25 @@ public final class AudioFeed {
             return .silent
         }
 
-        let dropped = ring.droppedFrames
-        if dropped != lastDropped {
-            // The stream is broken: what is buffered is stale, and nothing is analysed this read.
-            lastDropped = dropped
-            ring.discardAll()
-            extractor.reset()
-            lastSampleTime = time
-            accountedTime = time
-            soundTiming = nil
-            return extractor.take()
+        if ring.droppedFrames != lastDropped || (sideRing?.droppedFrames ?? 0) != lastSideDropped {
+            return breakStream(at: time, extractor)
         }
 
         var readAny = false
         while true {
             let count = ring.read(into: scratch)
             guard count > 0 else { break }
-            extractor.process(UnsafeBufferPointer(rebasing: scratch[0 ..< count]))
+            let samples = UnsafeBufferPointer(rebasing: scratch[0 ..< count])
+            let side: UnsafeBufferPointer<Float>
+            if let sideRing {
+                let sideCount = sideRing.read(into: UnsafeMutableBufferPointer(rebasing: sideScratch[0 ..< count]))
+                guard sideCount == count else { return breakStream(at: time, extractor) }
+                side = UnsafeBufferPointer(rebasing: sideScratch[0 ..< count])
+            } else {
+                side = UnsafeBufferPointer(rebasing: zeros[0 ..< count])
+            }
+            extractor.process(samples, side: side)
+            onSamples?(samples)
             readAny = true
         }
         var fedSilence = false
@@ -122,7 +186,8 @@ public final class AudioFeed {
             var remaining = owed > 0 ? Int(owed * sampleRate) : 0
             while remaining > 0 {
                 let count = min(remaining, zeros.count)
-                extractor.process(UnsafeBufferPointer(rebasing: zeros[0 ..< count]))
+                let silence = UnsafeBufferPointer(rebasing: zeros[0 ..< count])
+                extractor.process(silence, side: silence)
                 remaining -= count
             }
             accountedTime = time

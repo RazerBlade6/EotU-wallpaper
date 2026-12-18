@@ -85,6 +85,7 @@ private let exampleText = """
     Audio: listening, 48000 Hz 2 ch
       100 callbacks/s, last sound 0.4 s ago, peak -12.3 dBFS over the last 10 s
       rebuilds: 2, can't hear audio: no
+    Voice: off
 
     Start at Login: on (status enabled), in the Applications folder: yes, signature: certificate
 
@@ -237,9 +238,10 @@ private func example(_ change: (inout DiagnosticsReport) -> Void) -> Diagnostics
             isListening: false, isTapRunning: false, rebuilds: 3, cannotHearAudio: false
         )
     }
-    #expect(lines(report)[10...13] == [
+    #expect(lines(report)[10...14] == [
         "",
         "Audio: not listening",
+        "Voice: off",
         "",
         "Start at Login: on (status enabled), in the Applications folder: yes, signature: certificate",
     ])
@@ -266,6 +268,22 @@ private func example(_ change: (inout DiagnosticsReport) -> Void) -> Diagnostics
     #expect(lines(report)[12] == "  100 callbacks/s, last sound: none yet, peak: silent over the last 10 s")
 }
 
+@Test func theVoiceLineSaysWhatTheClassifierIsDoing() {
+    #expect(lines(example)[14] == "Voice: off")
+    #expect(lines(example { $0.audio.voice = .running })[14] == "Voice: classifier running")
+    #expect(
+        lines(example { $0.audio.voice = .failed("the model could not be loaded from /System/Library/x") })[14]
+            == "Voice: classifier failed: the model could not be loaded from <path>"
+    )
+    // While not listening the classifier is off, and the line follows the audio's one line.
+    let notListening = example {
+        $0.audio = ListeningController.Diagnostics(
+            isListening: false, isTapRunning: false, rebuilds: 0, cannotHearAudio: false
+        )
+    }
+    #expect(lines(notListening)[11...12] == ["Audio: not listening", "Voice: off"])
+}
+
 @Test func startAtLoginNamesItsStateAndTheRawStatus() {
     func line(
         _ state: LoginItemController.State,
@@ -279,7 +297,7 @@ private func example(_ change: (inout DiagnosticsReport) -> Void) -> Diagnostics
             )
             $0.signature = signature
         }
-        return lines(report)[15]
+        return lines(report)[16]
     }
     #expect(line(.off, .notRegistered, inApplications: true, .adHoc)
         == "Start at Login: off (status not registered), in the Applications folder: yes, signature: ad-hoc")
@@ -423,10 +441,10 @@ private final class CopyHarness {
     let diagnostics = harness.makeDiagnostics(printsStats: true)
     diagnostics.copy()
     #expect(harness.clipboard == [exampleText])
-    #expect(harness.lines == ["diagnostics: copied, 20 lines"])
+    #expect(harness.lines == ["diagnostics: copied, 21 lines"])
     #expect(harness.recent.entries == [
         RecentLog.Entry(
-            date: example.date, category: "diagnostics", level: .notice, message: "diagnostics: copied, 20 lines"
+            date: example.date, category: "diagnostics", level: .notice, message: "diagnostics: copied, 21 lines"
         ),
     ])
 }
@@ -437,7 +455,7 @@ private final class CopyHarness {
     harness.makeDiagnostics(printsStats: false).copy()
     #expect(harness.clipboard == [exampleText])
     #expect(harness.lines.isEmpty)
-    #expect(harness.recent.entries.map(\.message) == ["diagnostics: copied, 20 lines"])
+    #expect(harness.recent.entries.map(\.message) == ["diagnostics: copied, 21 lines"])
 }
 
 @Test func theCopiedStatsLineCountsTheLines() {

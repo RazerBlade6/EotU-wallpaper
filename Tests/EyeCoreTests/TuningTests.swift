@@ -30,10 +30,10 @@ private func tuning(_ value: (TuningParameter) -> Double) -> Tuning {
     let children = Mirror(reflecting: Tuning.defaults).children
     let values = children.filter { $0.value is Double }
     let labels = values.compactMap(\.label)
-    #expect(children.count == 105)
-    #expect(values.count == 104)
-    #expect(labels.count == 104)
-    #expect(Tuning.parameters.count == 104)
+    #expect(children.count == 109)
+    #expect(values.count == 108)
+    #expect(labels.count == 108)
+    #expect(Tuning.parameters.count == 108)
 
     let keys = Tuning.parameters.map(\.key)
     #expect(Set(keys).count == keys.count)
@@ -214,10 +214,12 @@ private func expectValid(_ tuning: Tuning) {
 // MARK: - Switches
 
 @Test func theEffectsAreInThePanelsOrderWithTheirKeys() {
-    #expect(Effect.allCases == [.glow, .rays, .sparks, .embers, .warp, .loudness, .pulse, .highs, .ceilings, .colour])
+    #expect(Effect.allCases == [
+        .glow, .rays, .sparks, .embers, .warp, .loudness, .pulse, .highs, .voice, .ceilings, .colour,
+    ])
     #expect(Effect.allCases.map(\.key) == [
-        "glowOn", "raysOn", "sparksOn", "embersOn", "warpOn", "loudnessOn", "pulseOn", "highsOn", "ceilingsOn",
-        "colourOn",
+        "glowOn", "raysOn", "sparksOn", "embersOn", "warpOn", "loudnessOn", "pulseOn", "highsOn", "voiceOn",
+        "ceilingsOn", "colourOn",
     ])
     // Each group with an effect has the one of its own name, and the groups give them in order.
     #expect(TuningGroup.allCases.compactMap(\.effect) == Effect.allCases)
@@ -300,6 +302,8 @@ private let expectedNeeds: [String: [Effect]] = [
     "highCurve": [.highs], "emissionIdle": [.sparks], "emissionGain": [.highs, .sparks],
     "sparkGain": [.highs, .sparks], "shimmerRate": [.rays], "shimmerIdle": [.rays], "shimmerGain": [.highs, .rays],
 
+    "voiceOpenAt": [.voice], "voiceStayAt": [.voice], "voiceHold": [.voice], "voiceWindow": [.voice],
+
     "dramaWarp": [.ceilings, .warp], "dramaExpansion": [.ceilings],
 
     "hueRange": [.colour], "hueGain": [.colour], "hueSmoothing": [.colour],
@@ -317,7 +321,7 @@ private let expectedNeeds: [String: [Effect]] = [
     for parameter in Tuning.parameters where [.eye, .glow, .rays].contains(parameter.group) {
         #expect(parameter.needs.isEmpty, "\(parameter.key)")
     }
-    #expect(Tuning.parameters.filter { !$0.needs.isEmpty }.count == 63)
+    #expect(Tuning.parameters.filter { !$0.needs.isEmpty }.count == 67)
 }
 
 @Test func aParameterIsLiveOnlyWhileEverySwitchItNeedsIsOn() throws {
@@ -348,4 +352,43 @@ private let expectedNeeds: [String: [Effect]] = [
             #expect(tuning.isLive(parameter) == !parameter.needs.contains(effect), "\(effect), \(parameter.key)")
         }
     }
+}
+
+// MARK: - Voice
+
+@Test func theVoiceGroupHoldsTheGateAndTheClassifiersWindow() throws {
+    let voice = Tuning.parameters.filter { $0.group == .voice }
+    #expect(voice.map(\.key) == ["voiceOpenAt", "voiceStayAt", "voiceHold", "voiceWindow"])
+    #expect(voice.map(\.label) == ["Gate opens at", "Gate stays open above", "Gate hold", "Classifier window"])
+    #expect(voice.map(\.unit) == ["", "", "s", "s"])
+    #expect(voice.map(\.range) == [0.05 ... 0.9, 0.02 ... 0.5, 0 ... 5, 0.5 ... 1.0])
+    #expect(voice.map(\.defaultValue) == [0.25, 0.10, 2.5, 1.0])
+    #expect(voice.allSatisfy { $0.needs == [.voice] })
+    #expect(TuningGroup.voice.title == "Voice")
+    #expect(TuningGroup.voice.effect == .voice)
+    #expect(Effect.voice.key == "voiceOn")
+    #expect(Tuning.defaults[effect: .voice])
+    // Straight after the Highs, in the groups and in the switches.
+    let highsGroup = try #require(TuningGroup.allCases.firstIndex(of: .highs))
+    let highsEffect = try #require(Effect.allCases.firstIndex(of: .highs))
+    #expect(TuningGroup.allCases.firstIndex(of: .voice) == highsGroup + 1)
+    #expect(Effect.allCases.firstIndex(of: .voice) == highsEffect + 1)
+}
+
+@Test func theAnalysisCarriesTheVoiceValues() {
+    var tuning = Tuning.defaults
+    tuning.voiceOpenAt = 0.4
+    tuning.voiceStayAt = 0.15
+    tuning.voiceHold = 1.25
+    tuning.voiceWindow = 0.5
+    let analysis = tuning.analysis
+    #expect(analysis.voiceGate == VoiceGate.Configuration(openAt: 0.4, stayAt: 0.15, hold: 1.25))
+    #expect(analysis.voiceWindow == 0.5)
+    #expect(Tuning.defaults.analysis.voiceGate == VoiceGate.Configuration())
+    #expect(Tuning.defaults.analysis.voiceWindow == 1.0)
+
+    // The switch is not part of the analysis.
+    var off = Tuning.defaults
+    off[effect: .voice] = false
+    #expect(off.analysis == Tuning.defaults.analysis)
 }

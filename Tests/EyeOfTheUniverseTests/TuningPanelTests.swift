@@ -157,7 +157,7 @@ private func parameter(_ key: String) throws -> TuningParameter {
     defer { harness.cleanUp() }
     let rows = harness.panel.rows
     #expect(rows.count == Tuning.parameters.count)
-    #expect(rows.count == 104)
+    #expect(rows.count == 108)
     for (row, parameter) in zip(rows, Tuning.parameters) {
         #expect(row.parameter.key == parameter.key)
         #expect(row.slider.minValue == parameter.range.lowerBound)
@@ -321,13 +321,16 @@ private func parameter(_ key: String) throws -> TuningParameter {
     let harness = try PanelHarness()
     defer { harness.cleanUp() }
     let bars = harness.panel.meterBars
-    #expect(bars.count == 6)
+    #expect(bars.count == 8)
+    #expect(TuningPanelController.meterTitles == ["Level", "Bass", "Mid", "High", "Drama", "Beat", "Singing", "Voice"])
 
-    harness.meters = AudioFeatures(level: 0.5, bass: 0.25, mid: 0.75, high: 0.1, beat: 0.8, drama: 0.6, isSilent: false)
+    harness.meters = AudioFeatures(
+        level: 0.5, bass: 0.25, mid: 0.75, high: 0.1, beat: 0.8, drama: 0.6, isSilent: false, voice: 0.3, singing: 0.9
+    )
     harness.panel.refreshMeters()
     #expect(harness.meterReads == 1)
     #expect(harness.performanceReads == 1)
-    for (bar, expected) in zip(bars, [0.5, 0.25, 0.75, 0.1, 0.6, 0.8]) {
+    for (bar, expected) in zip(bars, [0.5, 0.25, 0.75, 0.1, 0.6, 0.8, 0.9, 0.3]) {
         #expect(abs(bar.doubleValue - expected) <= 1e-6)
     }
     #expect(harness.panel.silenceLabel.stringValue == "")
@@ -336,7 +339,7 @@ private func parameter(_ key: String) throws -> TuningParameter {
     harness.panel.refreshMeters()
     #expect(harness.meterReads == 2)
     #expect(harness.performanceReads == 2)
-    for bar in bars.prefix(5) {
+    for bar in bars.prefix(5) + bars.suffix(2) {
         #expect(abs(bar.doubleValue) <= 1e-6)
     }
     #expect(harness.panel.silenceLabel.stringValue == "Silent")
@@ -600,7 +603,7 @@ private func isBold(_ checkbox: NSButton) -> Bool {
     let harness = try PanelHarness()
     defer { harness.cleanUp() }
     let panel: TuningPanelController = harness.panel
-    #expect(panel.effectCheckboxes.count == 10)
+    #expect(panel.effectCheckboxes.count == 11)
     #expect(panel.checkboxEffects == Effect.allCases)
     #expect(panel.effectCheckboxes.allSatisfy { $0.title == "Enabled" })
     #expect(panel.effectCheckboxes.allSatisfy { $0.state == .on })
@@ -656,7 +659,7 @@ private func isBold(_ checkbox: NSButton) -> Bool {
     defer { harness.cleanUp() }
     let panel: TuningPanelController = harness.panel
     let rays = panel.effectCheckboxes[1]
-    let colour = panel.effectCheckboxes[9]
+    let colour = panel.effectCheckboxes[10]
     #expect(rays.state == .off)
     #expect(isBold(rays))
     // The tuning file is read relative to the baked values, so the colour is on, unlike the default.

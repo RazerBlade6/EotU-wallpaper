@@ -15,7 +15,7 @@ final class TuningPanelController: NSObject, NSWindowDelegate {
     static let contentSize = NSSize(width: 440, height: 680)
     static let minimumContentSize = NSSize(width: 380, height: 320)
     /// The titles of the meters, in the order of `meterBars`.
-    static let meterTitles = ["Level", "Bass", "Mid", "High", "Drama", "Beat"]
+    static let meterTitles = ["Level", "Bass", "Mid", "High", "Drama", "Beat", "Singing", "Voice"]
 
     /// What was chosen when asked whether to reset.
     enum ResetChoice {
@@ -28,7 +28,7 @@ final class TuningPanelController: NSObject, NSWindowDelegate {
     }
 
     let panel: NSPanel
-    /// Level, Bass, Mid, High, Drama and Beat, each from 0 to 1.
+    /// Level, Bass, Mid, High, Drama, Beat, Singing and Voice, each from 0 to 1.
     let meterBars: [NSLevelIndicator]
     /// "Silent" while the analysis reads silence, otherwise empty.
     let silenceLabel: NSTextField
@@ -176,6 +176,8 @@ final class TuningPanelController: NSObject, NSWindowDelegate {
         }
         beatLamp = Self.beatLamp(previous: beatLamp, strongest: Double(features.beat))
         meterBars[5].doubleValue = beatLamp
+        meterBars[6].doubleValue = Double(features.singing)
+        meterBars[7].doubleValue = Double(features.voice)
         silenceLabel.stringValue = features.isSilent ? "Silent" : ""
         performanceLabel.stringValue = Self.performanceText(performance)
         delayLabel.stringValue = Self.delayText(performance)

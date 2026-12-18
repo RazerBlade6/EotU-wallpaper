@@ -32,6 +32,11 @@ public struct HopFramer: Sendable {
         hasFramed ? filled - (windowSize - hopSize) : nil
     }
 
+    /// How many more samples complete the next frame: from 1 to `windowSize`.
+    public var samplesToNextFrame: Int {
+        windowSize - filled
+    }
+
     /// Adds `samples` to the stream and calls `onFrame` once for each frame they complete, in order.
     ///
     /// One append can complete no frame, one or many. The pointer `onFrame` gets is valid only during

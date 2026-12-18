@@ -67,15 +67,26 @@ private func tone(from start: Int = 0, count: Int) -> [Float] {
     #expect(ListeningController.statsLine(.features(.silent, beats: 0, strongest: 0)) == "audio: features silent")
     #expect(
         ListeningController.statsLine(.features(sound, beats: 2, strongest: 0.93))
-            == "audio: features level 0.82, bass 0.40, mid 0.77, high 0.35, drama 0.12, 2 beats (strongest 0.93)"
+            == "audio: features level 0.82, bass 0.40, mid 0.77, high 0.35, drama 0.12, singing 0.00, voice 0.00, "
+            + "2 beats (strongest 0.93)"
     )
     #expect(
         ListeningController.statsLine(.features(sound, beats: 1, strongest: 0.5))
-            == "audio: features level 0.82, bass 0.40, mid 0.77, high 0.35, drama 0.12, 1 beat (strongest 0.50)"
+            == "audio: features level 0.82, bass 0.40, mid 0.77, high 0.35, drama 0.12, singing 0.00, voice 0.00, "
+            + "1 beat (strongest 0.50)"
     )
     #expect(
         ListeningController.statsLine(.features(sound, beats: 0, strongest: 0))
-            == "audio: features level 0.82, bass 0.40, mid 0.77, high 0.35, drama 0.12, no beats"
+            == "audio: features level 0.82, bass 0.40, mid 0.77, high 0.35, drama 0.12, singing 0.00, voice 0.00, "
+            + "no beats"
+    )
+    var singing = sound
+    singing.singing = 0.64
+    singing.voice = 0.48
+    #expect(
+        ListeningController.statsLine(.features(singing, beats: 0, strongest: 0))
+            == "audio: features level 0.82, bass 0.40, mid 0.77, high 0.35, drama 0.12, singing 0.64, voice 0.48, "
+            + "no beats"
     )
 }
 

@@ -49,12 +49,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // The tuning comes first: the scene and the analysis start from it. Its changes reach them
         // through the delegate, since they are made after it. A paused view redraws its still so
-        // the change shows.
+        // the change shows. The Voice switch reaches listening with the scene's changes, not with
+        // the analysis's, since a switch never makes the analysis learn the level again.
         let store = TuningStore(
             fileURL: TuningStore.defaultURL,
             defaultFileURL: TuningStore.defaultTuningURL,
             apply: { [weak self] tuning in
                 self?.sceneDriver?.tuning = tuning
+                self?.listening?.isVoiceEnabled = tuning[effect: .voice]
                 for view in self?.metalViews ?? [] {
                     view.redrawStill()
                 }
@@ -72,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             rebuildsOnTriggers: !arguments.contains("--no-rebuild"),
             analysis: store.tuning.analysis
         )
+        listening.isVoiceEnabled = store.tuning[effect: .voice]
         if usesTestSignal && printsStats {
             ListeningController.writeToStandardOutput("audio: test signal in place of the tap")
         }

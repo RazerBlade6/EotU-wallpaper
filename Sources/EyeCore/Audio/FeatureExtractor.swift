@@ -10,8 +10,23 @@ public struct AudioFeatures: Sendable, Equatable {
     public var beat: Float
     public var drama: Float
     public var isSilent: Bool
+    /// The sung vocals: the centre level of the voice band while the voice gate is open, from 0 to 1.
+    public var voice: Float
+    /// The sound classifier's confidence that it hears singing, as last given to the analysis, from
+    /// 0 to 1.
+    public var singing: Float
 
-    public init(level: Float, bass: Float, mid: Float, high: Float, beat: Float, drama: Float, isSilent: Bool) {
+    public init(
+        level: Float,
+        bass: Float,
+        mid: Float,
+        high: Float,
+        beat: Float,
+        drama: Float,
+        isSilent: Bool,
+        voice: Float = 0,
+        singing: Float = 0
+    ) {
         self.level = level
         self.bass = bass
         self.mid = mid
@@ -19,17 +34,23 @@ public struct AudioFeatures: Sendable, Equatable {
         self.beat = beat
         self.drama = drama
         self.isSilent = isSilent
+        self.voice = voice
+        self.singing = singing
     }
 
     /// All zero and silent: what is read before any audio has been analysed.
     public static let silent = AudioFeatures(level: 0, bass: 0, mid: 0, high: 0, beat: 0, drama: 0, isSilent: true)
 }
 
-/// The whole analysis: mono samples in, `AudioFeatures` out.
+/// The whole analysis: mono and side samples in, `AudioFeatures` out.
 ///
 /// Samples are cut into hops, and each hop goes through the analyser, the normaliser, the beat
-/// detector and the drama meter. The scene reads at its own rate with `take()`, which keeps the
-/// strongest beat since the last read so that no beat falls between two frames.
+/// detector and the drama meter. The side samples, half the difference of the first two channels,
+/// are cut into hops in step with the mono ones and go through an analyser of their own; with the
+/// mono spectrum they give the voice band's centre level, which the voice gate lets through while
+/// the classifier's confidence, given through `voiceConfidence`, opens it. The scene reads at its
+/// own rate with `take()`, which keeps the strongest beat since the last read so that no beat falls
+/// between two frames.
 ///
 /// Not `Sendable` and not isolated to an actor: one thread (the main thread) owns an extractor and
 /// calls it.
@@ -41,19 +62,27 @@ public final class FeatureExtractor {
         public var normalizer: Normalizer.Configuration
         public var onset: OnsetDetector.Configuration
         public var drama: DramaMeter.Configuration
+        public var voiceGate: VoiceGate.Configuration
+        /// Seconds. The window the sound classifier listens in. The extractor does not use it: it
+        /// rides here so that it reaches the listening side as the other analysis values do.
+        public var voiceWindow: Double
 
         public init(
             hopSize: Int = 512,
             spectrum: SpectrumAnalyzer.Configuration = .init(),
             normalizer: Normalizer.Configuration = .init(),
             onset: OnsetDetector.Configuration = .init(),
-            drama: DramaMeter.Configuration = .init()
+            drama: DramaMeter.Configuration = .init(),
+            voiceGate: VoiceGate.Configuration = .init(),
+            voiceWindow: Double = 1.0
         ) {
             self.hopSize = hopSize
             self.spectrum = spectrum
             self.normalizer = normalizer
             self.onset = onset
             self.drama = drama
+            self.voiceGate = voiceGate
+            self.voiceWindow = voiceWindow
         }
     }
 
@@ -67,11 +96,31 @@ public final class FeatureExtractor {
     /// last `reset()`.
     public var samplesSinceLastHop: Int? { framer.samplesSinceLastFrame }
 
+    /// The sound classifier's latest confidence that it hears singing, held until the next is set.
+    public var voiceConfidence: Float = 0
+    /// Whether the voice is analysed. Off, `voice` and `singing` read 0 and the voice gate is closed.
+    public var isVoiceEnabled = true {
+        didSet {
+            guard !isVoiceEnabled else { return }
+            voiceGate.reset()
+            latest.voice = 0
+            latest.singing = 0
+        }
+    }
+
     private var framer: HopFramer
     private let analyzer: SpectrumAnalyzer
     private var normalizer: Normalizer
     private var onset: OnsetDetector
     private var dramaMeter: DramaMeter
+    /// The side signal's framer and analyser, in step with the mono ones.
+    private var sideFramer: HopFramer
+    private let sideAnalyzer: SpectrumAnalyzer
+    private var voiceBand: VoiceBand
+    private var voiceGate: VoiceGate
+    /// A window of zeros: the side of samples given without one. Allocated here, so that `process`
+    /// allocates nothing.
+    private let zeros: UnsafeMutableBufferPointer<Float>
 
     /// The latest hop's values; `latest.beat` is not used.
     private var latest = AudioFeatures.silent
@@ -91,12 +140,46 @@ public final class FeatureExtractor {
             configuration: configuration.onset
         )
         dramaMeter = DramaMeter(hopDuration: hopDuration, configuration: configuration.drama)
+        sideFramer = HopFramer(windowSize: configuration.spectrum.windowSize, hopSize: configuration.hopSize)
+        sideAnalyzer = SpectrumAnalyzer(sampleRate: sampleRate, configuration: configuration.spectrum)
+        voiceBand = VoiceBand(
+            sampleRate: sampleRate,
+            windowSize: configuration.spectrum.windowSize,
+            hopDuration: hopDuration,
+            referenceHalfLife: configuration.normalizer.referenceHalfLife,
+            window: configuration.normalizer.window
+        )
+        voiceGate = VoiceGate(hopDuration: hopDuration, configuration: configuration.voiceGate)
+        zeros = .allocate(capacity: configuration.spectrum.windowSize)
+        zeros.initialize(repeating: 0)
     }
 
-    /// Takes mono samples in chunks of any size and analyses every hop they complete.
-    public func process(_ samples: UnsafeBufferPointer<Float>) {
-        framer.append(samples) { frame in
-            analyzeHop(frame)
+    deinit {
+        zeros.deallocate()
+    }
+
+    /// Takes mono samples and the side samples of the same frames, in chunks of any size, and
+    /// analyses every hop they complete. Without `side` the side is zeros. The mono features do not
+    /// depend on the side.
+    public func process(_ samples: UnsafeBufferPointer<Float>, side: UnsafeBufferPointer<Float>? = nil) {
+        if let side {
+            precondition(side.count == samples.count, "the side must hold as many samples as the mono")
+        }
+        // In pieces that each complete at most one frame, the side's first, so that each mono hop
+        // finds the side spectrum of the same frame.
+        var taken = 0
+        while taken < samples.count {
+            let count = min(samples.count - taken, framer.samplesToNextFrame)
+            let range = taken ..< taken + count
+            let sidePiece = side.map { UnsafeBufferPointer(rebasing: $0[range]) }
+                ?? UnsafeBufferPointer(UnsafeMutableBufferPointer(rebasing: zeros[0 ..< count]))
+            sideFramer.append(sidePiece) { frame in
+                _ = sideAnalyzer.analyze(frame)
+            }
+            framer.append(UnsafeBufferPointer(rebasing: samples[range])) { frame in
+                analyzeHop(frame)
+            }
+            taken += count
         }
     }
 
@@ -111,6 +194,7 @@ public final class FeatureExtractor {
     /// After a break in the stream: a full window is needed again and the next frame cannot be a beat.
     public func reset() {
         framer.reset()
+        sideFramer.reset()
         onset.reset()
     }
 
@@ -130,6 +214,20 @@ public final class FeatureExtractor {
         }
         let drama = dramaMeter.process(level: normalized.level, beat: beat, isSilent: normalized.isSilent)
 
+        let centre = analyzer.withPowerSpectrum { mid in
+            sideAnalyzer.withPowerSpectrum { side in
+                voiceBand.process(mid: mid, side: side, isSilent: normalized.isSilent)
+            }
+        }
+        var voice: Float = 0
+        var singing: Float = 0
+        if isVoiceEnabled {
+            // In silence the gate hears no singing, whatever the classifier last said.
+            let open = voiceGate.process(confidence: normalized.isSilent ? 0 : voiceConfidence)
+            voice = normalized.isSilent ? 0 : centre * open
+            singing = voiceConfidence
+        }
+
         latest = AudioFeatures(
             level: normalized.level,
             bass: normalized.bass,
@@ -137,7 +235,9 @@ public final class FeatureExtractor {
             high: normalized.high,
             beat: 0,
             drama: drama,
-            isSilent: normalized.isSilent
+            isSilent: normalized.isSilent,
+            voice: voice,
+            singing: singing
         )
         pendingBeat = max(pendingBeat, beat)
         hopCount += 1

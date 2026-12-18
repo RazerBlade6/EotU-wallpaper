@@ -18,6 +18,8 @@ final class TestSignalTap: AudioTapping {
 
     let counters = LevelCounters()
     let ring = RingBuffer()
+    /// `nil`: the test signal is mono, so its side is zeros.
+    var sideRing: RingBuffer? { nil }
     /// 48000 Hz, one channel, interleaved, while running.
     private(set) var format: AudioTapFormat?
     var isRunning: Bool { format != nil }
