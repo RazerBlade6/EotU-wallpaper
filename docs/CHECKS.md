@@ -669,6 +669,20 @@ Not checked, and the user's to check
 - The panel: the Embers group after Sparks, with its "Enabled" checkbox on by default and its fourteen rows; off, no embers appear.
 - Whether the effect is kept, which decides whether it is merged into `dev`.
 
+## Vocal trial, before M7.5.2
+
+**Outcome: a qualified success, by the user's judgement; the voice feature is to be built as M7.5.2.** On 2026-12-18, on the development Mac, with a throwaway app outside the wallpaper's source (`build/vocal-trial/`, which git ignores, with its log `vocal-trial-log.csv` beside it).
+
+- Why: the user found the visuals dominated by the bass and the beats, with vocals barely reflected, and asked whether an effect could follow vocals as such and not the mids in general.
+- What was tried: two signals over the system's audio, taken in stereo. One is the confidence of the built-in sound classifier (SoundAnalysis, `SNClassifySoundRequest`, version 1, which knows 303 sounds) that it hears `singing`, `choir_singing`, `rapping` or `humming`, the highest of the four, in windows of 1 s with a new answer four times a second. The other is the sustained sound between 300 Hz and 3.4 kHz in the centre of the stereo picture: per bin, the power of the middle signal less that of the side signal, no less than 0, with the median over about 150 ms taken to drop drum hits, read against a reference that follows the whole band. "Voice" was the centre band while a gate, opened by the classifier, was open.
+- Checked by the assistant on made-up audio: a tone in one channel reads 0 in the centre and the same tone in both channels reads 1; centred clicks are dropped; a spoken clip reads 0.95 or more as speech and about 0.02 as singing.
+- First round, by the user, on four tracks (a vocal-heavy jazz number, a classic rock song, a synth-heavy electronic song and a rap song): the classifier follows the vocals with about a second's delay; "voice" moves with the phrases; no false alarms were seen; heavily processed vocals and some rap phrases were lost in the middle of a line and picked up again by its end.
+- Second round, by the user, on the same four tracks, about 6.5 minutes in all, with the gate's level and hold as sliders and the space bar held while singing was heard (the user called these marks imprecise, and late at the starts): 204 s were marked as vocal, and 100 s were instrumental (59 s unmarked and at least 4 s from any mark, and the openings of the jazz track, 23 s, and of the rap track, 22 s, which the user confirmed were instrumental).
+- In the instrumental time the confidence idles at about 0.03 to 0.05 and rises in short blips, to 0.20 in the jazz opening and 0.24 in the rap one (the rap track was played with a 0.5 s window, where the idle level was nearer 0.10). When the singing starts it jumps: in the jazz track from 0.10 to 0.53 at second 24, where the lyrics start.
+- So one level is not enough. A gate that opens at 0.15 and holds for 2.5 s misses 1.2% of the marked time but was open for 21.5 s of the 100 instrumental seconds, opening there 6 times; one at 0.25 misses 3.9% and opened there once. A gate with two levels, opening at 0.25, staying open while the confidence has been at or above 0.10 within the last 2.5 s, misses 1.2% and never opened in the instrumental time (it was open there for 1.4 s, all of it tails after phrases). It opened at 24.3 s in the jazz track and at 23.8 s in the rap track, against vocals from seconds 24 and 23, and 0.4, 0.4, 0.5 and 1.2 s after the user's marks at the four phrase starts where it had been closed just before.
+- Cost: over a file of 182 s the classifier took about 1.1 s of processor time, about 0.6% of one core, whatever the window; this was measured on speech and counts processor time only.
+- Limits: four tracks, 100 s of instrumental sound and imprecise marks, so the percentages are rough. The 0.5 s window was used for one track only and is not compared. A centred lead instrument is told from a voice by the classifier alone.
+
 ## Carried forward from M2
 
 Things found or left open during M2, grouped by the step that closes them.
