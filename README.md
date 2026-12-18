@@ -124,10 +124,10 @@ audio: rms -15.1 dBFS, peak -12.0 dBFS, 94 callbacks/s, 48128 frames/s, 48000 Hz
 With `--stats`, the shared scene also prints a `scene:` line about once a second, whether or not anything is playing, for example:
 
 ```
-scene: swell 0.42, flow 0.35, 212 sparks, wake 1.00
+scene: swell 0.42, flow 0.35, 212 sparks, 30 embers, wake 1.00
 ```
 
-It gives the loudness swell, the flow speed, the number of sparks alive and the wake (1.00 awake, 0.00 at rest).
+It gives the loudness swell, the flow speed, the number of sparks and embers alive and the wake (1.00 awake, 0.00 at rest).
 
 While it is drawing, `--stats` prints one more line per display about once a second, with the mean and the worst CPU and GPU time of the frames drawn over the last second, in milliseconds. For example:
 

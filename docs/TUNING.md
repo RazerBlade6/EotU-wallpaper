@@ -133,9 +133,28 @@ The Director's idle and rest values (M5.3.4), in the "Idle and rest" group of `T
 | `restEaseOut` | 1 s | 0.1 to 5 s | How long the scene takes to settle to the rest pose, for pausing; labelled "Ease to rest" |
 | `restEaseIn` | 0.5 s | 0.1 to 5 s | How long the scene takes to return from the rest pose to its live values; labelled "Ease from rest" |
 
+The embers' values (M7.5.1), in `EmberSettings` and the "Embers" group of `Tuning`. All need only the Embers switch. The user asked on 2026-12-17 for small purple embers given off by the eye's spokes (T6 below); these starting values were chosen without seeing them, and are the user's to tune:
+
+| Value | Default | Range | Meaning | Set in |
+|---|---|---|---|---|
+| `emberShade` | 0.75 | 0 to 1 | The embers' colour: the eye's colour with its brightness multiplied by this, so they track the eye and stay a shade darker | `Tuning.defaults` |
+| `emberStrength` | 1 | 0 to 5 | Brightness of an ember of brightness 1, as a multiple of the ember colour in linear light (on a black wallpaper Shade and Strength both make the embers dimmer: Shade is the colour relative to the eye, Strength the amount of light) | `Tuning.defaults` |
+| `emberEmissionIdle` | 6 a second | 0 to 40 | Embers born a second with no mids | `Tuning.defaults` |
+| `emberEmissionGain` | 10 | 0 to 60 | Embers a second added by the mids | `Tuning.defaults` |
+| `emberBrightnessGain` | 0.6 | 0 to 3 | How much the mids raise the embers' strength | `Tuning.defaults` |
+| `emberMidCurve` | 2 | 0.5 to 4 | The power the mids are raised to before they drive the embers | `Tuning.defaults` |
+| `emberSpeed` | 0.03 scene units a second | 0.005 to 0.2 | Outward speed (each ember takes 0.6 to 1.4 of it) | `Tuning.defaults` |
+| `emberRise` | 0.02 | 0 to 0.2 | Speed straight up, added to every ember | `Tuning.defaults` |
+| `emberWander` | 0.6 rad | 0 to 1.2 | The most an ember's heading may turn from its outward direction | `Tuning.defaults` |
+| `emberWanderRate` | 0.8 | 0.1 to 3 | How fast the heading wanders | `Tuning.defaults` |
+| `emberFlickerDepth` | 0.7 | 0 to 1 | How far an ember dims as it blinks | `Tuning.defaults` |
+| `emberFlickerRate` | 0.8 Hz | 0.05 to 4 | How fast an ember blinks | `Tuning.defaults` |
+| `emberLifetime` | 6 s | 1 to 15 | How long an ember lives (each takes 0.6 to 1.4 of it) | `Tuning.defaults` |
+| `emberSize` | 0.002 scene units | 0.0005 to 0.01 | An ember's size (each takes 0.6 to 1.4 of it) | `Tuning.defaults` |
+
 ## Changes
 
-All were asked on 2026-12-14, after M4.4, and all were done at once: T1 to T3 in commit 8347909, T4 and T5 in commit 0b50416 after the user had looked at T1 to T3 on screen. Status: T2 and T3 accepted by the user ("The Glow around the spokes, and the colour of the glow, now look fine"); T1 superseded by T4; T4 and T5 looked at on screen and accepted for now ("This looks good for now, subject to nothing changing my opinion once all the effects are in", 2026-12-14), to be looked at again once all the effects are in.
+T1 to T5 were asked on 2026-12-14, after M4.4, and all five were done at once: T1 to T3 in commit 8347909, T4 and T5 in commit 0b50416 after the user had looked at T1 to T3 on screen. Status: T2 and T3 accepted by the user ("The Glow around the spokes, and the colour of the glow, now look fine"); T1 superseded by T4; T4 and T5 looked at on screen and accepted for now ("This looks good for now, subject to nothing changing my opinion once all the effects are in", 2026-12-14), to be looked at again once all the effects are in.
 
 | | Asked | Request | When | What was done |
 |---|---|---|---|---|
@@ -144,6 +163,7 @@ All were asked on 2026-12-14, after M4.4, and all were done at once: T1 to T3 in
 | T3 | 2026-12-14 | "Change the glow colour to a different shade. I added a new image to the `images` directory, the pixel colour for the left side of that is the shade I want for the glow. NOTE: don't change the colour of the Eye itself, I deliberately made it slightly darker to ensure it popped more as a wallpaper." | Now | The glow has its own colour, `glowColour`, separate from the eye's `colour`, which is unchanged. The shade is sRGB #9C92FF, converted to Display P3. The halo's strength was restated against the new, brighter colour so that its brightness along the spokes is about the same. |
 | T4 | 2026-12-14 | "when I said "the centre" has to have no glow, I meant only the black hole at the centre, not any portion of the pattern." | Now | The mask is now the hole's own size: black up to the hole's radius (1.0, was 1.2) and the glow back by 1.25 hole radii (was 1.6). The outer factor takes in the corners where the hole's outline bulges beyond its circle; measured from the centre constant, the hole's edge lies at 68 to 86 source pixels apart from the channels that open into it. |
 | T5 | 2026-12-14 | "the glow colour causes the Eye itself to appear washed out now" and "Would it be possible to draw the glow first, and then draw the Eye on top of it to stop the colour from getting washed out" | Now | The eye was already drawn over the glow, and its own pixels were exactly its colour. What washed it out was the haze filling the gaps in the pattern: with the lighter glow colour the gaps were about 41% as bright as the eye in blue and 88% in green. The haze now builds up over an onset moving away from the edge (`hazeOnset`, 0.03 scene units), so it stays low in the narrow gaps and fills only the open space around the eye. Its strength went from 0.14 to 0.17 to keep the haze around the core about as bright as it was. The halo is unchanged. |
+| T6 | 2026-12-17 | Three extra effects, the first being small purple embers given off by the eye's spokes: very slow and subtle, following a little random path, still moving outward. Four changes were asked at the design on 2026-12-18: a shade darker than the eye while tracking its colour, blinking in and out like embers over a fire, a bias to rise as well as move away from the centre, and following primarily the mids | Now, on the `experiments` branch | Built as M7.5.1 (`docs/PLAN.md` 4.13): embers born on the eye's spokes, with the values in the table above. Not yet seen on screen; merged into `dev` only if the user keeps it. |
 
 Why all were Now: each changes what the shader computes (a mask, a second falloff term, a second colour, an onset), which is cheaper to change before the warp (M4.5) and the rays (M4.6) are built on it.
 
@@ -162,6 +182,7 @@ Why all were Now: each changes what the shader computes (a mask, a second fallof
 - The Loudness swell's fall and the Idle and rest values above (M5.3.4) were also chosen without seeing them, for the same reason, and are to be tuned by the user at M7.3. No new idle motion was added at M5.3.4; if idle looks too still at M5.4, a slow idle breath of the eye's size and glow is the candidate.
 - The Colour values above (M5.3.5) were also chosen without seeing them, for the same reason, and are to be tuned by the user at M7.3. If the glow looks too blue on bass at M5.4 (a full swing towards bass takes it to about 230 degrees, periwinkle), the hue range is to be lowered.
 - At M5.4, in a frame dumped through `dumpTheLiveScene`, the glow and the sparks at the peak of a full-strength beat read almost grey-white, since `flashPale` 0.6 removes most of the glow colour's saturation. It is for the user to judge on screen, at M7.3.
+- The embers' values above (M7.5.1) were chosen without seeing them, and are to be tuned by the user. If the embers are not visible at all at the starting values, Strength and Size are the sliders to raise.
 - An open question from M4.1, still unanswered by the user: whether to move the eye-centre constant from (946, 858) to the measured centre of the hole, (944.5, 859.5). It would shift the black centre's mask and the haze's rim by the same amount.
 
 ## Reference image

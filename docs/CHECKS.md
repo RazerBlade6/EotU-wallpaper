@@ -651,6 +651,24 @@ Not checked, and the user's to check
 - All nine off: the wallpaper looks the same as the paused wallpaper (the app still draws and listens, so it does not save power).
 - The switches surviving a relaunch, Reset and Save as Default: an off switch is still off after a relaunch, Reset returns it to the default, and Save as Default keeps it.
 
+## M7.5.1 live check: embers
+
+**Outcome: not yet seen on screen; tests, a byte-identity check, two off-screen stills and the bundle only.** On 2026-12-18, at M7.5.1, on the development Mac (M5 Pro, macOS 26.7.3).
+
+- `swift test`: all 938 tests pass (386 in EyeCore, 80 in EyeRender and 472 in the app target), against 904 (359, 75 and 470) before the step. New are `SpokePointsTests`, `EmberSystemTests` and `DirectorEmberTests`, with additions to the renderer, loader, stencil, driver, tuning and panel tests. Existing tests whose expected values changed because of the design: the tuning's stored-value and parameter counts (90 to 104), the effects list and needs count (49 to 63), the JSON member count (99 to 114), the panel's row and checkbox counts (90 to 104 and 9 to 10), the stats line's text, the uniform layout (192 to 224 bytes), and `theMidAndSilenceHaveNoEffect`, renamed `theMidDrivesOnlyTheEmbersAndSilenceHasNoEffect` because the mids now drive the embers. No tolerance changed.
+- Byte identity: four frames with no embers (the rest pose, two lively live scenes at 1920x1200 and 1600x1000, and an idle scene) were rendered before and after the change and compared with `cmp`; they are identical.
+- Two off-screen stills, at 1920x1200 with the default tuning and steady features with the mids at 0.7, at 8 s and 11 s, with 64 and 67 embers alive beside 81 and 89 sparks, were looked at by the assistant. The embers show as small faint purple dots near the spokes, much dimmer than the sparks. Not judged: anything in motion.
+- The app was bundled by `scripts/bundle.sh`, signed, and the bundle's self-test passed.
+
+Not checked, and the user's to check
+
+- That the embers are visible at all at the starting values. If not, Strength and Size are the sliders to raise.
+- The wandering path, the rise and the blinking in motion.
+- That they respond to the mids: more and brighter embers on vocals and guitars than on a bare kick.
+- The shade against the eye: a shade darker, and following the eye's colour as it shifts.
+- The panel: the Embers group after Sparks, with its "Enabled" checkbox on by default and its fourteen rows; off, no embers appear.
+- Whether the effect is kept, which decides whether it is merged into `dev`.
+
 ## Carried forward from M2
 
 Things found or left open during M2, grouped by the step that closes them.

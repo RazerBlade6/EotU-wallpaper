@@ -96,7 +96,8 @@ Description: A music-reactive animated wallpaper for macOS that draws the Eye of
       (off means the effect holds its rest look and no longer animates, moves or reacts to the audio; it is not removed)
 - [ ] 5. Extra effects (the budget is no longer a hard limit: an effect over it can be switched off).
       Built on the `experiments` branch, and merged into `dev` only once the user has tried each one
-  - [ ] 5.1. Embers: small, slow, faint purple embers that leave the spokes and wander outward
+  - [x] 5.1. Embers: small, slow, faint purple embers that leave the spokes and wander outward
+        (built on `experiments`; they follow the mids; not yet seen on screen by the user)
   - [ ] 5.2. Colour band: a band of the opposite hue that ripples through the eye
   - [ ] 5.3. Maze beams: single beams of light, each with a brighter head and a fading tail, that
         travel slowly along precomputed paths through the eye's maze and shoot out of its openings,
