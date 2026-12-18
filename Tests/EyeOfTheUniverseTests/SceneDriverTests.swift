@@ -35,8 +35,8 @@ private final class Harness {
 
 @Test func sceneStatsLineHasTheAgreedShape() {
     #expect(
-        SceneDriver.statsLine(swell: 0.416, flowSpeed: 0.35, sparks: 212, wake: 1)
-            == "scene: swell 0.42, flow 0.35, 212 sparks, wake 1.00"
+        SceneDriver.statsLine(swell: 0.416, flowSpeed: 0.35, sparks: 212, embers: 30, wake: 1)
+            == "scene: swell 0.42, flow 0.35, 212 sparks, 30 embers, wake 1.00"
     )
 }
 
@@ -200,4 +200,16 @@ private func wakeUp(_ harness: Harness, from start: Double = 100) -> Double {
     harness.run(frames: 10, from: time)
     #expect(harness.driver.isAtRest)
     #expect(settles == 0)
+}
+
+@MainActor
+@Test func theEmbersSourcesAreTheDirectors() {
+    let harness = Harness()
+    #expect(harness.driver.emberSources.isEmpty)
+    let points: [SIMD2<Float>] = [SIMD2(0.5, 0.2), SIMD2(-0.4, 0.6), SIMD2(0.1, -0.7)]
+    harness.driver.emberSources = points
+    #expect(harness.driver.live.director.emberSources == points)
+    // With sources, the scene has embers once it has moved on for a while.
+    harness.run(frames: 120)
+    #expect(!harness.driver.live.director.scene.embers.isEmpty)
 }

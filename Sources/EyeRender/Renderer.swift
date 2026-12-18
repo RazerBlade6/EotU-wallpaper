@@ -11,8 +11,10 @@ import Synchronization
 /// `wobbleStrength` at 72, `bulge` at 76, then `colour` at 80, `glowColour` at 96, `wobblePhases` at
 /// 112, `ringRadii` at 128 and `ringStrengths` at 144 (`SIMD4<Float>`, like `float4`, is 16-byte
 /// aligned), then `ringWidth` at 160, `bulgeRadius` at 164, `rayStrength` at 168, `rayLength` at 172,
-/// `rayOnset` at 176, `sparkStrength` at 180, `rayShimmer` at 184 and `rayShimmerPhase` at 188, 192
-/// bytes in all, a multiple of the alignment, so neither Swift nor Metal pads the struct.
+/// `rayOnset` at 176, `sparkStrength` at 180, `rayShimmer` at 184 and `rayShimmerPhase` at 188, then
+/// `emberColour` at 192, `emberStrength` at 208 and the three unused values `padding0` to `padding2`
+/// at 212, 216 and 220, 224 bytes in all, a multiple of the alignment, so neither Swift nor Metal pads
+/// the struct.
 public struct SceneUniforms: Equatable, Sendable {
     /// The drawable's size in pixels.
     public var resolution: SIMD2<Float>
@@ -90,6 +92,16 @@ public struct SceneUniforms: Equatable, Sendable {
     public var rayShimmer: Float
     /// The shimmer's phase, in radians.
     public var rayShimmerPhase: Float
+    /// The embers' colour in linear light, red, green and blue; the fourth value is unused.
+    public var emberColour: SIMD4<Float>
+    /// The embers' brightness, as a multiple of their colour, for an ember of brightness 1; never
+    /// negative, and 0 is no embers, as it is whenever the scene has none.
+    public var emberStrength: Float
+    /// Unused, and 0: they fill the struct to a multiple of its alignment, so that its size is its
+    /// stride in Swift as in Metal.
+    public var padding0: Float = 0
+    public var padding1: Float = 0
+    public var padding2: Float = 0
 
     public init(
         resolution: SIMD2<Float>,
@@ -121,7 +133,9 @@ public struct SceneUniforms: Equatable, Sendable {
         rayOnset: Float,
         sparkStrength: Float = 0,
         rayShimmer: Float = 0,
-        rayShimmerPhase: Float = 0
+        rayShimmerPhase: Float = 0,
+        emberColour: SIMD4<Float> = SIMD4(0, 0, 0, 1),
+        emberStrength: Float = 0
     ) {
         self.resolution = resolution
         self.artCentre = artCentre
@@ -153,6 +167,8 @@ public struct SceneUniforms: Equatable, Sendable {
         self.sparkStrength = sparkStrength
         self.rayShimmer = rayShimmer
         self.rayShimmerPhase = rayShimmerPhase
+        self.emberColour = emberColour
+        self.emberStrength = emberStrength
     }
 
     /// The uniforms for drawing `scene` from a field laid out as `geometry`, on a target of `width` x
@@ -178,7 +194,9 @@ public struct SceneUniforms: Equatable, Sendable {
     /// no rays. Their onset is carried in source pixels, like the haze's, with 0 meaning none. The
     /// shimmer's depth is held between 0 and 1, so the rays' brightness is never scaled below 0, and
     /// its phase is carried unchanged. The sparks' strength is no less than 0, and 0 when the scene
-    /// has no sparks, so that a strength alone never asks for a spark pass with nothing to draw.
+    /// has no sparks, so that a strength alone never asks for a spark pass with nothing to draw. The
+    /// embers' strength is the same: no less than 0, and 0 when the scene has no embers. Their colour
+    /// is carried in linear light, like the others.
     public init(scene: SceneState, geometry: ArtGeometry, width: Int, height: Int, ditherStep: Float = 0) {
         let pixelsPerUnit = 0.5 * Float(min(width, height))
         let unitsPerSourcePixel = scene.eyeScale / geometry.radius
@@ -219,7 +237,9 @@ public struct SceneUniforms: Equatable, Sendable {
             rayOnset: max(scene.rayOnset, 0) / unitsPerSourcePixel,
             sparkStrength: scene.sparks.isEmpty ? 0 : max(scene.sparkStrength, 0),
             rayShimmer: min(max(scene.rayShimmer, 0), 1),
-            rayShimmerPhase: scene.rayShimmerPhase
+            rayShimmerPhase: scene.rayShimmerPhase,
+            emberColour: linear(scene.emberColour),
+            emberStrength: scene.embers.isEmpty ? 0 : max(scene.emberStrength, 0)
         )
     }
 
@@ -295,7 +315,8 @@ public enum RendererError: Error, CustomStringConvertible {
     }
 }
 
-/// The buffers the sparks reach the GPU in, each able to hold `ParticleSystem.hardCap` sparks.
+/// The buffers the sparks and the embers reach the GPU in, each able to hold `ParticleSystem.hardCap`
+/// sparks followed by `EmberSystem.hardCap` embers.
 ///
 /// A buffer is copied into on the CPU while the GPU may still be reading the frames before, so it
 /// must not be one a frame in flight reads: each frame takes a free buffer, or makes one when none is
@@ -322,9 +343,9 @@ private final class SparkBufferPool: Sendable {
 }
 
 /// Draws the scene: a light pass and a ray pass at half resolution when the scene has rays, a spark
-/// pass at full resolution when it has sparks, then a composite pass into the target, reading the
-/// eye's distance field for the eye and its glow, the ray pass's texture for the rays and the spark
-/// pass's for the sparks.
+/// pass at full resolution when it has sparks or embers, then a composite pass into the target,
+/// reading the eye's distance field for the eye and its glow, the ray pass's texture for the rays and
+/// the spark pass's for the sparks and the embers.
 ///
 /// One instance serves every display: composite pipelines are cached per pixel format, the other
 /// passes' pipelines are built once, and the field and its sampler are shared. The field is made in
@@ -342,9 +363,10 @@ public final class Renderer {
     /// that the light summed along a ray does not band.
     public nonisolated static let rayPixelFormat: MTLPixelFormat = .r16Float
 
-    /// The format of the spark pass's texture: one channel, a float so that overlapping sparks sum
-    /// beyond 1 without clipping, and blendable, which the additive sum needs.
-    public nonisolated static let sparkPixelFormat: MTLPixelFormat = .r16Float
+    /// The format of the spark pass's texture: two channels, red for the sparks and green for the
+    /// embers, each a float so that overlapping sparks sum beyond 1 without clipping, and blendable,
+    /// which the additive sum needs.
+    public nonisolated static let sparkPixelFormat: MTLPixelFormat = .rg16Float
 
     /// How many target sizes the half-resolution and spark textures are kept for, together: one for
     /// each display, with room for the preview window being resized. Beyond it the least recently
@@ -370,6 +392,7 @@ public final class Renderer {
     private let lightPipeline: any MTLRenderPipelineState
     private let rayPipeline: any MTLRenderPipelineState
     private let sparkPipeline: any MTLRenderPipelineState
+    private let emberPipeline: any MTLRenderPipelineState
     private var pipelines: [MTLPixelFormat: any MTLRenderPipelineState] = [:]
     private var distanceField: (any MTLTexture)?
     /// The textures of each target size drawn with rays or sparks, the most recently drawn size last.
@@ -386,8 +409,8 @@ public final class Renderer {
     /// How many target sizes the renderer holds a spark texture for, at most `rayTargetSizeLimit`.
     public var sparkTargetSizeCount: Int { targets.count { $0.sparks != nil } }
 
-    /// How many buffers the renderer has made for the sparks: as many as there have been frames with
-    /// sparks in flight at once.
+    /// How many buffers the renderer has made for the sparks and the embers: as many as there have been
+    /// frames with sparks or embers in flight at once.
     public private(set) var sparkBufferCount = 0
 
     /// Uses an already compiled library, so callers that compile it themselves do not compile twice.
@@ -416,6 +439,7 @@ public final class Renderer {
         lightPipeline = try Self.makeLightPipeline(device: device, library: library)
         rayPipeline = try Self.makeRayPipeline(device: device, library: library)
         sparkPipeline = try Self.makeSparkPipeline(device: device, library: library)
+        emberPipeline = try Self.makeEmberPipeline(device: device, library: library)
     }
 
     /// Compiles the bundled shader sources.
@@ -497,8 +521,9 @@ public final class Renderer {
         )
     }
 
-    /// Builds the spark pass's pipeline without a renderer, for callers off the main actor. Its
-    /// blending adds each spark's light to what is there, both factors one, so the sparks sum.
+    /// Builds the spark pass's pipeline for the sparks without a renderer, for callers off the main
+    /// actor. Its blending adds each spark's light to what is there, both factors one, so the sparks
+    /// sum, and it writes the red channel alone.
     public nonisolated static func makeSparkPipeline(
         device: any MTLDevice,
         library: any MTLLibrary
@@ -510,13 +535,32 @@ public final class Renderer {
             fragment: sparkFragmentFunctionName,
             label: "Sparks",
             pixelFormat: sparkPixelFormat,
-            additive: true
+            additive: true,
+            writeMask: .red
+        )
+    }
+
+    /// Builds the spark pass's pipeline for the embers without a renderer, for callers off the main
+    /// actor: the sparks' own, with the same shaders and blending, but writing the green channel alone.
+    public nonisolated static func makeEmberPipeline(
+        device: any MTLDevice,
+        library: any MTLLibrary
+    ) throws -> any MTLRenderPipelineState {
+        try makePipeline(
+            device: device,
+            library: library,
+            vertex: sparkVertexFunctionName,
+            fragment: sparkFragmentFunctionName,
+            label: "Embers",
+            pixelFormat: sparkPixelFormat,
+            additive: true,
+            writeMask: .green
         )
     }
 
     /// A pipeline of the vertex function named `vertex`, the full-screen one unless given, and the
     /// fragment function named `fragment`, drawing into `pixelFormat`, with additive blending if
-    /// `additive`.
+    /// `additive`, and writing the channels of `writeMask`.
     private nonisolated static func makePipeline(
         device: any MTLDevice,
         library: any MTLLibrary,
@@ -524,7 +568,8 @@ public final class Renderer {
         fragment fragmentName: String,
         label: String,
         pixelFormat: MTLPixelFormat,
-        additive: Bool = false
+        additive: Bool = false,
+        writeMask: MTLColorWriteMask = .all
     ) throws -> any MTLRenderPipelineState {
         guard let vertex = library.makeFunction(name: vertexName) else {
             throw RendererError.missingFunction(vertexName)
@@ -538,6 +583,7 @@ public final class Renderer {
         descriptor.fragmentFunction = fragment
         let attachment = descriptor.colorAttachments[0]!
         attachment.pixelFormat = pixelFormat
+        attachment.writeMask = writeMask
         if additive {
             attachment.isBlendingEnabled = true
             attachment.rgbBlendOperation = .add
@@ -624,12 +670,16 @@ public final class Renderer {
         return sparks
     }
 
-    /// A buffer for the sparks of one frame: a free one from the pool, or a new one.
+    /// Where the embers start in a spark buffer, in bytes: after room for `ParticleSystem.hardCap`
+    /// sparks.
+    private nonisolated static let emberBufferOffset = ParticleSystem.hardCap * MemoryLayout<Spark>.stride
+
+    /// A buffer for the sparks and the embers of one frame: a free one from the pool, or a new one.
     private func takeSparkBuffer() throws -> SparkBufferPool.Buffer {
         if let buffer = sparkBuffers.take() {
             return buffer
         }
-        let length = ParticleSystem.hardCap * MemoryLayout<Spark>.stride
+        let length = Self.emberBufferOffset + EmberSystem.hardCap * MemoryLayout<Spark>.stride
         guard let buffer = device.makeBuffer(length: length, options: .storageModeShared) else {
             throw RendererError.noSparkBuffer
         }
@@ -664,12 +714,15 @@ public final class Renderer {
         encoder.endEncoding()
     }
 
-    /// Encodes the spark pass: the first `count` sparks of `buffer` summed into `target`, cleared to 0
-    /// first. One instanced draw, a quad of four vertices per spark.
+    /// Encodes the spark pass into `target`, cleared to 0 first: the first `count` sparks of `buffer`
+    /// summed into its red channel, then the first `emberCount` embers, which start at
+    /// `emberBufferOffset`, summed into its green channel. One instanced draw for each, a quad of four
+    /// vertices per spark or ember, and none for a count of 0.
     private func encodeSparkPass(
         uniforms: inout SceneUniforms,
         buffer: any MTLBuffer,
         count: Int,
+        emberCount: Int,
         into target: any MTLTexture,
         commandBuffer: any MTLCommandBuffer
     ) throws {
@@ -682,21 +735,29 @@ public final class Renderer {
             throw RendererError.noRenderEncoder
         }
         encoder.label = "Sparks"
-        encoder.setRenderPipelineState(sparkPipeline)
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<SceneUniforms>.stride, index: 0)
-        encoder.setVertexBuffer(buffer, offset: 0, index: 1)
-        encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: count)
+        if count > 0 {
+            encoder.setRenderPipelineState(sparkPipeline)
+            encoder.setVertexBuffer(buffer, offset: 0, index: 1)
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: count)
+        }
+        if emberCount > 0 {
+            encoder.setRenderPipelineState(emberPipeline)
+            encoder.setVertexBuffer(buffer, offset: Self.emberBufferOffset, index: 1)
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: emberCount)
+        }
         encoder.endEncoding()
     }
 
     /// Encodes one frame of `scene` into `texture`.
     ///
     /// With rays, and the distance field, the light pass and the ray pass go first, into the
-    /// half-resolution textures kept for the target's size; with sparks, and the field, the spark pass
-    /// follows, into the spark texture kept for it, from a buffer the sparks are copied into, at most
-    /// `ParticleSystem.hardCap` of them. The composite pass clears to opaque black, so a frame without
-    /// the distance field is black. Returns the command buffer uncommitted, so the caller can present
-    /// a drawable and commit; the spark buffer goes back to the pool when the command buffer completes.
+    /// half-resolution textures kept for the target's size; with sparks or embers, and the field, the
+    /// spark pass follows, into the spark texture kept for it, from a buffer the sparks and the embers
+    /// are copied into, at most `ParticleSystem.hardCap` sparks and `EmberSystem.hardCap` embers. The
+    /// composite pass clears to opaque black, so a frame without the distance field is black. Returns
+    /// the command buffer uncommitted, so the caller can present a drawable and commit; the spark
+    /// buffer goes back to the pool when the command buffer completes.
     public func encodeFrame(scene: SceneState, into texture: any MTLTexture) throws -> any MTLCommandBuffer {
         let pipeline = try preparePipeline(for: texture.pixelFormat)
         guard let commandBuffer = commandQueue.makeCommandBuffer() else {
@@ -712,12 +773,15 @@ public final class Renderer {
             ditherStep: Self.ditherStep(for: texture.pixelFormat)
         )
         let sparkCount = uniforms.sparkStrength > 0 ? min(scene.sparks.count, ParticleSystem.hardCap) : 0
-        let sparkBuffer = distanceField != nil && sparkCount > 0 ? try takeSparkBuffer() : nil
+        let emberCount = uniforms.emberStrength > 0 ? min(scene.embers.count, EmberSystem.hardCap) : 0
+        let sparkBuffer = distanceField != nil && (sparkCount > 0 || emberCount > 0) ? try takeSparkBuffer() : nil
         do {
             try encodePasses(
                 uniforms: &uniforms,
                 sparks: scene.sparks,
                 sparkCount: sparkCount,
+                embers: scene.embers,
+                emberCount: emberCount,
                 sparkBuffer: sparkBuffer?.buffer,
                 pipeline: pipeline,
                 into: texture,
@@ -741,11 +805,14 @@ public final class Renderer {
 
     /// Encodes the passes of one frame into `commandBuffer`: those of the rays and the sparks the
     /// uniforms ask for, then the composite pass into `texture`. With `sparkBuffer`, the first
-    /// `sparkCount` of `sparks` are copied into it and drawn.
+    /// `sparkCount` of `sparks` are copied into its start and the first `emberCount` of `embers` after
+    /// room for `ParticleSystem.hardCap` sparks, and both are drawn.
     private func encodePasses(
         uniforms: inout SceneUniforms,
         sparks: [Spark],
         sparkCount: Int,
+        embers: [Spark],
+        emberCount: Int,
         sparkBuffer: (any MTLBuffer)?,
         pipeline: any MTLRenderPipelineState,
         into texture: any MTLTexture,
@@ -768,13 +835,23 @@ public final class Renderer {
         var sparkTexture: (any MTLTexture)?
         if let sparkBuffer {
             let target = try sparkTarget(width: texture.width, height: texture.height)
-            sparks.withUnsafeBytes { bytes in
-                sparkBuffer.contents().copyMemory(
-                    from: bytes.baseAddress!, byteCount: sparkCount * MemoryLayout<Spark>.stride
-                )
+            if sparkCount > 0 {
+                sparks.withUnsafeBytes { bytes in
+                    sparkBuffer.contents().copyMemory(
+                        from: bytes.baseAddress!, byteCount: sparkCount * MemoryLayout<Spark>.stride
+                    )
+                }
+            }
+            if emberCount > 0 {
+                embers.withUnsafeBytes { bytes in
+                    (sparkBuffer.contents() + Self.emberBufferOffset).copyMemory(
+                        from: bytes.baseAddress!, byteCount: emberCount * MemoryLayout<Spark>.stride
+                    )
+                }
             }
             try encodeSparkPass(
-                uniforms: &uniforms, buffer: sparkBuffer, count: sparkCount, into: target, commandBuffer: commandBuffer
+                uniforms: &uniforms, buffer: sparkBuffer, count: sparkCount, emberCount: emberCount,
+                into: target, commandBuffer: commandBuffer
             )
             sparkTexture = target
         }
@@ -793,8 +870,8 @@ public final class Renderer {
             encoder.setRenderPipelineState(pipeline)
             encoder.setFragmentBytes(&uniforms, length: MemoryLayout<SceneUniforms>.stride, index: 0)
             encoder.setFragmentTexture(distanceField, index: 0)
-            // Without rays or sparks the shader does not read texture 1 or 2; the field stands in for
-            // them, so that every texture the function declares is bound.
+            // Without rays, or without sparks and embers, the shader does not read texture 1 or 2; the
+            // field stands in for them, so that every texture the function declares is bound.
             encoder.setFragmentTexture(rays ?? distanceField, index: 1)
             encoder.setFragmentTexture(sparkTexture ?? distanceField, index: 2)
             encoder.setFragmentSamplerState(sampler, index: 0)

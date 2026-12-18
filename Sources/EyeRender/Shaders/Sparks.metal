@@ -1,5 +1,7 @@
-// The spark pass: the sparks summed into a full-resolution r16Float texture, which the composite pass
-// adds to the light. Joined after Rays.metal, and the files before it, whose uniforms it uses.
+// The spark pass: the sparks and the embers summed into a full-resolution rg16Float texture, the sparks
+// into its red channel and the embers into its green, which the composite pass adds to the light.
+// Both are drawn with these shaders, through two pipelines that differ only in the channel they write.
+// Joined after Rays.metal, and the files before it, whose uniforms it uses.
 
 // One spark as the CPU hands it over. Must match Spark in EyeCore's Spark.swift: float2 is
 // 8-byte aligned, so the offsets are 0, 8, 16 and 20, and the struct is 24 bytes, a multiple of 8.
@@ -70,8 +72,9 @@ vertex SparkVertexOut spark_vertex(uint vertexID [[vertex_id]],
 // A spark's light at a pixel centre P: B max(exp(-(d / sigma)^2) - exp(-9), 0) / (1 - exp(-9)), with d
 // the distance from P to the segment and B the spark's brightness as the vertex stage scaled it. The
 // Gaussian is lowered by its value at sparkReach sigma and rescaled to keep its peak, so it reaches
-// exactly 0 at the quad's edge. Summed over the sparks by additive blending.
-fragment float spark_fragment(SparkVertexOut in [[stage_in]]) {
+// exactly 0 at the quad's edge. Summed over the sparks by additive blending. The light is returned in
+// both channels, and the pipeline's write mask keeps the one it draws into.
+fragment float2 spark_fragment(SparkVertexOut in [[stage_in]]) {
     float2 p = in.position.xy;
     float2 segment = in.head - in.tail;
     float lengthSquared = dot(segment, segment);
@@ -79,5 +82,5 @@ fragment float spark_fragment(SparkVertexOut in [[stage_in]]) {
     float d = length(p - (in.tail + t * segment));
     float x = d / in.sigma;
     float edge = exp(-sparkReach * sparkReach);
-    return in.brightness * max(exp(-x * x) - edge, 0.0) / (1.0 - edge);
+    return float2(in.brightness * max(exp(-x * x) - edge, 0.0) / (1.0 - edge));
 }

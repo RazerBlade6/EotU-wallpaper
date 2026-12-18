@@ -49,9 +49,13 @@ enum EyeStencil {
     }
 }
 
-/// The stencil's distance field, with how long the two steps that made it took.
+/// The stencil's distance field and the points on its spokes, with how long the two steps that made
+/// the field took.
 struct StencilField: Sendable {
     let field: DistanceField
+    /// The points on the stencil's spokes, in eye units, as `SpokePoints` gives them for
+    /// `EyeArt.geometry`: where the embers are born.
+    let spokePoints: [SIMD2<Float>]
     /// Loading and checking the mask.
     let decode: Duration
     /// Computing the field from it.
@@ -59,7 +63,8 @@ struct StencilField: Sendable {
 }
 
 extension EyeStencil {
-    /// Loads the mask with `loadMask`, checks it with `validate`, and makes its distance field.
+    /// Loads the mask with `loadMask`, checks it with `validate`, and makes its distance field and the
+    /// points on its spokes. The points are found after the field, outside the two steps timed.
     ///
     /// Synchronous and safe to call from any thread: the self-test runs it in place and the app runs
     /// it off the main thread at launch, so both build the field the same way.
@@ -72,6 +77,7 @@ extension EyeStencil {
         let end = clock.now
         return StencilField(
             field: field,
+            spokePoints: SpokePoints.points(in: mask, geometry: EyeArt.geometry),
             decode: decodeStart.duration(to: transformStart),
             transform: transformStart.duration(to: end)
         )

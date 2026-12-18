@@ -19,6 +19,8 @@ private func makeRenderer() throws -> (Renderer, any MTLDevice) {
     let loader = DistanceFieldLoader(renderer: renderer, device: device, loadMask: { throw StencilFailure() })
     #expect(loader.state == .idle)
 
+    var handedOn = 0
+    loader.onSpokePoints = { _ in handedOn += 1 }
     loader.start()
     #expect(loader.state == .loading)
     await loader.waitUntilFinished()
@@ -28,6 +30,8 @@ private func makeRenderer() throws -> (Renderer, any MTLDevice) {
         return
     }
     #expect(!renderer.hasDistanceField)
+    #expect(loader.spokePoints.isEmpty)
+    #expect(handedOn == 0)
 }
 
 @MainActor
@@ -46,12 +50,21 @@ private func makeRenderer() throws -> (Renderer, any MTLDevice) {
         output: { lines.append($0) }
     )
 
+    var handedOn: [[SIMD2<Float>]] = []
+    loader.onSpokePoints = { handedOn.append($0) }
+    #expect(loader.spokePoints.isEmpty)
+
     loader.start()
     // Only the first call does anything.
     loader.start()
     await loader.waitUntilFinished()
     #expect(loader.state == .ready)
     #expect(renderer.hasDistanceField)
+    // The points on the spokes are kept and handed on once, with the field.
+    let expected = SpokePoints.points(in: try EyeStencil.loadMask(), geometry: EyeArt.geometry)
+    #expect(loader.spokePoints.count == SpokePoints.limit)
+    #expect(loader.spokePoints == expected)
+    #expect(handedOn == [expected])
 
     loader.start()
     await loader.waitUntilFinished()

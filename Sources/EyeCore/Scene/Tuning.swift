@@ -90,6 +90,40 @@ public struct Tuning: Sendable, Equatable {
     /// A spark's streak is as long as the spark travels in this time, in seconds.
     public var sparkStreakTime: Double = 0.03
 
+    // MARK: Embers
+
+    /// The share of the eye's brightness the embers' colour has: their colour is the eye's, a shade
+    /// darker.
+    public var emberShade: Double = 0.75
+    /// The embers' light, as a multiple of their colour in linear light, for an ember of brightness 1.
+    /// 0 is no embers.
+    public var emberStrength: Double = 1
+    /// How many embers are emitted a second in silence.
+    public var emberEmissionIdle: Double = 6
+    /// How many embers a second full mids add to the emission.
+    public var emberEmissionGain: Double = 10
+    /// The share of the embers' strength that full mids add to it.
+    public var emberBrightnessGain: Double = 0.6
+    /// The power the mids are raised to before they drive the embers. 1 is a straight line.
+    public var emberMidCurve: Double = 2
+    /// How fast an ember drifts along its heading, in scene units a second, before its own share.
+    public var emberSpeed: Double = 0.03
+    /// How fast every ember rises, in scene units a second, on top of its drift.
+    public var emberRise: Double = 0.02
+    /// The furthest an ember's heading turns from straight outward, in radians.
+    public var emberWander: Double = 0.6
+    /// How fast an ember's heading wanders, in radians a second, before its own shares.
+    public var emberWanderRate: Double = 0.8
+    /// How deep an ember's flicker is, from 0, none, to 1, down to nothing at the bottom of each blink.
+    public var emberFlickerDepth: Double = 0.7
+    /// How often an ember blinks, in hertz, before its own share.
+    public var emberFlickerRate: Double = 0.8
+    /// How long an ember lives, in seconds, before its own share.
+    public var emberLifetime: Double = 6
+    /// An ember's size, in scene units, before its own share: the distance from its centre at which
+    /// its light has fallen to 1/e.
+    public var emberSize: Double = 0.002
+
     // MARK: Warp
 
     /// The shockwave rings' width, in scene units: a ring's push falls to 1/e this far either side of
@@ -326,9 +360,14 @@ public struct Tuning: Sendable, Equatable {
     // MARK: Derived values
 
     /// The rest pose for this tuning: the eye at its rest size and colour, with the static soft glow
-    /// and the rays at their minimum, and no wobble, rings, bulge or sparks.
+    /// and the rays at their minimum, and no wobble, rings, bulge, sparks or embers. The embers'
+    /// strength is the one they are drawn at when there are some, and their colour the eye's with its
+    /// brightness multiplied by the embers' shade.
     public var restScene: SceneState {
         let tuning = clamped()
+        let emberColour = SIMD3(tuning.eyeRed, tuning.eyeGreen, tuning.eyeBlue).shifted(
+            hueBy: 0, saturationBy: 1, brightnessBy: tuning.emberShade
+        )
         return SceneState(
             eyeScale: Float(tuning.eyeScale),
             colour: SIMD3(Float(tuning.eyeRed), Float(tuning.eyeGreen), Float(tuning.eyeBlue)),
@@ -344,7 +383,9 @@ public struct Tuning: Sendable, Equatable {
             rayStrength: Float(tuning.rayStrength),
             rayLength: Float(tuning.rayLength),
             rayOnset: Float(tuning.rayOnset),
-            sparkStrength: Float(tuning.sparkStrength)
+            sparkStrength: Float(tuning.sparkStrength),
+            emberStrength: Float(tuning.emberStrength),
+            emberColour: SIMD3(Float(emberColour.x), Float(emberColour.y), Float(emberColour.z))
         )
     }
 
@@ -365,6 +406,21 @@ public struct Tuning: Sendable, Equatable {
             fadeInDistance: Float(tuning.sparkFadeInDistance),
             fadeOutStart: Float(tuning.sparkFadeOutStart),
             streakTime: Float(tuning.sparkStreakTime)
+        )
+    }
+
+    /// The embers' settings for this tuning.
+    public var emberSettings: EmberSettings {
+        let tuning = clamped()
+        return EmberSettings(
+            speed: Float(tuning.emberSpeed),
+            rise: Float(tuning.emberRise),
+            wander: Float(tuning.emberWander),
+            wanderRate: Float(tuning.emberWanderRate),
+            flickerDepth: Float(tuning.emberFlickerDepth),
+            flickerRate: Float(tuning.emberFlickerRate),
+            lifetime: Float(tuning.emberLifetime),
+            size: Float(tuning.emberSize)
         )
     }
 

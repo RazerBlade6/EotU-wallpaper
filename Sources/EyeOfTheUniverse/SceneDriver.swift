@@ -55,6 +55,13 @@ final class SceneDriver {
         set { live.director.sparkReach = newValue }
     }
 
+    /// The points the embers are born on, in eye units: the Director's. Empty until the stencil has
+    /// been read, and while it is empty no ember is born.
+    var emberSources: [SIMD2<Float>] {
+        get { live.director.emberSources }
+        set { live.director.emberSources = newValue }
+    }
+
     /// The tuning the scene is made from: the Director's. A new one takes effect at the next frame.
     var tuning: Tuning {
         get { live.director.tuning }
@@ -133,12 +140,15 @@ final class SceneDriver {
             swell: director.swell,
             flowSpeed: director.flowSpeed,
             sparks: director.scene.sparks.count,
+            embers: director.scene.embers.count,
             wake: director.wake
         ))
     }
 
-    nonisolated static func statsLine(swell: Double, flowSpeed: Double, sparks: Int, wake: Double) -> String {
+    nonisolated static func statsLine(
+        swell: Double, flowSpeed: Double, sparks: Int, embers: Int, wake: Double
+    ) -> String {
         let values = String(format: "swell %.2f, flow %.2f", swell, flowSpeed)
-        return "scene: \(values), \(sparks) sparks, " + String(format: "wake %.2f", wake)
+        return "scene: \(values), \(sparks) sparks, \(embers) embers, " + String(format: "wake %.2f", wake)
     }
 }

@@ -44,10 +44,20 @@ private func withLoudnessAndHighsUndone(_ scene: SceneState, rest: SceneState) -
     return scene
 }
 
-/// `scene` with every field the Director drives put back to those of `rest`: the ones the loudness
-/// and the highs drive, and the bulge, the eye's size, the rings and the two colours.
+/// `scene` with the fields the mids drive put back to those of `rest`: the embers, their strength
+/// and their colour, which follows the eye's.
+private func withEmbersUndone(_ scene: SceneState, rest: SceneState) -> SceneState {
+    var scene = scene
+    scene.embers = rest.embers
+    scene.emberStrength = rest.emberStrength
+    scene.emberColour = rest.emberColour
+    return scene
+}
+
+/// `scene` with every field the Director drives put back to those of `rest`: the ones the loudness,
+/// the highs and the mids drive, and the bulge, the eye's size, the rings and the two colours.
 private func withEverythingDrivenUndone(_ scene: SceneState, rest: SceneState) -> SceneState {
-    var scene = withLoudnessAndHighsUndone(scene, rest: rest)
+    var scene = withEmbersUndone(withLoudnessAndHighsUndone(scene, rest: rest), rest: rest)
     scene.bulge = rest.bulge
     scene.eyeScale = rest.eyeScale
     scene.ringRadii = rest.ringRadii
@@ -336,13 +346,27 @@ private func phases(_ scene: SceneState) -> [Double] {
                 }
             )
 
+            #expect(director.emberEmissionRate.isFinite)
+            #expect(
+                (t.emberEmissionIdle ... t.emberEmissionIdle + t.emberEmissionGain).contains(director.emberEmissionRate)
+            )
+            #expect(
+                (Float(t.emberStrength) ... Float(t.emberStrength * (1 + t.emberBrightnessGain)))
+                    .contains(scene.emberStrength)
+            )
+            for i in 0 ..< 3 {
+                #expect(scene.emberColour[i].isFinite)
+                #expect((0 ... 1).contains(scene.emberColour[i]))
+            }
+
             #expect(withEverythingDrivenUndone(scene, rest: rest) == rest)
         }
     }
 }
 
-// The Director does not read the mid or the silent flag: in silence every feature is already 0.
-@Test func theMidAndSilenceHaveNoEffect() {
+// The Director reads the mid for the embers alone, and does not read the silent flag: in silence every
+// feature is already 0.
+@Test func theMidDrivesOnlyTheEmbersAndSilenceHasNoEffect() {
     var generator = SplitMix64(state: 0x1E7E_1000)
     var plain = Director()
     var busy = Director()
@@ -371,7 +395,9 @@ private func phases(_ scene: SceneState) -> [Double] {
             ),
             by: frame
         )
-        #expect(plain.scene == busy.scene)
+        #expect(withEmbersUndone(plain.scene, rest: busy.scene) == busy.scene)
+        #expect(plain.scene.emberColour == busy.scene.emberColour)
+        #expect(plain.scene.emberStrength <= busy.scene.emberStrength)
     }
 }
 

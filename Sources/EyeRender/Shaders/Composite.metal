@@ -1,4 +1,4 @@
-// The composite pass: the eye, its glow, its rays and the sparks drawn into the drawable.
+// The composite pass: the eye, its glow, its rays, the sparks and the embers drawn into the drawable.
 // Joined last, after the files whose uniforms and helpers it uses.
 
 // Black, plus the glow, the rays and the sparks, plus the eye in one colour, its edge anti-aliased from
@@ -21,6 +21,12 @@
 // are not part of the eye, but the hole's mask is taken where the eye is read, so the sparks never
 // light the hole however the eye is bent. Without sparks the texture is not read, and the pixel is
 // what it was before there were sparks.
+//
+// The embers are the spark pass's green channel, read at the same texel, and are light in their own
+// colour rather than the glow's: (1 - coverage) * emberColour * emberStrength * embers, masked off in
+// the hole as the sparks are, added before the shoulder, so they go through the same path as the rest
+// of the light. Without embers the channel is not read, and the pixel is what it was before there were
+// embers.
 //
 // The result passes through the soft shoulder, is encoded once, and is dithered by up to half a code
 // value either way (PLAN 4.12, "Banding"): the same offset in all three channels, so the dither adds
@@ -50,6 +56,10 @@ fragment float4 composite_fragment(FullscreenVertexOut in [[stage_in]],
         light += uniforms.sparkStrength * summed * hole_mask(eye_radius(p, uniforms), uniforms);
     }
     float3 rgb = uniforms.colour.rgb * coverage + (1.0 - coverage) * uniforms.glowColour.rgb * light;
+    if (uniforms.emberStrength > 0.0) {
+        float embers = sparks.read(uint2(pixel)).g * hole_mask(eye_radius(p, uniforms), uniforms);
+        rgb += (1.0 - coverage) * uniforms.emberColour.rgb * (uniforms.emberStrength * embers);
+    }
     float3 encoded = encode_colour(shoulder(rgb));
     encoded += (dither_noise(uint2(pixel)) - 0.5) * uniforms.ditherStep;
     return float4(saturate(encoded), 1.0);

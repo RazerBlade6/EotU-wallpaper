@@ -160,6 +160,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         driver.sparkReach = Self.sparkReach(covering: WallpaperWindowManager.currentDisplays())
         driver.onSettled = { [weak playback] in playback?.sceneSettled() }
         sceneDriver = driver
+        // The embers are born on the spokes, whose points arrive with the distance field; until then
+        // there are none.
+        if let loader = distanceField {
+            driver.emberSources = loader.spokePoints
+            loader.onSpokePoints = { [weak driver] points in driver?.emberSources = points }
+        }
         // The stills are of the rest pose for the tuning in use. Without a renderer, or until the
         // distance field arrives, the menu item is disabled.
         let exporter = StillExporter(

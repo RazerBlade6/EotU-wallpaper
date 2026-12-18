@@ -3,10 +3,10 @@ import Foundation
 /// Turns the audio features into the scene to draw, using the tuning values (PLAN 4.9).
 ///
 /// Every quantity it drives is an idle floor plus an audio-driven part, so that silence gives the
-/// rest pose with a slow idle wobble. So far it is driven by the loudness, the bass, the highs, the
-/// beats and the drama. The flow and the wobble's strength follow the smoothed loudness, the swell,
-/// so that the eye does not jolt with every hit; the glow and the rays' length follow the loudness
-/// directly, so that they pulse with the music.
+/// rest pose with a slow idle wobble. So far it is driven by the loudness, the bass, the mids, the
+/// highs, the beats and the drama. The flow and the wobble's strength follow the smoothed loudness,
+/// the swell, so that the eye does not jolt with every hit; the glow and the rays' length follow the
+/// loudness directly, so that they pulse with the music.
 ///
 /// The bass drives the bulge directly, the punchy, local pulse at the centre, and the eye's size
 /// through the smoothed bass, the breath, a rounder swell of the whole eye. Each beat launches a
@@ -17,6 +17,12 @@ import Foundation
 /// The highs drive the sparks' steady emission, their brightness and the depth of the rays'
 /// shimmer, whose speed follows the flow. In silence there is a slow trickle of sparks and a faint
 /// shimmer.
+///
+/// The mids drive the embers: their emission and their brightness, through the mids raised to the
+/// mid curve. The embers are born on the points of `emberSources`, scaled by the eye's size, and
+/// their colour is the eye's colour of the frame, a shade darker. Nothing else drives them: not the
+/// loudness, the bass or the highs, nor the loudness's, the pulse's or the highs' switches. In silence
+/// there is a slow trickle of embers.
 ///
 /// The gains are the calm ceilings: what full loudness, full bass or a full-strength beat adds when
 /// the music is not dramatic. Drama raises two ceilings, from calm at no drama to full at full drama:
@@ -37,7 +43,7 @@ import Foundation
 /// idle flow; the pulse gives no thump, breath, flash, rings or bursts; the highs give no sparkle;
 /// and the drama ceilings stay at 1. The glow keeps the rest pose's strengths, the rays its length
 /// with no shimmer, the sparks none at all (none are emitted, those alive are removed and the
-/// emission rate is 0), the warp no wobble, bulge or rings, and the colour both of the rest pose's
+/// emission rate is 0), the embers likewise, the warp no wobble, bulge or rings, and the colour both of the rest pose's
 /// colours, with the tone held at 0. A value moves only when every switch it needs is on, so with
 /// every switch off the scene is the rest pose, whatever the audio. The tone reads the bass and the
 /// highs as they are, so only the colour's switch holds it. The phases may go on turning while their
@@ -55,10 +61,11 @@ import Foundation
 /// rest pose over `Tuning.restEaseOut` seconds; while it is false it eases back to the live values
 /// over `Tuning.restEaseIn`. `wake` says how far the scene is from the rest pose, 0 at rest and 1
 /// live, and `isAtRest` is true when it is 0. At rest the scene is exactly the tuning's rest pose,
-/// with no wobble, shimmer or sparks, and the swell, the breath, the flash, the rings and the sparks
-/// are cleared, so that a resume starts clean; the features are not read and nothing moves. `wake`
-/// moves linearly with time, so the rest pose is reached at a definite frame, and the blend between
-/// the live scene and the rest pose follows a smoothstep of it, so that neither end jolts.
+/// with no wobble, shimmer, sparks or embers, and the swell, the breath, the flash, the rings, the
+/// sparks and the embers are cleared, so that a resume starts clean; the features are not read and
+/// nothing moves. `wake` moves linearly with time, so the rest pose is reached at a definite frame,
+/// and the blend between the live scene and the rest pose follows a smoothstep of it, so that neither
+/// end jolts.
 public struct Director: Sendable, Equatable {
     /// Each wobble layer's share of the wobble rate. They are of different sizes and one is
     /// reversed, so that the layers never move in step.
@@ -67,14 +74,19 @@ public struct Director: Sendable, Equatable {
     /// The tuning values the scene is made from. Whatever is set, the value kept is the clamped one,
     /// so every value the Director reads is in range. A new tuning takes effect at the next
     /// `update(features:by:)` with a positive step; setting it does not change `scene`, though the
-    /// sparks' settings change at once. The sparks keep `sparkReach` as their reach.
+    /// sparks' and the embers' settings change at once. The sparks keep `sparkReach` as their reach.
     public var tuning: Tuning {
         didSet {
             tuning = tuning.clamped()
             restScene = tuning.restScene
             particles.settings = Self.particleSettings(for: tuning, reach: sparkReach)
+            embers.settings = tuning.emberSettings
         }
     }
+
+    /// The points the embers are born on, in eye units, as `SpokePoints` gives them: empty at first,
+    /// and while it is empty no ember is born. The app sets it once the stencil has been read.
+    public var emberSources: [SIMD2<Float>] = []
 
     /// The distance from the centre, in scene units, at which sparks die; at first the default of
     /// `ParticleSettings`. The app sets it from the connected displays. It takes effect at once, for
@@ -97,6 +109,8 @@ public struct Director: Sendable, Equatable {
     public private(set) var flowSpeed: Double
     /// How many sparks are emitted a second.
     public private(set) var emissionRate: Double
+    /// How many embers are emitted a second, while there are points to emit them from.
+    public private(set) var emberEmissionRate: Double
     /// The smoothed loudness, from 0 to 1.
     public private(set) var swell: Double
     /// The smoothed bass, raised to the bass curve, from 0 to 1: how far the eye has breathed out.
@@ -138,11 +152,14 @@ public struct Director: Sendable, Equatable {
     private var rings: [Ring?] = [nil, nil, nil, nil]
     /// The sparks.
     private var particles: ParticleSystem
+    /// The embers.
+    private var embers: EmberSystem
 
     /// A Director in silence: no swell, breath, flash or tone, the idle flow and emission, the wobble's
     /// layers and the shimmer at 0, no rings and no sparks yet, and the scene the rest pose of
     /// `tuning` with the idle wobble and the idle shimmer. `seed` seeds the random values of the
-    /// sparks.
+    /// sparks, and the first value of a generator seeded with it seeds the embers', so the two do not
+    /// share a stream.
     ///
     /// With `atRest` true the Director starts at the rest pose instead: `wake` is 0 and the scene
     /// is exactly the tuning's rest pose. `isResting` is false either way, so a Director made at rest
@@ -158,15 +175,18 @@ public struct Director: Sendable, Equatable {
         wake = atRest ? 0 : 1
         flowSpeed = tuning.flowIdle
         emissionRate = tuning.emissionIdle
+        emberEmissionRate = tuning.emberEmissionIdle
         // `sparkReach` starts at the default reach.
         particles = ParticleSystem(
             seed: seed,
             settings: Self.particleSettings(for: tuning, reach: ParticleSettings().reach)
         )
+        var emberSeed = SeededGenerator(seed: seed)
+        embers = EmberSystem(seed: emberSeed.next(), settings: tuning.emberSettings)
         // Every property must be set before `makeScene` can be called; the rest pose stands in.
         scene = restScene
         if !atRest {
-            scene = makeScene(loud: 0, thump: 0, sparkle: 0, warpCeiling: 1, expansionCeiling: 1)
+            scene = makeScene(loud: 0, thump: 0, sparkle: 0, mids: 0, warpCeiling: 1, expansionCeiling: 1)
         }
     }
 
@@ -298,15 +318,29 @@ public struct Director: Sendable, Equatable {
             particles.removeAll()
         }
 
+        // Embers: a steady stream from the mids, born where the eye's spokes are drawn at the eye's
+        // size of this frame. Switched off, none are emitted and those alive are removed.
+        let mids = pow(Self.unitValue(features.mid), tuning.emberMidCurve)
+        if tuning[effect: .embers] {
+            emberEmissionRate = tuning.emberEmissionIdle + tuning.emberEmissionGain * mids
+            let eyeScale = Float(tuning.eyeScale * (1 + tuning.breathGain * expansionCeiling * breath))
+            embers.advance(
+                by: Float(step), eyeScale: eyeScale, emissionRate: Float(emberEmissionRate), sources: emberSources
+            )
+        } else {
+            emberEmissionRate = 0
+            embers.removeAll()
+        }
+
         let live = makeScene(
-            loud: loud, thump: thump, sparkle: sparkle,
+            loud: loud, thump: thump, sparkle: sparkle, mids: mids,
             warpCeiling: warpCeiling, expansionCeiling: expansionCeiling
         )
         scene = wake < 1 ? blendedTowardsRest(live) : live
     }
 
-    /// Puts the Director at rest: no swell, breath, flash or tone, no rings or sparks, the idle flow
-    /// and emission, and the scene exactly the rest pose. The phases are left where they are.
+    /// Puts the Director at rest: no swell, breath, flash or tone, no rings, sparks or embers, the idle
+    /// flow and emissions, and the scene exactly the rest pose. The phases are left where they are.
     private mutating func settleAtRest() {
         swell = 0
         breath = 0
@@ -316,16 +350,19 @@ public struct Director: Sendable, Equatable {
             rings[index] = nil
         }
         particles.removeAll()
+        embers.removeAll()
         flowSpeed = tuning.flowIdle
         emissionRate = tuning.emissionIdle
+        emberEmissionRate = tuning.emberEmissionIdle
         scene = restScene
     }
 
     /// `live` blended towards the rest pose by a smoothstep of `wake`: the eye's size and colour, the
     /// glow and its colour, the wobble's strength, the bulge, the rays' length and shimmer and the
-    /// rings' strengths move from the rest pose's towards the live values, each colour component by
-    /// component, and the sparks' strength from nothing, so that the sparks are invisible by the time
-    /// they are removed. Every other field is the live scene's.
+    /// rings' strengths and the embers' colour move from the rest pose's towards the live values, each
+    /// colour component by component, and the sparks' and the embers' strengths from nothing, so that
+    /// the sparks and the embers are invisible by the time they are removed. Every other field is the
+    /// live scene's.
     private func blendedTowardsRest(_ live: SceneState) -> SceneState {
         let w = Float(wake * wake * (3 - 2 * wake))
         let rest = restScene
@@ -344,6 +381,8 @@ public struct Director: Sendable, Equatable {
         scene.rayShimmer = blend(rest.rayShimmer, live.rayShimmer)
         scene.ringStrengths = rest.ringStrengths + (live.ringStrengths - rest.ringStrengths) * w
         scene.sparkStrength = live.sparkStrength * w
+        scene.emberColour = rest.emberColour + (live.emberColour - rest.emberColour) * w
+        scene.emberStrength = live.emberStrength * w
         return scene
     }
 
@@ -398,19 +437,21 @@ public struct Director: Sendable, Equatable {
     }
 
     /// The rest pose with the wobble, the glow, the rays' length and shimmer, the bulge, the eye's
-    /// size, the rings, the sparks and the two colours set for the loudness `loud`, the bass `thump`
-    /// and the highs `sparkle`, each raised to its curve and from 0 to 1, the drama's ceilings
-    /// `warpCeiling` and `expansionCeiling`, each 1 or more, and the current swell, phases, breath,
-    /// flash, tone, rings and sparks.
+    /// size, the rings, the sparks, the embers and the three colours set for the loudness `loud`, the
+    /// bass `thump`, the highs `sparkle` and the mids `mids`, each raised to its curve and from 0 to 1,
+    /// the drama's ceilings `warpCeiling` and `expansionCeiling`, each 1 or more, and the current
+    /// swell, phases, breath, flash, tone, rings, sparks and embers.
     ///
     /// The fields of an effect whose switch is off are left as the rest pose has them: the glow's
     /// strengths for the glow; the rays' length, shimmer and shimmer phase for the rays; the sparks
-    /// and their strength for the sparks; the wobble, the bulge and the rings for the warp; and both
-    /// colours for the colour.
+    /// and their strength for the sparks; the embers, their strength and their colour for the embers;
+    /// the wobble, the bulge and the rings for the warp; and the eye's and the glow's colours for the
+    /// colour. With the colour off the embers' colour is made from the eye's rest colour.
     private func makeScene(
         loud: Double,
         thump: Double,
         sparkle: Double,
+        mids: Double,
         warpCeiling: Double,
         expansionCeiling: Double
     ) -> SceneState {
@@ -446,6 +487,7 @@ public struct Director: Sendable, Equatable {
 
         // Colour: both hues turn with the tone; the eye brightens and saturates with the swell, and a
         // flash pales the glow. In silence both are the rest pose's, bit for bit.
+        var eyeColour = SIMD3(tuning.eyeRed, tuning.eyeGreen, tuning.eyeBlue)
         if tuning[effect: .colour] {
             let hueShift = tuning.hueRange * min(max(tuning.hueGain * tone, -1), 1)
             let eye = SIMD3(tuning.eyeRed, tuning.eyeGreen, tuning.eyeBlue).shifted(
@@ -460,6 +502,16 @@ public struct Director: Sendable, Equatable {
             )
             scene.colour = SIMD3(Float(eye.x), Float(eye.y), Float(eye.z))
             scene.glowColour = SIMD3(Float(glow.x), Float(glow.y), Float(glow.z))
+            eyeColour = eye
+        }
+
+        // Embers: their brightness follows the mids, and their colour the eye's, a shade darker. In
+        // silence both are the rest pose's, bit for bit.
+        if tuning[effect: .embers] {
+            scene.embers = embers.sparks()
+            scene.emberStrength = Float(tuning.emberStrength * (1 + tuning.emberBrightnessGain * mids))
+            let ember = eyeColour.shifted(hueBy: 0, saturationBy: 1, brightnessBy: tuning.emberShade)
+            scene.emberColour = SIMD3(Float(ember.x), Float(ember.y), Float(ember.z))
         }
         return scene
     }

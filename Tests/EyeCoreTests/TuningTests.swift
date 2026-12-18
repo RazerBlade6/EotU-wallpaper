@@ -30,10 +30,10 @@ private func tuning(_ value: (TuningParameter) -> Double) -> Tuning {
     let children = Mirror(reflecting: Tuning.defaults).children
     let values = children.filter { $0.value is Double }
     let labels = values.compactMap(\.label)
-    #expect(children.count == 91)
-    #expect(values.count == 90)
-    #expect(labels.count == 90)
-    #expect(Tuning.parameters.count == 90)
+    #expect(children.count == 105)
+    #expect(values.count == 104)
+    #expect(labels.count == 104)
+    #expect(Tuning.parameters.count == 104)
 
     let keys = Tuning.parameters.map(\.key)
     #expect(Set(keys).count == keys.count)
@@ -74,7 +74,7 @@ private func tuning(_ value: (TuningParameter) -> Double) -> Tuning {
 }
 
 @Test func defaultsReproduceTheRestPose() {
-    let expected = SceneState(
+    var expected = SceneState(
         eyeScale: 0.9,
         colour: SIMD3(0.4, 4.0 / 15.0, 2.0 / 3.0),
         glowColour: SIMD3(0.605, 0.574, 0.972),
@@ -89,8 +89,16 @@ private func tuning(_ value: (TuningParameter) -> Double) -> Tuning {
         rayStrength: 0.15,
         rayLength: 0.3,
         rayOnset: 0.03,
-        sparkStrength: 1.5
+        sparkStrength: 1.5,
+        emberStrength: 1
     )
+    // The embers' colour is the eye's, #6644AA, with its brightness 0.75 of the eye's and its hue and
+    // saturation kept: every component times 0.75.
+    let emberColour = Tuning.defaults.restScene.emberColour
+    let expectedEmberColour = SIMD3<Float>(0.3, 0.2, 0.5)
+    let difference = emberColour - expectedEmberColour
+    #expect((difference * difference).max() <= 1e-12, "\(emberColour)")
+    expected.emberColour = emberColour
     #expect(Tuning.defaults.restScene == expected)
     #expect(SceneState.rest == expected)
 }
@@ -206,9 +214,10 @@ private func expectValid(_ tuning: Tuning) {
 // MARK: - Switches
 
 @Test func theEffectsAreInThePanelsOrderWithTheirKeys() {
-    #expect(Effect.allCases == [.glow, .rays, .sparks, .warp, .loudness, .pulse, .highs, .ceilings, .colour])
+    #expect(Effect.allCases == [.glow, .rays, .sparks, .embers, .warp, .loudness, .pulse, .highs, .ceilings, .colour])
     #expect(Effect.allCases.map(\.key) == [
-        "glowOn", "raysOn", "sparksOn", "warpOn", "loudnessOn", "pulseOn", "highsOn", "ceilingsOn", "colourOn",
+        "glowOn", "raysOn", "sparksOn", "embersOn", "warpOn", "loudnessOn", "pulseOn", "highsOn", "ceilingsOn",
+        "colourOn",
     ])
     // Each group with an effect has the one of its own name, and the groups give them in order.
     #expect(TuningGroup.allCases.compactMap(\.effect) == Effect.allCases)
@@ -271,6 +280,12 @@ private let expectedNeeds: [String: [Effect]] = [
     "sparkSizeLarge": [.sparks], "sparkBrightnessLow": [.sparks], "sparkBrightnessHigh": [.sparks],
     "sparkFadeInDistance": [.sparks], "sparkFadeOutStart": [.sparks], "sparkStreakTime": [.sparks],
 
+    "emberShade": [.embers], "emberStrength": [.embers], "emberEmissionIdle": [.embers],
+    "emberEmissionGain": [.embers], "emberBrightnessGain": [.embers], "emberMidCurve": [.embers],
+    "emberSpeed": [.embers], "emberRise": [.embers], "emberWander": [.embers], "emberWanderRate": [.embers],
+    "emberFlickerDepth": [.embers], "emberFlickerRate": [.embers], "emberLifetime": [.embers],
+    "emberSize": [.embers],
+
     "ringWidth": [.warp, .pulse], "bulgeRadius": [.warp, .pulse],
 
     "loudnessCurve": [.loudness], "loudnessSmoothing": [.loudness], "loudnessSettle": [.loudness],
@@ -302,7 +317,7 @@ private let expectedNeeds: [String: [Effect]] = [
     for parameter in Tuning.parameters where [.eye, .glow, .rays].contains(parameter.group) {
         #expect(parameter.needs.isEmpty, "\(parameter.key)")
     }
-    #expect(Tuning.parameters.filter { !$0.needs.isEmpty }.count == 49)
+    #expect(Tuning.parameters.filter { !$0.needs.isEmpty }.count == 63)
 }
 
 @Test func aParameterIsLiveOnlyWhileEverySwitchItNeedsIsOn() throws {

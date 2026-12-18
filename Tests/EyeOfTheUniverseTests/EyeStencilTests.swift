@@ -1,5 +1,6 @@
 @testable import EyeOfTheUniverse
 import EyeCore
+import EyeRender
 import Foundation
 import Testing
 
@@ -81,4 +82,42 @@ private let stencil = Result<Stencil, any Error> {
     let full = AlphaMask(width: EyeArt.width, height: EyeArt.height, coverage: [UInt8](repeating: 255, count: count))
     #expect(throws: EyeStencilError.self) { try EyeStencil.validate(empty) }
     #expect(throws: EyeStencilError.self) { try EyeStencil.validate(full) }
+}
+
+// MARK: - The spokes
+
+@Test func theSpokePointsLandOnTheDrawnSpokes() throws {
+    let mask = try stencil.get().mask
+    let points = SpokePoints.points(in: mask, geometry: EyeArt.geometry)
+    // The real artwork has far more covered pixels beyond its core than the limit.
+    #expect(points.count == SpokePoints.limit)
+
+    // Each point, times the scene's eye scale, is a scene position that the renderer reads at a
+    // covered pixel beyond the rim, through the uniforms' mapping: scene_to_source in Scene.metal.
+    for eyeScale: Float in [0.9, 0.5, 1.2] {
+        let scene = SceneState(eyeScale: eyeScale, colour: SIMD3(0.4, 0.27, 0.67))
+        let uniforms = SceneUniforms(scene: scene, geometry: EyeArt.geometry, width: 1920, height: 1200)
+        var misses = 0
+        for point in points {
+            let p = point * eyeScale
+            let source = uniforms.artCentre + SIMD2(p.x, -p.y) / uniforms.unitsPerSourcePixel
+            let x = Int(source.x.rounded(.down))
+            let y = Int(source.y.rounded(.down))
+            guard (0 ..< mask.width).contains(x), (0 ..< mask.height).contains(y) else {
+                misses += 1
+                continue
+            }
+            let offset = SIMD2(Float(x) + 0.5, Float(y) + 0.5) - EyeArt.centre
+            if mask.coverage[y * mask.width + x] < SpokePoints.coverageThreshold
+                || (offset * offset).sum() <= EyeArt.rimRadius * EyeArt.rimRadius
+            {
+                misses += 1
+            }
+        }
+        #expect(misses == 0, "eye scale \(eyeScale): \(misses) of \(points.count) points off the spokes")
+    }
+
+    // The field the app makes carries the same points.
+    let made = try EyeStencil.makeField()
+    #expect(made.spokePoints == points)
 }

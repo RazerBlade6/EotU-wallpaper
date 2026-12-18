@@ -5,7 +5,7 @@
 /// audio, so that it holds the look it has in the rest pose. With every switch off the scene is the
 /// rest pose.
 public enum Effect: String, CaseIterable, Sendable {
-    case glow, rays, sparks, warp, loudness, pulse, highs, ceilings, colour
+    case glow, rays, sparks, embers, warp, loudness, pulse, highs, ceilings, colour
 
     /// The switch's key in the saved JSON, the raw value followed by `On`, such as `glowOn`. It must
     /// stay the same from one version to the next.
@@ -14,8 +14,8 @@ public enum Effect: String, CaseIterable, Sendable {
 
 /// The groups the tuning panel shows the parameters in, in the order it shows them.
 public enum TuningGroup: String, Sendable, CaseIterable {
-    case eye, glow, rays, sparks, warp, loudness, pulse, highs, ceilings, colour, rest, bands, normalisation, beats,
-        drama
+    case eye, glow, rays, sparks, embers, warp, loudness, pulse, highs, ceilings, colour, rest, bands, normalisation,
+        beats, drama
 
     /// The effect whose switch the tuning panel shows under the group's heading: the effect of the
     /// same name, or `nil` for a group that has none.
@@ -24,6 +24,7 @@ public enum TuningGroup: String, Sendable, CaseIterable {
         case .glow: .glow
         case .rays: .rays
         case .sparks: .sparks
+        case .embers: .embers
         case .warp: .warp
         case .loudness: .loudness
         case .pulse: .pulse
@@ -41,6 +42,7 @@ public enum TuningGroup: String, Sendable, CaseIterable {
         case .glow: "Glow"
         case .rays: "Rays"
         case .sparks: "Sparks"
+        case .embers: "Embers"
         case .warp: "Warp"
         case .loudness: "Loudness"
         case .pulse: "Pulse"
@@ -141,6 +143,22 @@ extension Tuning {
         TuningParameter("sparkFadeInDistance", "Fade-in distance", .sparks, 0 ... 0.3, \.sparkFadeInDistance, needs: [.sparks]),
         TuningParameter("sparkFadeOutStart", "Fade-out start", .sparks, 0.2 ... 1, \.sparkFadeOutStart, needs: [.sparks]),
         TuningParameter("sparkStreakTime", "Streak time", unit: "s", .sparks, 0 ... 0.15, \.sparkStreakTime, needs: [.sparks]),
+
+        // Embers
+        TuningParameter("emberShade", "Shade", .embers, 0 ... 1, \.emberShade, needs: [.embers]),
+        TuningParameter("emberStrength", "Strength", .embers, 0 ... 5, \.emberStrength, needs: [.embers]),
+        TuningParameter("emberEmissionIdle", "Emission at idle", .embers, 0 ... 40, \.emberEmissionIdle, needs: [.embers]),
+        TuningParameter("emberEmissionGain", "Emission gain", .embers, 0 ... 60, \.emberEmissionGain, needs: [.embers]),
+        TuningParameter("emberBrightnessGain", "Brightness gain", .embers, 0 ... 3, \.emberBrightnessGain, needs: [.embers]),
+        TuningParameter("emberMidCurve", "Mid curve", .embers, 0.5 ... 4, \.emberMidCurve, needs: [.embers]),
+        TuningParameter("emberSpeed", "Speed", .embers, 0.005 ... 0.2, \.emberSpeed, needs: [.embers]),
+        TuningParameter("emberRise", "Rise", .embers, 0 ... 0.2, \.emberRise, needs: [.embers]),
+        TuningParameter("emberWander", "Wander", unit: "rad", .embers, 0 ... 1.2, \.emberWander, needs: [.embers]),
+        TuningParameter("emberWanderRate", "Wander rate", .embers, 0.1 ... 3, \.emberWanderRate, needs: [.embers]),
+        TuningParameter("emberFlickerDepth", "Flicker depth", .embers, 0 ... 1, \.emberFlickerDepth, needs: [.embers]),
+        TuningParameter("emberFlickerRate", "Flicker rate", unit: "Hz", .embers, 0.05 ... 4, \.emberFlickerRate, needs: [.embers]),
+        TuningParameter("emberLifetime", "Lifetime", unit: "s", .embers, 1 ... 15, \.emberLifetime, needs: [.embers]),
+        TuningParameter("emberSize", "Size", .embers, 0.0005 ... 0.01, \.emberSize, needs: [.embers]),
 
         // Warp
         TuningParameter("ringWidth", "Ring width", .warp, 0.02 ... 0.25, \.ringWidth, needs: [.warp, .pulse]),

@@ -84,6 +84,15 @@ public struct SceneState: Sendable, Equatable {
     /// brightness 1. The sparks are light in the glow's colour, like the glow and the rays. 0 is no
     /// sparks.
     public var sparkStrength: Float
+    /// The embers to draw, as `EmberSystem.sparks()` gives them: round dots, each with its head and
+    /// tail in one place. The renderer draws no more than `EmberSystem.hardCap` and ignores the rest.
+    public var embers: [Spark]
+    /// The embers' brightness, as a multiple of `emberColour` in linear light, for an ember of
+    /// brightness 1. 0 is no embers.
+    public var emberStrength: Float
+    /// The embers' colour, in Display P3 and gamma-encoded like `colour`. The embers are light in a
+    /// colour of their own, the eye's a shade darker, rather than in the glow's.
+    public var emberColour: SIMD3<Float>
 
     /// The glow's colour at rest: the reference shade, sRGB #9C92FF, converted to Display P3. It is
     /// lighter than the eye's own colour, so the eye stands out against its glow as a wallpaper.
@@ -91,8 +100,8 @@ public struct SceneState: Sendable, Equatable {
 
     /// Without a halo or haze strength there is no glow, without a wobble, ring strength or bulge no
     /// warp, without a ray strength no rays, without a shimmer depth no shimmer, and without sparks or
-    /// a spark strength no sparks, so callers that give only a scale and a colour draw the bare,
-    /// undistorted eye.
+    /// a spark strength no sparks, and without embers or an ember strength no embers, so callers that
+    /// give only a scale and a colour draw the bare, undistorted eye.
     public init(
         eyeScale: Float,
         colour: SIMD3<Float>,
@@ -116,7 +125,10 @@ public struct SceneState: Sendable, Equatable {
         rayShimmer: Float = 0,
         rayShimmerPhase: Float = 0,
         sparks: [Spark] = [],
-        sparkStrength: Float = 0
+        sparkStrength: Float = 0,
+        embers: [Spark] = [],
+        emberStrength: Float = 0,
+        emberColour: SIMD3<Float> = .zero
     ) {
         self.eyeScale = eyeScale
         self.colour = colour
@@ -141,12 +153,15 @@ public struct SceneState: Sendable, Equatable {
         self.rayShimmerPhase = rayShimmerPhase
         self.sparks = sparks
         self.sparkStrength = sparkStrength
+        self.embers = embers
+        self.emberStrength = emberStrength
+        self.emberColour = emberColour
     }
 
     /// The eye at rest, with the static soft glow of the rest pose, its rays at their minimum and
     /// without a shimmer, and no wobble, rings or bulge: the rest pose is undistorted. It has no sparks
-    /// either, since the rest pose has no particles; its spark strength is the one sparks are drawn at
-    /// when there are some.
+    /// or embers either, since the rest pose has no particles; its spark and ember strengths are the
+    /// ones they are drawn at when there are some.
     /// The colour is the artwork's #6644AA taken as Display P3 components, which is more vivid than
     /// the sRGB original; it is deliberately darker than the glow, so that the eye stands out as a
     /// wallpaper. The scale, the colours, the glow's strengths and lengths, the rays' strength, length

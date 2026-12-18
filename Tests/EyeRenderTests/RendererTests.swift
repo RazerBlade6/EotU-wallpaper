@@ -205,8 +205,8 @@ private func expectDisc(
 // MARK: - Uniforms
 
 @Test func uniformLayoutMatchesTheShader() throws {
-    #expect(MemoryLayout<SceneUniforms>.size == 192)
-    #expect(MemoryLayout<SceneUniforms>.stride == 192)
+    #expect(MemoryLayout<SceneUniforms>.size == 224)
+    #expect(MemoryLayout<SceneUniforms>.stride == 224)
     #expect(MemoryLayout<SceneUniforms>.alignment == 16)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.resolution) == 0)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.artCentre) == 8)
@@ -238,6 +238,11 @@ private func expectDisc(
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.sparkStrength) == 180)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.rayShimmer) == 184)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.rayShimmerPhase) == 188)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.emberColour) == 192)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.emberStrength) == 208)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.padding0) == 212)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.padding1) == 216)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.padding2) == 220)
 
     // Ask Metal for the shader's own layout of the struct.
     let device = try #require(MTLCreateSystemDefaultDevice())
@@ -263,7 +268,8 @@ private func expectDisc(
         "wobbleStrength": 72, "bulge": 76, "colour": 80, "glowColour": 96, "wobblePhases": 112,
         "ringRadii": 128, "ringStrengths": 144, "ringWidth": 160, "bulgeRadius": 164,
         "rayStrength": 168, "rayLength": 172, "rayOnset": 176, "sparkStrength": 180,
-        "rayShimmer": 184, "rayShimmerPhase": 188,
+        "rayShimmer": 184, "rayShimmerPhase": 188, "emberColour": 192, "emberStrength": 208,
+        "padding0": 212, "padding1": 216, "padding2": 220,
     ])
 }
 
@@ -2351,4 +2357,207 @@ private func ringWithAHole() -> (mask: AlphaMask, geometry: ArtGeometry) {
     }
     #expect(sized.sparkTargetSizeCount == 4)
     #expect(sized.rayTargetSizeCount == 4)
+}
+
+// MARK: - Embers
+
+@Test func uniformsCarryTheEmbers() {
+    let ember = Spark(head: SIMD2(0.3, 0.2), tail: SIMD2(0.3, 0.2), size: 0.01, brightness: 1)
+    var scene = SceneState(
+        eyeScale: 0.5, colour: SIMD3(0.2, 0.5, 0.9), embers: [ember], emberStrength: 2, emberColour: SIMD3(0.9, 0.2, 0.6)
+    )
+    func uniforms() -> SceneUniforms { SceneUniforms(scene: scene, geometry: geometry, width: 128, height: 96) }
+    #expect(uniforms().emberStrength == 2)
+    #expect(uniforms().emberColour == SIMD4(
+        SceneUniforms.decode(0.9), SceneUniforms.decode(0.2), SceneUniforms.decode(0.6), 1
+    ))
+    // Without embers the strength is carried as none.
+    scene.embers = []
+    #expect(uniforms().emberStrength == 0)
+    // A negative strength is none.
+    scene.embers = [ember]
+    scene.emberStrength = -1
+    #expect(uniforms().emberStrength == 0)
+    // The sparks' strength does not depend on the embers, nor the embers' on the sparks.
+    scene.emberStrength = 2
+    scene.sparkStrength = 1.5
+    #expect(uniforms().sparkStrength == 0)
+    #expect(uniforms().emberStrength == 2)
+}
+
+/// The embers of `EmberSystem(seed:)` after `steps` steps of 1/60 s, born on a ring of 24 points at
+/// 0.6 eye units at an eye scale of `eyeScale` and `emissionRate` a second.
+private func simulatedEmbers(seed: UInt64, steps: Int, eyeScale: Float, emissionRate: Float) -> [Spark] {
+    let ring = (0 ..< 24).map { index in
+        let angle = Float(index) * Float.pi / 12
+        return SIMD2<Float>(0.6 * cos(angle), 0.6 * sin(angle))
+    }
+    var system = EmberSystem(seed: seed)
+    for _ in 0 ..< steps {
+        system.advance(by: 1.0 / 60, eyeScale: eyeScale, emissionRate: emissionRate, sources: ring)
+    }
+    return system.sparks()
+}
+
+@MainActor
+@Test func withoutEmbersOrAnEmberStrengthThereAreNoEmbers() throws {
+    let renderer = try makeRenderer(mask: spokedMask(), geometry: spokedGlowGeometry)
+    let embers = simulatedEmbers(seed: 3, steps: 120, eyeScale: 1, emissionRate: 300)
+    #expect(!embers.isEmpty)
+    let cases: [(eyeScale: Float, width: Int, height: Int)] = [
+        (0.66, 80, 60), (0.9, 160, 120), (1.017, 240, 200), (1.8984, 300, 256),
+    ]
+    for (eyeScale, width, height) in cases {
+        // With the sparks and without.
+        let withoutSparks = spokedRayScene(eyeScale: eyeScale, rayStrength: 0.5, rayLength: 0.4, rayOnset: 0.02)
+        for plain in [sparkReferenceScene(eyeScale: eyeScale), withoutSparks] {
+            #expect(plain.embers.isEmpty && plain.emberStrength == 0)
+            let plainFrame = try render(renderer, scene: plain, width: width, height: height)
+            var noEmbers = plain
+            noEmbers.emberStrength = 1.5
+            noEmbers.emberColour = SIMD3(0.9, 0.2, 0.6)
+            let noEmbersFrame = try render(renderer, scene: noEmbers, width: width, height: height)
+            #expect(noEmbersFrame == plainFrame, "eye scale \(eyeScale)")
+            var noStrength = plain
+            noStrength.embers = embers
+            noStrength.emberColour = SIMD3(0.9, 0.2, 0.6)
+            noStrength.emberStrength = 0
+            let noStrengthFrame = try render(renderer, scene: noStrength, width: width, height: height)
+            #expect(noStrengthFrame == plainFrame, "eye scale \(eyeScale)")
+        }
+    }
+
+    // Without sparks the pass was never drawn, so nothing was made for it.
+    let bare = try makeRenderer(mask: spokedMask(), geometry: spokedGlowGeometry)
+    var scene = spokedRayScene(eyeScale: 0.9, rayStrength: 0.5, rayLength: 0.4, rayOnset: 0.02)
+    scene.emberStrength = 1.5
+    _ = try render(bare, scene: scene, width: 160, height: 120)
+    scene.embers = embers
+    scene.emberStrength = 0
+    _ = try render(bare, scene: scene, width: 160, height: 120)
+    #expect(bare.sparkTargetSizeCount == 0)
+    #expect(bare.sparkBufferCount == 0)
+}
+
+/// The scene of `sparkRenderer` with a glow colour of its own and no glow: only `sparks`, at a
+/// strength of 1, and `embers`, at a strength of `emberStrength` in `emberColour`.
+private func emberScene(
+    sparks: [Spark] = [],
+    embers: [Spark],
+    emberStrength: Float = 0.6,
+    emberColour: SIMD3<Float> = SIMD3(0.9, 0.2, 0.6)
+) -> SceneState {
+    SceneState(
+        eyeScale: 1, colour: SIMD3(0.2, 0.5, 0.9), glowColour: SIMD3(0.4, 0.8, 0.5),
+        sparks: sparks, sparkStrength: 1, embers: embers, emberStrength: emberStrength, emberColour: emberColour
+    )
+}
+
+@MainActor
+@Test func anEmberLightsItsPixelsInItsOwnColour() throws {
+    let renderer = try sparkRenderer()
+    // An ember at the centre of pixel (130, 79), 4 pixels in size, and a spark at that of pixel
+    // (60, 129), far apart.
+    let ember = Spark(head: SIMD2(0.305, 0.205), tail: SIMD2(0.305, 0.205), size: 0.04, brightness: 0.5)
+    let spark = Spark(head: SIMD2(-0.395, -0.295), tail: SIMD2(-0.395, -0.295), size: 0.04, brightness: 0.5)
+    let scene = emberScene(sparks: [spark], embers: [ember])
+    let frame = try render(renderer, scene: scene, width: 200, height: 200)
+
+    // The ember's light is its colour in linear light times its strength and its level, channel by
+    // channel, as a spark's level is.
+    let linearEmber = SIMD3(
+        Double(SceneUniforms.decode(0.9)), Double(SceneUniforms.decode(0.2)), Double(SceneUniforms.decode(0.6))
+    )
+    for (dx, dy) in [(0, 0), (2, 0), (0, 3), (3, 3)] {
+        let d = Double(dx * dx + dy * dy).squareRoot()
+        let level = 0.6 * sparkLevel(d, brightness: 0.5, sigma: 4)
+        let pixel = frame[130 + dx, 79 + dy]
+        let measured = SIMD3(
+            Double(SceneUniforms.decode(Float(pixel.red) / 1023)),
+            Double(SceneUniforms.decode(Float(pixel.green) / 1023)),
+            Double(SceneUniforms.decode(Float(pixel.blue) / 1023))
+        )
+        let expected = linearEmber * level
+        for channel in 0 ..< 3 {
+            #expect(
+                abs(measured[channel] - expected[channel]) <= 0.003,
+                "offset (\(dx), \(dy)), channel \(channel): \(measured[channel]) against \(expected[channel])"
+            )
+        }
+    }
+
+    // In the ember's colour, not the glow's; and the spark in the glow's: each pixel's red and green
+    // over its blue, in linear light, within 3% of its colour's.
+    func near(_ measured: Double, _ expected: Double) -> Bool { abs(measured / expected - 1) <= 0.03 }
+    let emberRatios = frame.linearRatios(x: 130, y: 79)
+    #expect(near(emberRatios.red, linearEmber.x / linearEmber.z), "\(emberRatios)")
+    #expect(near(emberRatios.green, linearEmber.y / linearEmber.z), "\(emberRatios)")
+    let glow = scene.glowColour
+    let glowBlue = Double(SceneUniforms.decode(glow.z))
+    let sparkRatios = frame.linearRatios(x: 60, y: 129)
+    #expect(near(sparkRatios.red, Double(SceneUniforms.decode(glow.x)) / glowBlue), "\(sparkRatios)")
+    #expect(near(sparkRatios.green, Double(SceneUniforms.decode(glow.y)) / glowBlue), "\(sparkRatios)")
+
+    // The spark is drawn as it is without the ember, and nothing else is lit.
+    let sparkOnly = try render(renderer, scene: emberScene(sparks: [spark], embers: []), width: 200, height: 200)
+    for y in 0 ..< 200 {
+        for x in 0 ..< 200 {
+            let fromEmber = SIMD2(Double(x) + 0.5 - 130.5, Double(y) + 0.5 - 79.5)
+            if (fromEmber * fromEmber).sum() > 13 * 13 {
+                #expect(frame.pixels[y * 200 + x] == sparkOnly.pixels[y * 200 + x], "(\(x), \(y))")
+            }
+        }
+    }
+}
+
+@MainActor
+@Test func theHoleIsNotLitByTheEmbers() throws {
+    // The field of `sparkRenderer` with the disc moved off the centre, and a hole of 20 source pixels
+    // about the centre; s = 1.
+    let mask = hardMask(width: 200, height: 200) { x, y in
+        let dx = Double(x) + 0.5 - 30
+        let dy = Double(y) + 0.5 - 30
+        return dx * dx + dy * dy <= 9
+    }
+    let geometry = ArtGeometry(
+        width: 200, height: 200, centre: SIMD2(100, 100), radius: 100, holeRadius: 20, rimRadius: 0
+    )
+    let renderer = try makeRenderer(mask: mask, geometry: geometry)
+    // A bright ember at the centre, 8 pixels in size, and one 50 pixels to the right.
+    let inHole = Spark(head: .zero, tail: .zero, size: 0.08, brightness: 1)
+    let outside = Spark(head: SIMD2(0.505, 0.005), tail: SIMD2(0.505, 0.005), size: 0.04, brightness: 1)
+    let scene = emberScene(embers: [inHole, outside], emberStrength: 3)
+    let frame = try render(renderer, scene: scene, width: 200, height: 200)
+
+    var checked = 0
+    var notBlack = 0
+    for y in 0 ..< 200 {
+        for x in 0 ..< 200 {
+            let dx = Double(x) + 0.5 - 100
+            let dy = Double(y) + 0.5 - 100
+            guard (dx * dx + dy * dy).squareRoot() <= 20 else { continue }
+            checked += 1
+            if !frame[x, y].isBlack { notBlack += 1 }
+        }
+    }
+    #expect(checked > 0)
+    #expect(notBlack == 0, "\(notBlack) of \(checked) pixels in the hole are not black")
+    #expect(frame[150, 99].red > 100)
+}
+
+@MainActor
+@Test func embersBeyondTheCapAreIgnored() throws {
+    let renderer = try sparkRenderer()
+    var generator = SeededGenerator(seed: 98)
+    let embers = (0 ..< 1500).map { _ in
+        let head = SIMD2(generator.nextUnit() * 1.8 - 0.9, generator.nextUnit() * 1.8 - 0.9)
+        return Spark(head: head, tail: head, size: 0.004, brightness: 0.5)
+    }
+    #expect(EmberSystem.hardCap == 1024)
+    let all = try render(renderer, scene: emberScene(embers: embers), width: 200, height: 200)
+    let capped = try render(renderer, scene: emberScene(embers: Array(embers.prefix(1024))), width: 200, height: 200)
+    #expect(all == capped)
+    // The cap's last embers are drawn: fewer than the cap is another frame.
+    let fewer = try render(renderer, scene: emberScene(embers: Array(embers.prefix(1000))), width: 200, height: 200)
+    #expect(fewer != capped)
 }
