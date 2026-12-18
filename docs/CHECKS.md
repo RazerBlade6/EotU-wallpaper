@@ -683,6 +683,23 @@ Not checked, and the user's to check
 - Cost: over a file of 182 s the classifier took about 1.1 s of processor time, about 0.6% of one core, whatever the window; this was measured on speech and counts processor time only.
 - Limits: four tracks, 100 s of instrumental sound and imprecise marks, so the percentages are rough. The 0.5 s window was used for one track only and is not compared. A centred lead instrument is told from a voice by the classifier alone.
 
+## M7.5.2 live check: the voice feature
+
+**Outcome: not yet checked with music in the app; tests, a throwaway run of the classifier over synthesised speech and the bundle only.** On 2026-12-18, at M7.5.2, on the development Mac (M5 Pro, macOS 27.3), on the `experiments` branch.
+
+- `swift build` was clean. `swift test`: all 1000 tests pass (426 in EyeCore, 80 in EyeRender and 494 in the app target), against 938 (386, 80 and 472) before the step. Existing tests changed in their expected counts and texts only: the tuning's stored-child and parameter counts (105 to 109 children, 104 to 108 values), the needs count (63 to 67), the JSON member count (114 to 119), the panel's row, checkbox and meter counts (104 to 108, 10 to 11 and 6 to 8), the features line's text, and the diagnostics report's example from 20 lines to 21. No tolerance changed.
+- `scripts/bundle.sh` built and signed the bundle, and the bundle's self-test passed.
+- A throwaway test, not kept, ran the app's real classifier and the extractor over a clip of synthesised speech (mono, 48 kHz, 182 s) as fast as it could be read. With the 1.0 s window the first answer came after 1.15 s of audio, the singing confidence had a median of 0.015 and a highest value of 0.16, the gate never opened and `voice` stayed at 0. With the 0.5 s window the first answer came after 0.64 s, the median was 0.12 and the highest value 0.26, the gate opened and `voice` reached 0.93. So the 0.5 s window reads speech much higher than the 1.0 s window does, and at the default levels it lets speech through at times; this agrees with the vocal trial, where the rap track played with a 0.5 s window idled near 0.10. The classifier's status stayed running throughout.
+- Cost: processor time for the classifier, the extractor and the test's own copying together was about 2.3 s for the 182 s, about 1.3% of one core.
+
+Not checked, and the user's to check
+
+- Whether `voice` follows real singing inside the app, with music playing: the Singing and Voice meters in the tuning panel should rise with the vocals and fall in the instrumental passages.
+- How the two classifier windows (0.5 s and 1.0 s, the "Classifier window" slider in the Voice group) compare on music: whether the analysis stays acceptable at 0.5 s, and whether the gate's levels need to move with it.
+- The panel on screen: the Voice group after Highs with its "Enabled" checkbox on by default and four rows, and eight meters at the top.
+- The switch: off, `voice` and `singing` read 0 and the classifier is not run (Copy Diagnostics then reads `Voice: off`); on, it runs again without the analysis relearning the level.
+- `--stats`: the features line ends with `singing` and `voice`, and Copy Diagnostics has the `Voice:` line after the audio lines.
+
 ## Carried forward from M2
 
 Things found or left open during M2, grouped by the step that closes them.
