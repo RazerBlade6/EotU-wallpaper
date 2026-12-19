@@ -110,6 +110,13 @@ Description: A music-reactive animated wallpaper for macOS that draws the Eye of
   - [ ] 5.4. Maze beams: single beams of light, each with a brighter head and a fading tail, that
         travel slowly along precomputed paths through the eye's maze and shoot out of its openings,
         without casting rays
+    - [ ] 5.4.1. Maze paths: the routes from the hole through the maze's channels to its openings
+          and on out, found from the artwork
+    - [ ] 5.4.2. Beam drawing: a beam drawn along a route, following the warp
+    - [ ] 5.4.3. Beam scheduling: the voice launches the beams: many at the start of a line (4 to 5
+          for a small jump in the voice, 12 to 15 for a large one) and 1 to 3 at a time while it is
+          sustained; how often they are launched and how fast they travel follow the voice's level;
+          their brightness is a tuning value that does not follow the music
 - [ ] 6. Extra features
 
 ## M8 — Hardening
