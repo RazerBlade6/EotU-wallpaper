@@ -734,6 +734,21 @@ Not checked
 - Anything on screen: there is nothing to see until M7.5.4.2.
 - `scripts/bundle.sh` was not run for this step.
 
+## M7.5.4.2 check: the beams' drawing
+
+**Outcome: the beams are drawn and checked by tests and by stills the assistant looked at; they are not yet checked on screen by the user.** On 2026-12-19, at M7.5.4.2, on the development Mac (M5 Pro, macOS 27.3), on the `experiments` branch.
+
+- `swift build` was clean. `swift test` passed all 1,088 tests (95 in EyeRender, 511 in the app target and 482 in EyeCore), against 1,047 before the step. Existing tests changed in their expected counts, layout and texts only: the tuning's stored-child and parameter counts (117 to 123 children and 116 to 122 values), the needs count (75 to 81), the JSON member count (128 to 135), the panel's row and checkbox counts (116 to 122 and 12 to 13), the uniform layout (304 to 320 bytes), the stats line's text, the rest pose's expected scene (it gains the beams' strength and colour) and the helper that undoes what the Director drives. No tolerance changed.
+- Four stills were written by the dump test (`EYE_RENDER_DUMP`: `beams-2s.png`, `beams-6s.png`, `beams-warped.png` and `beams-dense.png`) at 1800 x 1169, with the real Director, the default tuning, the real baked routes and silent features, and looked at by the assistant; the dense and the warped ones were also enlarged about the eye. The beams lie in the channels with a brighter head and a fading tail, leave by the openings and fade out between the spokes, and under the warp stay in their channels. At the default brightness of 2.5 they read as paler lavender dashes a little brighter than the eye's walls, fairly subtle rather than strongly neon. Whether that is enough is for the user to judge on screen.
+- `scripts/bundle.sh` built and signed the bundle from the step's commit, and its self-test passed (`...; 48 maze routes loaded)`).
+
+Not checked
+
+- The beams in motion.
+- The cost on the GPU, which was not measured: the design estimated one extra small pass and one more texture read per pixel, both skipped with no beams, well under the rays' cost. The tuning panel's frame-time line shows it.
+- Anything on screen, including the panel's Beams group after Colour band with its "Enabled" checkbox on by default and six rows, and the switch: Beams off, no beams, and those alive removed.
+- Whether the starting values (brightness 2.5 first) suit; the launch rate is a stand-in's, to be replaced at M7.5.4.3.
+
 ## Carried forward from M2
 
 Things found or left open during M2, grouped by the step that closes them.

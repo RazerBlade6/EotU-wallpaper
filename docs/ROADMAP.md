@@ -113,7 +113,9 @@ Description: A music-reactive animated wallpaper for macOS that draws the Eye of
     - [x] 5.4.1. Maze paths: the routes from the hole through the maze's channels to its openings
           and on out, found from the artwork and baked into a bundled file
           (built on `experiments`; nothing drawn yet)
-    - [ ] 5.4.2. Beam drawing: a beam drawn along a route, following the warp
+    - [x] 5.4.2. Beam drawing: a beam drawn along a route, following the warp
+          (built on `experiments`; launched by a stand-in at a steady rate until 5.4.3; not yet
+          checked on screen by the user)
     - [ ] 5.4.3. Beam scheduling: the voice launches the beams: many at the start of a line (4 to 5
           for a small jump in the voice, 12 to 15 for a large one) and 1 to 3 at a time while it is
           sustained; how often they are launched and how fast they travel follow the voice's level;
