@@ -6,14 +6,16 @@ import Metal
 enum SelfTest {
     /// Compiles the bundled shaders and builds the pipelines of all four passes, the composite
     /// pipeline for the drawable format and the light, ray and spark passes' own, then makes the
-    /// distance field texture from the stencil. Returns the process exit status:
-    /// 0 if every step succeeded, 1 if not.
+    /// distance field texture from the stencil and loads the baked routes through its maze. Returns
+    /// the process exit status: 0 if every step succeeded, 1 if not. A routes file that is missing
+    /// or does not decode is a failure, a fault in the build; how many routes it holds is not.
     ///
-    /// The source and stencil loaders are parameters so that tests can feed in failing or wrong
-    /// ones. Whatever the stencil loader returns is checked with `EyeStencil.validate`.
+    /// The source, stencil and routes loaders are parameters so that tests can feed in failing or
+    /// wrong ones. Whatever the stencil loader returns is checked with `EyeStencil.validate`.
     static func run(
         loadSource: () throws -> String = ShaderLibrary.loadSource,
-        loadStencil: () throws -> AlphaMask = EyeStencil.loadMask
+        loadStencil: () throws -> AlphaMask = EyeStencil.loadMask,
+        loadMazeRoutes: () throws -> [MazeRoute] = EyeStencil.loadMazeRoutes
     ) -> Int32 {
         do {
             guard let device = MTLCreateSystemDefaultDevice() else {
@@ -40,15 +42,16 @@ enum SelfTest {
             let textureStart = clock.now
             _ = try DistanceFieldTexture.make(from: stencil.field, device: device)
             let texture = textureStart.duration(to: clock.now)
+            // The routes the app loads at launch; the self-test does not search for them.
+            let routes = try loadMazeRoutes()
 
-            let decode = stencil.decode
-            let transform = stencil.transform
-            print(
-                "selftest: passed (shaders compiled in \(milliseconds(compiled)) ms; "
-                    + "distance field made in \(milliseconds(decode + transform + texture)) ms: "
-                    + "decode \(milliseconds(decode)), transform \(milliseconds(transform)), "
-                    + "texture \(milliseconds(texture)))"
-            )
+            print(passedLine(
+                compiled: compiled,
+                decode: stencil.decode,
+                transform: stencil.transform,
+                texture: texture,
+                routes: routes.count
+            ))
             return 0
         } catch {
             return fail(
@@ -57,9 +60,25 @@ enum SelfTest {
                     ?? (error as? AlphaMaskError)?.description
                     ?? (error as? EyeStencilError)?.description
                     ?? (error as? DistanceFieldTextureError)?.description
+                    ?? (error as? MazeRouteFileError)?.description
                     ?? error.localizedDescription
             )
         }
+    }
+
+    /// The line printed on success: how long each step took, and how many routes were loaded.
+    static func passedLine(
+        compiled: Duration,
+        decode: Duration,
+        transform: Duration,
+        texture: Duration,
+        routes: Int
+    ) -> String {
+        "selftest: passed (shaders compiled in \(milliseconds(compiled)) ms; "
+            + "distance field made in \(milliseconds(decode + transform + texture)) ms: "
+            + "decode \(milliseconds(decode)), transform \(milliseconds(transform)), "
+            + "texture \(milliseconds(texture)); "
+            + "\(routes) maze routes loaded)"
     }
 
     private static func milliseconds(_ duration: Duration) -> String {

@@ -69,3 +69,23 @@ private func stencilCoverage(width: Int) -> [UInt8] {
     }.joined(separator: "\n")
     #expect(SelfTest.run(loadSource: { source }) == 1)
 }
+
+@Test func selfTestsPassedLineHasTheAgreedShape() {
+    let line = SelfTest.passedLine(
+        compiled: .milliseconds(0.4),
+        decode: .milliseconds(9.9),
+        transform: .milliseconds(16.8),
+        texture: .milliseconds(1.3),
+        routes: 48
+    )
+    #expect(line == "selftest: passed (shaders compiled in 0.4 ms; distance field made in 28.0 ms: "
+        + "decode 9.9, transform 16.8, texture 1.3; 48 maze routes loaded)")
+}
+
+@Test func selfTestFailsWhenTheMazeRoutesAreMissing() {
+    #expect(SelfTest.run(loadMazeRoutes: { throw EyeStencilError.missingMazeRoutes }) == 1)
+}
+
+@Test func selfTestFailsWhenTheMazeRoutesDoNotDecode() {
+    #expect(SelfTest.run(loadMazeRoutes: { try MazeRouteFile.decode(Data("not a routes file".utf8)) }) == 1)
+}

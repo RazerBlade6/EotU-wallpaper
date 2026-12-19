@@ -5,6 +5,7 @@ enum EyeStencilError: Error, CustomStringConvertible {
     case missingResource
     case wrongSize(width: Int, height: Int)
     case blank
+    case missingMazeRoutes
 
     var description: String {
         switch self {
@@ -14,6 +15,8 @@ enum EyeStencilError: Error, CustomStringConvertible {
             "the stencil is \(width) x \(height) pixels, not \(EyeArt.width) x \(EyeArt.height)"
         case .blank:
             "the stencil is blank: it has no edge"
+        case .missingMazeRoutes:
+            "the bundled maze routes \(EyeStencil.mazeRoutesFileName) are missing"
         }
     }
 }
@@ -81,5 +84,26 @@ extension EyeStencil {
             decode: decodeStart.duration(to: transformStart),
             transform: transformStart.duration(to: end)
         )
+    }
+}
+
+extension EyeStencil {
+    static let mazeRoutesFileName = "maze-routes.bin"
+
+    /// The routes through the stencil's maze, baked ahead of time by `--bake-maze-routes` (see
+    /// `MazeBake`) and bundled with the app, or nil if they are missing from the resource bundle.
+    static var mazeRoutesURL: URL? {
+        Bundle.module.url(forResource: "maze-routes", withExtension: "bin", subdirectory: "Resources")
+    }
+
+    /// Loads and decodes the bundled routes through the maze, as `MazeRouteFile` reads them.
+    ///
+    /// The app never searches for the routes itself: they depend only on the stencil, so they are
+    /// worked out once, when the stencil changes, and shipped.
+    static func loadMazeRoutes() throws -> [MazeRoute] {
+        guard let url = mazeRoutesURL else {
+            throw EyeStencilError.missingMazeRoutes
+        }
+        return try MazeRouteFile.decode(Data(contentsOf: url))
     }
 }

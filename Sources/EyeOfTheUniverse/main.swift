@@ -6,6 +6,15 @@ if CommandLine.arguments.dropFirst().contains("--selftest") {
     exit(SelfTest.run())
 }
 
+// A developer command: bakes the routes through the stencil's maze into the file given after it.
+if let flag = CommandLine.arguments.dropFirst().firstIndex(of: MazeBake.flag) {
+    guard flag + 1 < CommandLine.arguments.count else {
+        FileHandle.standardError.write(Data("usage: \(MazeBake.flag) <path>\n".utf8))
+        exit(2)
+    }
+    exit(MazeBake.run(to: URL(filePath: CommandLine.arguments[flag + 1])))
+}
+
 let logger = AppLog(category: "app")
 
 // Taken before any NSApplication exists, and kept for the whole process.
