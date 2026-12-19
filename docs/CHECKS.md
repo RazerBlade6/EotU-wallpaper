@@ -700,6 +700,23 @@ Not checked, and the user's to check
 - The switch: off, `voice` and `singing` read 0 and the classifier is not run (Copy Diagnostics then reads `Voice: off`); on, it runs again without the analysis relearning the level.
 - `--stats`: the features line ends with `singing` and `voice`, and Copy Diagnostics has the `Voice:` line after the audio lines.
 
+## M7.5.3 live check: the colour band
+
+**Outcome: not yet checked on screen by the user; tests and four off-screen stills only.** On 2026-12-19, at M7.5.3, on the development Mac (M5 Pro, macOS 27.3), on the `experiments` branch.
+
+- `swift build` was clean. `swift test`: all 1,018 tests pass (440 in EyeCore, 84 in EyeRender and 494 in the app target), against 1,000 before the step. New are `DirectorColourBandTests` and, in the renderer's tests, one for the uniforms and three for the picture. Existing tests changed in their expected counts and layout only: the tuning's stored-child and parameter counts (109 to 117 children, 108 to 116 values), the needs count (67 to 75), the JSON member count (119 to 128), the panel's row and checkbox counts (108 to 116 and 11 to 12), and the uniform layout (224 to 304 bytes). No tolerance changed.
+- Four stills were rendered off screen at 1800 x 1169 from the real stencil, through a temporary test (removed, not committed), with scenes made by the real Director at the default tuning, and looked at by the assistant. With the highs dominant and no drama, one band at radius 0.48 was blue, colour (0.324, 0.334, 0.906), against the eye's (0.485, 0.260, 0.725). With the bass dominant, the band was on the magenta side, (0.765, 0.324, 0.906), against the eye's (0.380, 0.260, 0.725). At full drama the highs-dominant band was (0.324, 0.624, 0.906). With an interval of 1.2 s at full drama, three bands at radii 0.90, 0.48 and 0.06 were all (0.908, 0.324, 0.778). The bands were visible in all four and confined to the eye's shapes; the calm 30 degree band was visible but subtle, and the full-drama one plain.
+- What the stills showed about the shape: the eye's core ends at about 0.29 of the eye's radius (the rim radius, 270 of 930 source pixels), so at the default speed a band crosses the maze in under a second and spends the rest of its roughly 3.5 s as short dashes moving out along the spokes.
+- `scripts/bundle.sh` built and signed the bundle from the step's commit, and its self-test passed.
+
+Not checked, and the user's to check
+
+- The band in motion, and its timing against music.
+- Whether the trigger level (0.5) and the interval (3 s) suit real highs: they were chosen without any recording of the highs. The High meter in the tuning panel is the guide for the level, since the trigger reads the highs as the meter does.
+- Whether the dashes on the spokes read as a band; if not, Speed and Width are the sliders to try first.
+- The panel on screen: the Colour band group after Embers with its "Enabled" checkbox on by default and seven rows, and "Band hue at full drama" in the Drama ceilings group.
+- The switches: Colour band off, no bands; Highs off, no new bands (those travelling go on).
+
 ## Carried forward from M2
 
 Things found or left open during M2, grouped by the step that closes them.

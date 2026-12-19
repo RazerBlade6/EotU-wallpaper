@@ -102,7 +102,8 @@ Description: A music-reactive animated wallpaper for macOS that draws the Eye of
         classifier's confidence that it hears singing and from the centre of the voice band.
         It drives no effect yet; later effects may be joined to it
         (built on `experiments`; drives no effect yet; not yet checked with music by the user)
-  - [ ] 5.3. Colour band: a band of the opposite hue that ripples through the eye
+  - [x] 5.3. Colour band: soft rings of a contrasting hue that ripple outward through the eye
+        (built on `experiments`; launched by the highs, hue offset raised by the drama; not yet checked on screen by the user)
   - [ ] 5.4. Maze beams: single beams of light, each with a brighter head and a fading tail, that
         travel slowly along precomputed paths through the eye's maze and shoot out of its openings,
         without casting rays
