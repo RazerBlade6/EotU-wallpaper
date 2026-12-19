@@ -34,7 +34,15 @@ This runs the bare binary as a menu-bar app straight from the build folder. It k
 swift run EyeOfTheUniverse --selftest
 ```
 
-This compiles the bundled shaders, builds the composite pipeline, loads the bundled eye stencil, builds its distance field and the texture for it, and exits. On success it exits with status 0 and prints a `selftest: passed (...)` line, which gives the time taken by each part, for example `selftest: passed (shaders compiled in 0.3 ms; distance field made in 27.7 ms: decode 9.9, transform 16.6, texture 1.3)`. On failure it exits with status 1 and prints a `selftest: failed: ...` line on standard error. It works while the app is running and shows no menu-bar item.
+This compiles the bundled shaders, builds the composite pipeline, loads the bundled eye stencil, builds its distance field and the texture for it, loads the baked routes through the eye's maze, and exits. On success it exits with status 0 and prints a `selftest: passed (...)` line, which gives the time taken by each part, for example `selftest: passed (shaders compiled in 0.3 ms; distance field made in 27.7 ms: decode 9.9, transform 16.6, texture 1.3; 48 maze routes loaded)`. On failure it exits with status 1 and prints a `selftest: failed: ...` line on standard error. It works while the app is running and shows no menu-bar item.
+
+## Bake the maze routes
+
+```
+scripts/bake-maze-routes.sh
+```
+
+This builds a release build and runs it with `--bake-maze-routes <path>`, which finds the routes through the eye's maze and writes them to `Sources/EyeOfTheUniverse/Resources/maze-routes.bin`. The app loads that file at launch instead of searching for the routes. Run it when the stencil or the search (`MazePaths`) changes, and commit the file it writes. The flag can also be given to the binary directly with any path; it fails, and writes nothing, if the stencil has no route.
 
 ## Bundle and sign
 

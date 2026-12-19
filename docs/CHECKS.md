@@ -719,6 +719,21 @@ Not checked, and the user's to check
 - The panel on screen: the Colour band group after Embers with its "Enabled" checkbox on by default and seven rows, and "Band hue at full drama" in the Drama ceilings group.
 - The switches: Colour band off, no bands; Highs off, no new bands (those travelling go on).
 
+## M7.5.4.1 check: the maze paths
+
+**Outcome: the routes are found and baked, and checked by tests, by numbers and by a picture the assistant looked at; nothing is on screen yet, so there is nothing for the user to see.** On 2026-12-19, at M7.5.4.1, on the development Mac (M5 Pro, macOS 27.3), on the `experiments` branch.
+
+- `swift build` and `swift build -c release` were clean. `swift test` passed all 1,047 tests (84 in EyeRender, 507 in the app target and 456 in EyeCore), against 1,019 before the step. No existing test line changed; tests were only added.
+- On the real artwork there are 48 routes, 28 first and 20 second. `scripts/bake-maze-routes.sh` printed `48 maze routes (28 first, 20 second) ... 181620 bytes; search took 30.5 ms`. The implementer's runs took 28.8 to 33.8 ms; in a debug build the search took about 290 to 540 ms. Re-baking after the commit left the file byte-identical, and the test that recomputes the routes in the debug test build finds them exactly equal to the file baked by the release build.
+- The picture written by the dump test (`EYE_RENDER_DUMP`, `maze-routes.png`) was looked at by the assistant: the routes run down the middle of the channels, smoothly, and their exit legs run straight out between the spokes.
+- `--selftest` prints `...; 48 maze routes loaded)` and does not run the search.
+- Baking saves about 30 ms a launch. The design had estimated 0.3 to 0.5 s of one background core, from the unoptimised prototype; the built search stops the second searches early, runs them in parallel and confines its arrays to the square round the rim circle.
+
+Not checked
+
+- Anything on screen: there is nothing to see until M7.5.4.2.
+- `scripts/bundle.sh` was not run for this step.
+
 ## Carried forward from M2
 
 Things found or left open during M2, grouped by the step that closes them.
