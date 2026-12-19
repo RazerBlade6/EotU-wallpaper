@@ -12,9 +12,10 @@ import Synchronization
 /// 112, `ringRadii` at 128 and `ringStrengths` at 144 (`SIMD4<Float>`, like `float4`, is 16-byte
 /// aligned), then `ringWidth` at 160, `bulgeRadius` at 164, `rayStrength` at 168, `rayLength` at 172,
 /// `rayOnset` at 176, `sparkStrength` at 180, `rayShimmer` at 184 and `rayShimmerPhase` at 188, then
-/// `emberColour` at 192, `emberStrength` at 208 and the three unused values `padding0` to `padding2`
-/// at 212, 216 and 220, 224 bytes in all, a multiple of the alignment, so neither Swift nor Metal pads
-/// the struct.
+/// `emberColour` at 192, `emberStrength` at 208, `colourBandWidth` at 212 and the two unused values
+/// `padding0` and `padding1` at 216 and 220, then `colourBand0` to `colourBand3` at 224, 240, 256 and
+/// 272 and `colourBandRadii` at 288, 304 bytes in all, a multiple of the alignment, so neither Swift
+/// nor Metal pads the struct.
 public struct SceneUniforms: Equatable, Sendable {
     /// The drawable's size in pixels.
     public var resolution: SIMD2<Float>
@@ -97,11 +98,23 @@ public struct SceneUniforms: Equatable, Sendable {
     /// The embers' brightness, as a multiple of their colour, for an ember of brightness 1; never
     /// negative, and 0 is no embers, as it is whenever the scene has none.
     public var emberStrength: Float
-    /// Unused, and 0: they fill the struct to a multiple of its alignment, so that its size is its
-    /// stride in Swift as in Metal.
+    /// The colour bands' width, in source pixels, the unit the eye's radius is measured in: a band's
+    /// share of the eye's colour falls to 1/e this far either side of its radius; never below 1e-6
+    /// eye radii.
+    public var colourBandWidth: Float
+    /// Unused, and 0: they keep the colour bands' colours on a 16-byte boundary.
     public var padding0: Float = 0
     public var padding1: Float = 0
-    public var padding2: Float = 0
+    /// The four colour bands, in the order they are applied: red, green and blue in linear light, and
+    /// in the fourth value how fully the band's colour replaces the eye's at its radius, between 0 and
+    /// 1, with 0 no band.
+    public var colourBand0: SIMD4<Float>
+    public var colourBand1: SIMD4<Float>
+    public var colourBand2: SIMD4<Float>
+    public var colourBand3: SIMD4<Float>
+    /// The four colour bands' distances from the eye's centre, in source pixels, in the order of
+    /// `colourBand0` to `colourBand3`.
+    public var colourBandRadii: SIMD4<Float>
 
     public init(
         resolution: SIMD2<Float>,
@@ -135,7 +148,10 @@ public struct SceneUniforms: Equatable, Sendable {
         rayShimmer: Float = 0,
         rayShimmerPhase: Float = 0,
         emberColour: SIMD4<Float> = SIMD4(0, 0, 0, 1),
-        emberStrength: Float = 0
+        emberStrength: Float = 0,
+        colourBands: [SIMD4<Float>] = [],
+        colourBandRadii: SIMD4<Float> = .zero,
+        colourBandWidth: Float
     ) {
         self.resolution = resolution
         self.artCentre = artCentre
@@ -169,6 +185,14 @@ public struct SceneUniforms: Equatable, Sendable {
         self.rayShimmerPhase = rayShimmerPhase
         self.emberColour = emberColour
         self.emberStrength = emberStrength
+        // Up to four bands, the rest ignored and the slots beyond those given left without a band.
+        func band(_ index: Int) -> SIMD4<Float> { index < colourBands.count ? colourBands[index] : .zero }
+        colourBand0 = band(0)
+        colourBand1 = band(1)
+        colourBand2 = band(2)
+        colourBand3 = band(3)
+        self.colourBandRadii = colourBandRadii
+        self.colourBandWidth = colourBandWidth
     }
 
     /// The uniforms for drawing `scene` from a field laid out as `geometry`, on a target of `width` x
@@ -196,7 +220,11 @@ public struct SceneUniforms: Equatable, Sendable {
     /// its phase is carried unchanged. The sparks' strength is no less than 0, and 0 when the scene
     /// has no sparks, so that a strength alone never asks for a spark pass with nothing to draw. The
     /// embers' strength is the same: no less than 0, and 0 when the scene has no embers. Their colour
-    /// is carried in linear light, like the others.
+    /// is carried in linear light, like the others. The first four colour bands are carried and the
+    /// rest ignored: each band's colour in linear light, with its strength held between 0 and 1 beside
+    /// it, and its radius in source pixels, the eye radii it is given in times the geometry's radius,
+    /// as the shader measures the distance from the eye's centre. The bands' width is carried in source
+    /// pixels likewise, from no less than 1e-6 eye radii, so the shader never divides by zero.
     public init(scene: SceneState, geometry: ArtGeometry, width: Int, height: Int, ditherStep: Float = 0) {
         let pixelsPerUnit = 0.5 * Float(min(width, height))
         let unitsPerSourcePixel = scene.eyeScale / geometry.radius
@@ -204,6 +232,11 @@ public struct SceneUniforms: Equatable, Sendable {
         let ringWidth = max(scene.ringWidth, 1e-6)
         func linear(_ colour: SIMD3<Float>) -> SIMD4<Float> {
             SIMD4(Self.decode(colour.x), Self.decode(colour.y), Self.decode(colour.z), 1)
+        }
+        let bands = scene.colourBands.prefix(4)
+        var bandRadii = SIMD4<Float>.zero
+        for (index, band) in bands.enumerated() {
+            bandRadii[index] = band.radius * geometry.radius
         }
         self.init(
             resolution: SIMD2(Float(width), Float(height)),
@@ -239,7 +272,14 @@ public struct SceneUniforms: Equatable, Sendable {
             rayShimmer: min(max(scene.rayShimmer, 0), 1),
             rayShimmerPhase: scene.rayShimmerPhase,
             emberColour: linear(scene.emberColour),
-            emberStrength: scene.embers.isEmpty ? 0 : max(scene.emberStrength, 0)
+            emberStrength: scene.embers.isEmpty ? 0 : max(scene.emberStrength, 0),
+            colourBands: bands.map { band in
+                var colour = linear(band.colour)
+                colour.w = min(max(band.strength, 0), 1)
+                return colour
+            },
+            colourBandRadii: bandRadii,
+            colourBandWidth: max(scene.colourBandWidth, 1e-6) * geometry.radius
         )
     }
 

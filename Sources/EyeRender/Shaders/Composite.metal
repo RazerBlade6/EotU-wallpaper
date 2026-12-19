@@ -1,8 +1,8 @@
 // The composite pass: the eye, its glow, its rays, the sparks and the embers drawn into the drawable.
 // Joined last, after the files whose uniforms and helpers it uses.
 
-// Black, plus the glow, the rays and the sparks, plus the eye in one colour, its edge anti-aliased from
-// the distance field.
+// Black, plus the glow, the rays and the sparks, plus the eye in one colour, crossed by the colour
+// bands, its edge anti-aliased from the distance field.
 //
 // In linear light the eye is drawn over the glow, the rays and the sparks: colour * coverage +
 // (1 - coverage) * glowColour * (G + rays + sparks), with G the glow's level, so the eye's own colour
@@ -27,6 +27,13 @@
 // the hole as the sparks are, added before the shoulder, so they go through the same path as the rest
 // of the light. Without embers the channel is not read, and the pixel is what it was before there were
 // embers.
+//
+// The colour bands change the eye's own colour and nothing else: the glow, the rays, the sparks and the
+// embers keep theirs. Each band with a strength is mixed into the eye's colour in linear light, in slot
+// order, by its strength times exp(-x * x), x being the distance from the eye's centre less the band's
+// radius, over the bands' width. The distance is taken where the eye is read, so the bands bend with
+// the warp. Without a band with a strength, or where the eye does not cover the pixel, the eye's colour
+// is the scene's, and the pixel is what it was before there were colour bands.
 //
 // The result passes through the soft shoulder, is encoded once, and is dithered by up to half a code
 // value either way (PLAN 4.12, "Banding"): the same offset in all three channels, so the dither adds
@@ -55,7 +62,19 @@ fragment float4 composite_fragment(FullscreenVertexOut in [[stage_in]],
         float summed = sparks.read(uint2(pixel)).r;
         light += uniforms.sparkStrength * summed * hole_mask(eye_radius(p, uniforms), uniforms);
     }
-    float3 rgb = uniforms.colour.rgb * coverage + (1.0 - coverage) * uniforms.glowColour.rgb * light;
+    float3 eye = uniforms.colour.rgb;
+    float4 bands[4] = {uniforms.colourBand0, uniforms.colourBand1, uniforms.colourBand2, uniforms.colourBand3};
+    bool anyBand = bands[0].a > 0.0 || bands[1].a > 0.0 || bands[2].a > 0.0 || bands[3].a > 0.0;
+    if (anyBand && coverage > 0.0) {
+        float r = eye_radius(p, uniforms);
+        for (uint i = 0; i < 4; i++) {
+            if (bands[i].a > 0.0) {
+                float x = (r - uniforms.colourBandRadii[i]) / uniforms.colourBandWidth;
+                eye = mix(eye, bands[i].rgb, bands[i].a * exp(-x * x));
+            }
+        }
+    }
+    float3 rgb = eye * coverage + (1.0 - coverage) * uniforms.glowColour.rgb * light;
     if (uniforms.emberStrength > 0.0) {
         float embers = sparks.read(uint2(pixel)).g * hole_mask(eye_radius(p, uniforms), uniforms);
         rgb += (1.0 - coverage) * uniforms.emberColour.rgb * (uniforms.emberStrength * embers);

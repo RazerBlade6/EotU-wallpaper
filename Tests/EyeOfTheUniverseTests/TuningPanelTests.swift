@@ -157,7 +157,7 @@ private func parameter(_ key: String) throws -> TuningParameter {
     defer { harness.cleanUp() }
     let rows = harness.panel.rows
     #expect(rows.count == Tuning.parameters.count)
-    #expect(rows.count == 108)
+    #expect(rows.count == 116)
     for (row, parameter) in zip(rows, Tuning.parameters) {
         #expect(row.parameter.key == parameter.key)
         #expect(row.slider.minValue == parameter.range.lowerBound)
@@ -603,7 +603,7 @@ private func isBold(_ checkbox: NSButton) -> Bool {
     let harness = try PanelHarness()
     defer { harness.cleanUp() }
     let panel: TuningPanelController = harness.panel
-    #expect(panel.effectCheckboxes.count == 11)
+    #expect(panel.effectCheckboxes.count == 12)
     #expect(panel.checkboxEffects == Effect.allCases)
     #expect(panel.effectCheckboxes.allSatisfy { $0.title == "Enabled" })
     #expect(panel.effectCheckboxes.allSatisfy { $0.state == .on })
@@ -659,7 +659,7 @@ private func isBold(_ checkbox: NSButton) -> Bool {
     defer { harness.cleanUp() }
     let panel: TuningPanelController = harness.panel
     let rays = panel.effectCheckboxes[1]
-    let colour = panel.effectCheckboxes[10]
+    let colour = panel.effectCheckboxes[11]
     #expect(rays.state == .off)
     #expect(isBold(rays))
     // The tuning file is read relative to the baked values, so the colour is on, unlike the default.

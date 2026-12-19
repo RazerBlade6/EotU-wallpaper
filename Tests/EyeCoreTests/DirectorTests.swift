@@ -55,13 +55,15 @@ private func withEmbersUndone(_ scene: SceneState, rest: SceneState) -> SceneSta
 }
 
 /// `scene` with every field the Director drives put back to those of `rest`: the ones the loudness,
-/// the highs and the mids drive, and the bulge, the eye's size, the rings and the two colours.
+/// the highs and the mids drive, and the bulge, the eye's size, the rings, the colour bands and the two
+/// colours.
 private func withEverythingDrivenUndone(_ scene: SceneState, rest: SceneState) -> SceneState {
     var scene = withEmbersUndone(withLoudnessAndHighsUndone(scene, rest: rest), rest: rest)
     scene.bulge = rest.bulge
     scene.eyeScale = rest.eyeScale
     scene.ringRadii = rest.ringRadii
     scene.ringStrengths = rest.ringStrengths
+    scene.colourBands = rest.colourBands
     scene.colour = rest.colour
     scene.glowColour = rest.glowColour
     return scene

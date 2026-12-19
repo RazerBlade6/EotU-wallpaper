@@ -124,6 +124,26 @@ public struct Tuning: Sendable, Equatable {
     /// its light has fallen to 1/e.
     public var emberSize: Double = 0.002
 
+    // MARK: Colour band
+
+    /// How far a colour band's hue is turned from the eye's, in degrees, before the drama's ceiling on
+    /// it, away from the side the eye's own hue has moved to.
+    public var colourBandHue: Double = 30
+    /// What a colour band's brightness is, as a multiple of the eye's. The brightness is held to 1.
+    public var colourBandBrightness: Double = 1.25
+    /// How fully a colour band's colour replaces the eye's at its radius, from 0, not at all, to 1,
+    /// wholly.
+    public var colourBandStrength: Double = 1
+    /// The colour bands' width, in eye radii: a band's share of the eye's colour falls to 1/e this far
+    /// either side of its radius.
+    public var colourBandWidth: Double = 0.08
+    /// How fast a colour band travels outward, in eye radii a second.
+    public var colourBandSpeed: Double = 0.35
+    /// The highs, from 0 to 1, at or above which a colour band is launched.
+    public var colourBandTrigger: Double = 0.5
+    /// The shortest time between the launches of two colour bands, in seconds.
+    public var colourBandInterval: Double = 3
+
     // MARK: Warp
 
     /// The shockwave rings' width, in scene units: a ring's push falls to 1/e this far either side of
@@ -227,6 +247,9 @@ public struct Tuning: Sendable, Equatable {
     public var dramaWarp: Double = 2.5
     /// What the breath gain and the ray length gain are multiplied by at full drama. 1 is no change.
     public var dramaExpansion: Double = 2
+    /// What a colour band's hue offset is multiplied by at full drama. 1 is no change. The offset is
+    /// held to 180 degrees.
+    public var dramaBand: Double = 2
 
     // MARK: Colour
 
@@ -374,9 +397,10 @@ public struct Tuning: Sendable, Equatable {
     // MARK: Derived values
 
     /// The rest pose for this tuning: the eye at its rest size and colour, with the static soft glow
-    /// and the rays at their minimum, and no wobble, rings, bulge, sparks or embers. The embers'
-    /// strength is the one they are drawn at when there are some, and their colour the eye's with its
-    /// brightness multiplied by the embers' shade.
+    /// and the rays at their minimum, and no wobble, rings, bulge, sparks, embers or colour bands. The
+    /// embers' strength is the one they are drawn at when there are some, and their colour the eye's
+    /// with its brightness multiplied by the embers' shade; the colour bands' width is likewise the one
+    /// they are drawn at.
     public var restScene: SceneState {
         let tuning = clamped()
         let emberColour = SIMD3(tuning.eyeRed, tuning.eyeGreen, tuning.eyeBlue).shifted(
@@ -399,7 +423,8 @@ public struct Tuning: Sendable, Equatable {
             rayOnset: Float(tuning.rayOnset),
             sparkStrength: Float(tuning.sparkStrength),
             emberStrength: Float(tuning.emberStrength),
-            emberColour: SIMD3(Float(emberColour.x), Float(emberColour.y), Float(emberColour.z))
+            emberColour: SIMD3(Float(emberColour.x), Float(emberColour.y), Float(emberColour.z)),
+            colourBandWidth: Float(tuning.colourBandWidth)
         )
     }
 

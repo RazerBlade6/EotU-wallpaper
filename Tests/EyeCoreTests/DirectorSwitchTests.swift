@@ -163,6 +163,7 @@ private func leaves<T: Equatable>(_ values: [T], _ rest: T) -> Bool {
     var calm = Tuning.defaults
     calm.dramaWarp = 1
     calm.dramaExpansion = 1
+    calm.dramaBand = 1
     var withoutCeilings = Director(tuning: tuning(off: [.ceilings]))
     var withCalmCeilings = Director(tuning: calm)
     var withCeilings = Director()

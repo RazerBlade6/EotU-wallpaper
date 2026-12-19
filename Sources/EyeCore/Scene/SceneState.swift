@@ -93,6 +93,13 @@ public struct SceneState: Sendable, Equatable {
     /// The embers' colour, in Display P3 and gamma-encoded like `colour`. The embers are light in a
     /// colour of their own, the eye's a shade darker, rather than in the glow's.
     public var emberColour: SIMD3<Float>
+    /// The colour bands to draw, as `Director` makes them: soft rings of another colour travelling
+    /// outward through the eye. The renderer draws no more than four and ignores the rest, and it
+    /// applies them in this order, each over those before it.
+    public var colourBands: [ColourBand]
+    /// The colour bands' width, shared by all of them, in eye radii: a band's share of the eye's colour
+    /// falls to 1/e this far either side of its radius.
+    public var colourBandWidth: Float
 
     /// The glow's colour at rest: the reference shade, sRGB #9C92FF, converted to Display P3. It is
     /// lighter than the eye's own colour, so the eye stands out against its glow as a wallpaper.
@@ -100,8 +107,9 @@ public struct SceneState: Sendable, Equatable {
 
     /// Without a halo or haze strength there is no glow, without a wobble, ring strength or bulge no
     /// warp, without a ray strength no rays, without a shimmer depth no shimmer, and without sparks or
-    /// a spark strength no sparks, and without embers or an ember strength no embers, so callers that
-    /// give only a scale and a colour draw the bare, undistorted eye.
+    /// a spark strength no sparks, and without embers or an ember strength no embers, and without
+    /// colour bands the eye is in its one colour, so callers that give only a scale and a colour draw
+    /// the bare, undistorted eye.
     public init(
         eyeScale: Float,
         colour: SIMD3<Float>,
@@ -128,7 +136,9 @@ public struct SceneState: Sendable, Equatable {
         sparkStrength: Float = 0,
         embers: [Spark] = [],
         emberStrength: Float = 0,
-        emberColour: SIMD3<Float> = .zero
+        emberColour: SIMD3<Float> = .zero,
+        colourBands: [ColourBand] = [],
+        colourBandWidth: Float = 0.08
     ) {
         self.eyeScale = eyeScale
         self.colour = colour
@@ -156,16 +166,19 @@ public struct SceneState: Sendable, Equatable {
         self.embers = embers
         self.emberStrength = emberStrength
         self.emberColour = emberColour
+        self.colourBands = colourBands
+        self.colourBandWidth = colourBandWidth
     }
 
     /// The eye at rest, with the static soft glow of the rest pose, its rays at their minimum and
     /// without a shimmer, and no wobble, rings or bulge: the rest pose is undistorted. It has no sparks
     /// or embers either, since the rest pose has no particles; its spark and ember strengths are the
-    /// ones they are drawn at when there are some.
+    /// ones they are drawn at when there are some. It has no colour bands, and their width is the one
+    /// they are drawn at when there are some.
     /// The colour is the artwork's #6644AA taken as Display P3 components, which is more vivid than
     /// the sRGB original; it is deliberately darker than the glow, so that the eye stands out as a
     /// wallpaper. The scale, the colours, the glow's strengths and lengths, the rays' strength, length
-    /// and onset, and the sparks' strength are tuning values: this is the rest pose of
-    /// `Tuning.defaults`, whose values are baked in there and tuned by the user at M7.3.
+    /// and onset, the sparks' strength and the colour bands' width are tuning values: this is the rest
+    /// pose of `Tuning.defaults`, whose values are baked in there and tuned by the user at M7.3.
     public static let rest = Tuning.defaults.restScene
 }

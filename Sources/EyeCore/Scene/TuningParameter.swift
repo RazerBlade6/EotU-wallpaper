@@ -6,9 +6,10 @@
 /// rest pose.
 ///
 /// The Voice switch drives nothing in the scene yet: off, the voice reads 0 and the sound
-/// classifier is not run.
+/// classifier is not run. The Colour band switch is the colour bands' own; they are launched by the
+/// highs, so the Highs switch must be on too for a band to be launched.
 public enum Effect: String, CaseIterable, Sendable {
-    case glow, rays, sparks, embers, warp, loudness, pulse, highs, voice, ceilings, colour
+    case glow, rays, sparks, embers, colourBand, warp, loudness, pulse, highs, voice, ceilings, colour
 
     /// The switch's key in the saved JSON, the raw value followed by `On`, such as `glowOn`. It must
     /// stay the same from one version to the next.
@@ -17,8 +18,8 @@ public enum Effect: String, CaseIterable, Sendable {
 
 /// The groups the tuning panel shows the parameters in, in the order it shows them.
 public enum TuningGroup: String, Sendable, CaseIterable {
-    case eye, glow, rays, sparks, embers, warp, loudness, pulse, highs, voice, ceilings, colour, rest, bands,
-        normalisation, beats, drama
+    case eye, glow, rays, sparks, embers, colourBand, warp, loudness, pulse, highs, voice, ceilings, colour, rest,
+        bands, normalisation, beats, drama
 
     /// The effect whose switch the tuning panel shows under the group's heading: the effect of the
     /// same name, or `nil` for a group that has none.
@@ -28,6 +29,7 @@ public enum TuningGroup: String, Sendable, CaseIterable {
         case .rays: .rays
         case .sparks: .sparks
         case .embers: .embers
+        case .colourBand: .colourBand
         case .warp: .warp
         case .loudness: .loudness
         case .pulse: .pulse
@@ -47,6 +49,7 @@ public enum TuningGroup: String, Sendable, CaseIterable {
         case .rays: "Rays"
         case .sparks: "Sparks"
         case .embers: "Embers"
+        case .colourBand: "Colour band"
         case .warp: "Warp"
         case .loudness: "Loudness"
         case .pulse: "Pulse"
@@ -165,6 +168,15 @@ extension Tuning {
         TuningParameter("emberLifetime", "Lifetime", unit: "s", .embers, 1 ... 15, \.emberLifetime, needs: [.embers]),
         TuningParameter("emberSize", "Size", .embers, 0.0005 ... 0.01, \.emberSize, needs: [.embers]),
 
+        // Colour band
+        TuningParameter("colourBandHue", "Hue offset", unit: "°", .colourBand, 0 ... 180, \.colourBandHue, needs: [.colourBand]),
+        TuningParameter("colourBandBrightness", "Brightness", .colourBand, 0.5 ... 2, \.colourBandBrightness, needs: [.colourBand]),
+        TuningParameter("colourBandStrength", "Strength", .colourBand, 0 ... 1, \.colourBandStrength, needs: [.colourBand]),
+        TuningParameter("colourBandWidth", "Width", .colourBand, 0.02 ... 0.5, \.colourBandWidth, needs: [.colourBand]),
+        TuningParameter("colourBandSpeed", "Speed", .colourBand, 0.05 ... 2, \.colourBandSpeed, needs: [.colourBand]),
+        TuningParameter("colourBandTrigger", "Trigger level", .colourBand, 0.05 ... 0.95, \.colourBandTrigger, needs: [.colourBand, .highs]),
+        TuningParameter("colourBandInterval", "Interval", unit: "s", .colourBand, 0.5 ... 20, \.colourBandInterval, needs: [.colourBand, .highs]),
+
         // Warp
         TuningParameter("ringWidth", "Ring width", .warp, 0.02 ... 0.25, \.ringWidth, needs: [.warp, .pulse]),
         TuningParameter("bulgeRadius", "Bulge radius", .warp, 0.05 ... 0.8, \.bulgeRadius, needs: [.warp, .pulse]),
@@ -212,6 +224,7 @@ extension Tuning {
         // Drama ceilings
         TuningParameter("dramaWarp", "Warp at full drama", .ceilings, 1 ... 4, \.dramaWarp, needs: [.ceilings, .warp]),
         TuningParameter("dramaExpansion", "Expansion at full drama", .ceilings, 1 ... 4, \.dramaExpansion, needs: [.ceilings]),
+        TuningParameter("dramaBand", "Band hue at full drama", .ceilings, 1 ... 4, \.dramaBand, needs: [.ceilings, .colourBand]),
 
         // Colour
         TuningParameter("hueRange", "Hue range", unit: "°", .colour, 0 ... 30, \.hueRange, needs: [.colour]),

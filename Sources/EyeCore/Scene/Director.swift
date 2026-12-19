@@ -18,6 +18,17 @@ import Foundation
 /// shimmer, whose speed follows the flow. In silence there is a slow trickle of sparks and a faint
 /// shimmer.
 ///
+/// The highs also launch the colour bands: soft rings of another colour that start at the eye's
+/// centre, travel outward through its solid shapes at the band speed and are removed once they have
+/// left the spokes' tips by three widths. A band is launched when the highs, as read and not raised
+/// to the high curve, reach the trigger level, at least the interval after the last launch. There are
+/// four band slots, and while all are taken a launch is dropped and the interval is not begun again,
+/// so the next band is launched as soon as a slot frees and the highs allow. A band's colour is the
+/// eye's colour of the frame, with its brightness multiplied by the band's brightness and its hue
+/// turned by the hue offset, to the side away from the eye's own hue shift at the band's launch: the
+/// side is fixed for the band's life, while its colour follows the eye's and the drama's. In silence
+/// no band is launched, and those travelling leave the eye.
+///
 /// The mids drive the embers: their emission and their brightness, through the mids raised to the
 /// mid curve. The embers are born on the points of `emberSources`, scaled by the eye's size, and
 /// their colour is the eye's colour of the frame, a shade darker. Nothing else drives them: not the
@@ -25,29 +36,33 @@ import Foundation
 /// there is a slow trickle of embers.
 ///
 /// The gains are the calm ceilings: what full loudness, full bass or a full-strength beat adds when
-/// the music is not dramatic. Drama raises two ceilings, from calm at no drama to full at full drama:
-/// one on the warp, which multiplies the wobble gain, the bulge gain and a ring's strength, and one
-/// on the expansion, which multiplies the breath gain and the ray length gain. It raises nothing
-/// else.
+/// the music is not dramatic. Drama raises three ceilings, from calm at no drama to full at full
+/// drama: one on the warp, which multiplies the wobble gain, the bulge gain and a ring's strength; one
+/// on the expansion, which multiplies the breath gain and the ray length gain; and one on the band,
+/// which multiplies the colour bands' hue offset, held to 180 degrees. It raises nothing else.
 ///
 /// The colours stay within the violet family. The hue of the eye and of the glow turns together, by
 /// at most the hue range either side, with the smoothed balance of the highs against the bass, the
 /// tone: towards blue for bass and towards magenta for highs. The eye's brightness and saturation
 /// follow the swell, so that the eye itself does not flicker with each hit. A flash pales the glow's
 /// colour, and with it the rays' and the sparks', towards lavender and never to white. In silence
-/// both colours are the tuning's.
+/// both colours are the tuning's. Only the colour bands leave the family, by their hue offset, and
+/// only for as long as they cross the eye.
 ///
 /// Each effect has a switch in the tuning. A switch that is off stops its effect animating, moving
 /// or reacting to the audio, so that it holds the look it has in the rest pose; it takes effect at the
 /// next update, with no ease. Off, the loudness gives no loudness and no swell, so the flow is the
-/// idle flow; the pulse gives no thump, breath, flash, rings or bursts; the highs give no sparkle;
-/// and the drama ceilings stay at 1. The glow keeps the rest pose's strengths, the rays its length
-/// with no shimmer, the sparks none at all (none are emitted, those alive are removed and the
-/// emission rate is 0), the embers likewise, the warp no wobble, bulge or rings, and the colour both of the rest pose's
-/// colours, with the tone held at 0. A value moves only when every switch it needs is on, so with
-/// every switch off the scene is the rest pose, whatever the audio. The tone reads the bass and the
-/// highs as they are, so only the colour's switch holds it. The phases may go on turning while their
-/// effects are off, unseen. Resting and waking are the same whatever the switches.
+/// idle flow; the pulse gives no thump, breath, flash, rings or bursts; the highs give no sparkle and
+/// launch no colour bands, though the bands already travelling go on; and the drama ceilings stay at
+/// 1. The glow keeps the rest pose's strengths, the rays its length with no shimmer, the sparks none
+/// at all (none are emitted, those alive are removed and the emission rate is 0), the embers
+/// likewise, the colour bands none (those travelling are removed and the interval counts as passed),
+/// the warp no wobble, bulge or rings, and the colour both of the rest pose's colours, with the tone
+/// held at 0, so that a colour band's side is the one for no hue shift. A value moves only when
+/// every switch it needs is on, so with every switch off the scene is the rest pose, whatever the
+/// audio. The tone reads the bass and the highs as they are, so only the colour's switch holds it.
+/// The phases may go on turning while their effects are off, unseen. Resting and waking are the same
+/// whatever the switches.
 ///
 /// The wobble's and the shimmer's speeds are integrated through `Phase`, so a change of loudness
 /// changes how fast they move without making them jump.
@@ -61,11 +76,11 @@ import Foundation
 /// rest pose over `Tuning.restEaseOut` seconds; while it is false it eases back to the live values
 /// over `Tuning.restEaseIn`. `wake` says how far the scene is from the rest pose, 0 at rest and 1
 /// live, and `isAtRest` is true when it is 0. At rest the scene is exactly the tuning's rest pose,
-/// with no wobble, shimmer, sparks or embers, and the swell, the breath, the flash, the rings, the
-/// sparks and the embers are cleared, so that a resume starts clean; the features are not read and
-/// nothing moves. `wake` moves linearly with time, so the rest pose is reached at a definite frame,
-/// and the blend between the live scene and the rest pose follows a smoothstep of it, so that neither
-/// end jolts.
+/// with no wobble, shimmer, sparks, embers or colour bands, and the swell, the breath, the flash, the
+/// rings, the sparks, the embers and the colour bands are cleared, and the interval counts as passed,
+/// so that a resume starts clean; the features are not read and nothing moves. `wake` moves linearly
+/// with time, so the rest pose is reached at a definite frame, and the blend between the live scene
+/// and the rest pose follows a smoothstep of it, so that neither end jolts.
 public struct Director: Sendable, Equatable {
     /// Each wobble layer's share of the wobble rate. They are of different sizes and one is
     /// reversed, so that the layers never move in step.
@@ -140,6 +155,15 @@ public struct Director: Sendable, Equatable {
         var launchStrength: Double
     }
 
+    /// A colour band launched by the highs.
+    private struct Band: Sendable, Equatable {
+        /// The time since the band was launched, in seconds.
+        var age: Double
+        /// The side the band's hue is turned to from the eye's: 1 or -1, fixed at its launch, away
+        /// from the eye's own hue shift of that moment.
+        var side: Double
+    }
+
     /// The rest pose of `tuning`, kept so that it is not rebuilt every frame.
     private var restScene: SceneState
     /// The phases of the wobble's three layers, in the order of `wobbleLayerRates`.
@@ -150,6 +174,12 @@ public struct Director: Sendable, Equatable {
     private var shimmerPhase = Phase()
     /// The four ring slots, in the order of the scene's: each empty or holding a ring.
     private var rings: [Ring?] = [nil, nil, nil, nil]
+    /// The four colour band slots: each empty or holding a band. The scene lists the bands held, in
+    /// the slots' order.
+    private var bands: [Band?] = [nil, nil, nil, nil]
+    /// The time since the last colour band was launched, in seconds: infinite when none has been
+    /// launched since the bands were last cleared, so that the interval counts as passed.
+    private var timeSinceBandLaunch = Double.infinity
     /// The sparks.
     private var particles: ParticleSystem
     /// The embers.
@@ -186,7 +216,9 @@ public struct Director: Sendable, Equatable {
         // Every property must be set before `makeScene` can be called; the rest pose stands in.
         scene = restScene
         if !atRest {
-            scene = makeScene(loud: 0, thump: 0, sparkle: 0, mids: 0, warpCeiling: 1, expansionCeiling: 1)
+            scene = makeScene(
+                loud: 0, thump: 0, sparkle: 0, mids: 0, warpCeiling: 1, expansionCeiling: 1, bandCeiling: 1
+            )
         }
     }
 
@@ -219,10 +251,11 @@ public struct Director: Sendable, Equatable {
         let drama = Self.unitValue(features.drama)
 
         // Drama: each ceiling runs from 1, calm, at no drama to its full value at full drama. With the
-        // ceilings switched off both stay at 1.
+        // ceilings switched off all three stay at 1.
         let ceilingsOn = tuning[effect: .ceilings]
         let warpCeiling = ceilingsOn ? 1 + (tuning.dramaWarp - 1) * drama : 1
         let expansionCeiling = ceilingsOn ? 1 + (tuning.dramaExpansion - 1) * drama : 1
+        let bandCeiling = ceilingsOn ? 1 + (tuning.dramaBand - 1) * drama : 1
 
         // Loudness. Switched off, there is neither loudness nor swell.
         let loudnessOn = tuning[effect: .loudness]
@@ -332,15 +365,39 @@ public struct Director: Sendable, Equatable {
             embers.removeAll()
         }
 
+        // Colour bands: each travels outward at the band speed and is removed once it has left the
+        // eye's tips by three widths. One is launched when the highs, as read, reach the trigger level
+        // and the interval has passed since the last launch, into the first empty slot; with none
+        // empty the launch is dropped and the interval is not begun again. Switched off, the bands are
+        // removed and the interval counts as passed.
+        if tuning[effect: .colourBand] {
+            for index in bands.indices {
+                guard var band = bands[index] else { continue }
+                band.age += step
+                bands[index] = radius(of: band) - 1 >= 3 * tuning.colourBandWidth ? nil : band
+            }
+            timeSinceBandLaunch += step
+            if tuning[effect: .highs], high >= tuning.colourBandTrigger,
+               timeSinceBandLaunch >= tuning.colourBandInterval,
+               let empty = bands.firstIndex(where: { $0 == nil })
+            {
+                bands[empty] = Band(age: 0, side: eyeHueShift > 0 ? -1 : 1)
+                timeSinceBandLaunch = 0
+            }
+        } else {
+            clearBands()
+        }
+
         let live = makeScene(
             loud: loud, thump: thump, sparkle: sparkle, mids: mids,
-            warpCeiling: warpCeiling, expansionCeiling: expansionCeiling
+            warpCeiling: warpCeiling, expansionCeiling: expansionCeiling, bandCeiling: bandCeiling
         )
         scene = wake < 1 ? blendedTowardsRest(live) : live
     }
 
-    /// Puts the Director at rest: no swell, breath, flash or tone, no rings, sparks or embers, the idle
-    /// flow and emissions, and the scene exactly the rest pose. The phases are left where they are.
+    /// Puts the Director at rest: no swell, breath, flash or tone, no rings, sparks, embers or colour
+    /// bands, the interval since the last band counted as passed, the idle flow and emissions, and the
+    /// scene exactly the rest pose. The phases are left where they are.
     private mutating func settleAtRest() {
         swell = 0
         breath = 0
@@ -351,6 +408,7 @@ public struct Director: Sendable, Equatable {
         }
         particles.removeAll()
         embers.removeAll()
+        clearBands()
         flowSpeed = tuning.flowIdle
         emissionRate = tuning.emissionIdle
         emberEmissionRate = tuning.emberEmissionIdle
@@ -360,9 +418,9 @@ public struct Director: Sendable, Equatable {
     /// `live` blended towards the rest pose by a smoothstep of `wake`: the eye's size and colour, the
     /// glow and its colour, the wobble's strength, the bulge, the rays' length and shimmer and the
     /// rings' strengths and the embers' colour move from the rest pose's towards the live values, each
-    /// colour component by component, and the sparks' and the embers' strengths from nothing, so that
-    /// the sparks and the embers are invisible by the time they are removed. Every other field is the
-    /// live scene's.
+    /// colour component by component, and the sparks', the embers' and each colour band's strengths
+    /// from nothing, so that the sparks, the embers and the bands are invisible by the time they are
+    /// removed. Every other field is the live scene's.
     private func blendedTowardsRest(_ live: SceneState) -> SceneState {
         let w = Float(wake * wake * (3 - 2 * wake))
         let rest = restScene
@@ -383,6 +441,9 @@ public struct Director: Sendable, Equatable {
         scene.sparkStrength = live.sparkStrength * w
         scene.emberColour = rest.emberColour + (live.emberColour - rest.emberColour) * w
         scene.emberStrength = live.emberStrength * w
+        for index in scene.colourBands.indices {
+            scene.colourBands[index].strength = live.colourBands[index].strength * w
+        }
         return scene
     }
 
@@ -436,24 +497,46 @@ public struct Director: Sendable, Equatable {
         tuning.ringStartRadius + tuning.ringSpeed * ring.age
     }
 
+    /// The radius of `band` now, in eye radii.
+    private func radius(of band: Band) -> Double {
+        tuning.colourBandSpeed * band.age
+    }
+
+    /// Empties the colour band slots and counts the interval since the last launch as passed.
+    private mutating func clearBands() {
+        for index in bands.indices {
+            bands[index] = nil
+        }
+        timeSinceBandLaunch = .infinity
+    }
+
+    /// The eye's hue shift of this moment, in degrees: the tone's, held to the hue range either side,
+    /// with the colour on, and 0 with it off.
+    private var eyeHueShift: Double {
+        tuning[effect: .colour] ? tuning.hueRange * min(max(tuning.hueGain * tone, -1), 1) : 0
+    }
+
     /// The rest pose with the wobble, the glow, the rays' length and shimmer, the bulge, the eye's
-    /// size, the rings, the sparks, the embers and the three colours set for the loudness `loud`, the
-    /// bass `thump`, the highs `sparkle` and the mids `mids`, each raised to its curve and from 0 to 1,
-    /// the drama's ceilings `warpCeiling` and `expansionCeiling`, each 1 or more, and the current
-    /// swell, phases, breath, flash, tone, rings, sparks and embers.
+    /// size, the rings, the sparks, the embers, the colour bands and the three colours set for the
+    /// loudness `loud`, the bass `thump`, the highs `sparkle` and the mids `mids`, each raised to its
+    /// curve and from 0 to 1, the drama's ceilings `warpCeiling`, `expansionCeiling` and
+    /// `bandCeiling`, each 1 or more, and the current swell, phases, breath, flash, tone, rings,
+    /// sparks, embers and colour bands.
     ///
     /// The fields of an effect whose switch is off are left as the rest pose has them: the glow's
     /// strengths for the glow; the rays' length, shimmer and shimmer phase for the rays; the sparks
     /// and their strength for the sparks; the embers, their strength and their colour for the embers;
-    /// the wobble, the bulge and the rings for the warp; and the eye's and the glow's colours for the
-    /// colour. With the colour off the embers' colour is made from the eye's rest colour.
+    /// the colour bands, none, for the colour band; the wobble, the bulge and the rings for the warp;
+    /// and the eye's and the glow's colours for the colour. With the colour off the embers' and the
+    /// colour bands' colours are made from the eye's rest colour.
     private func makeScene(
         loud: Double,
         thump: Double,
         sparkle: Double,
         mids: Double,
         warpCeiling: Double,
-        expansionCeiling: Double
+        expansionCeiling: Double,
+        bandCeiling: Double
     ) -> SceneState {
         var scene = restScene
         if tuning[effect: .warp] {
@@ -512,6 +595,24 @@ public struct Director: Sendable, Equatable {
             scene.emberStrength = Float(tuning.emberStrength * (1 + tuning.emberBrightnessGain * mids))
             let ember = eyeColour.shifted(hueBy: 0, saturationBy: 1, brightnessBy: tuning.emberShade)
             scene.emberColour = SIMD3(Float(ember.x), Float(ember.y), Float(ember.z))
+        }
+
+        // Colour bands: each is the eye's colour of this frame, brightened by the band's brightness and
+        // its hue turned by the band's hue offset, raised by the drama's ceiling and held to 180
+        // degrees, to the side fixed at its launch.
+        if tuning[effect: .colourBand] {
+            let hue = min(tuning.colourBandHue * bandCeiling, 180)
+            scene.colourBands = bands.compactMap { band in
+                guard let band else { return nil }
+                let colour = eyeColour.shifted(
+                    hueBy: band.side * hue, saturationBy: 1, brightnessBy: tuning.colourBandBrightness
+                )
+                return ColourBand(
+                    radius: Float(radius(of: band)),
+                    strength: Float(tuning.colourBandStrength),
+                    colour: SIMD3(Float(colour.x), Float(colour.y), Float(colour.z))
+                )
+            }
         }
         return scene
     }

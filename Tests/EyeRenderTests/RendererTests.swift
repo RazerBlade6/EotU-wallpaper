@@ -205,8 +205,8 @@ private func expectDisc(
 // MARK: - Uniforms
 
 @Test func uniformLayoutMatchesTheShader() throws {
-    #expect(MemoryLayout<SceneUniforms>.size == 224)
-    #expect(MemoryLayout<SceneUniforms>.stride == 224)
+    #expect(MemoryLayout<SceneUniforms>.size == 304)
+    #expect(MemoryLayout<SceneUniforms>.stride == 304)
     #expect(MemoryLayout<SceneUniforms>.alignment == 16)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.resolution) == 0)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.artCentre) == 8)
@@ -240,9 +240,14 @@ private func expectDisc(
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.rayShimmerPhase) == 188)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.emberColour) == 192)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.emberStrength) == 208)
-    #expect(MemoryLayout<SceneUniforms>.offset(of: \.padding0) == 212)
-    #expect(MemoryLayout<SceneUniforms>.offset(of: \.padding1) == 216)
-    #expect(MemoryLayout<SceneUniforms>.offset(of: \.padding2) == 220)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.colourBandWidth) == 212)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.padding0) == 216)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.padding1) == 220)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.colourBand0) == 224)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.colourBand1) == 240)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.colourBand2) == 256)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.colourBand3) == 272)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.colourBandRadii) == 288)
 
     // Ask Metal for the shader's own layout of the struct.
     let device = try #require(MTLCreateSystemDefaultDevice())
@@ -269,7 +274,8 @@ private func expectDisc(
         "ringRadii": 128, "ringStrengths": 144, "ringWidth": 160, "bulgeRadius": 164,
         "rayStrength": 168, "rayLength": 172, "rayOnset": 176, "sparkStrength": 180,
         "rayShimmer": 184, "rayShimmerPhase": 188, "emberColour": 192, "emberStrength": 208,
-        "padding0": 212, "padding1": 216, "padding2": 220,
+        "colourBandWidth": 212, "padding0": 216, "padding1": 220, "colourBand0": 224, "colourBand1": 240,
+        "colourBand2": 256, "colourBand3": 272, "colourBandRadii": 288,
     ])
 }
 
@@ -310,7 +316,9 @@ private func expectDisc(
             bulgeRadius: 0.3,
             rayStrength: 0,
             rayLength: 0.3,
-            rayOnset: 0
+            rayOnset: 0,
+            // The default band width, 0.08 eye radii, in source pixels of an eye 40 of them in radius.
+            colourBandWidth: 0.08 * 40
         ), "\(width) x \(height)")
     }
 }
@@ -2560,4 +2568,164 @@ private func emberScene(
     // The cap's last embers are drawn: fewer than the cap is another frame.
     let fewer = try render(renderer, scene: emberScene(embers: Array(embers.prefix(1000))), width: 200, height: 200)
     #expect(fewer != capped)
+}
+
+// MARK: - Colour bands
+
+@Test func uniformsCarryTheColourBands() {
+    // Radii and the width in eye radii, carried in source pixels of an eye 40 of them in radius.
+    let colours: [SIMD3<Float>] = [
+        SIMD3(0.9, 0.3, 0.1), SIMD3(0.2, 0.8, 0.4), SIMD3(0.5, 0.5, 0.5), SIMD3(0.1, 0.2, 0.9), SIMD3(1, 1, 0),
+    ]
+    let bands = [
+        ColourBand(radius: 0.25, strength: 1, colour: colours[0]),
+        ColourBand(radius: 0.5, strength: 0.4, colour: colours[1]),
+        ColourBand(radius: 1.1, strength: 1.5, colour: colours[2]),
+        ColourBand(radius: 0, strength: -0.2, colour: colours[3]),
+        ColourBand(radius: 0.75, strength: 1, colour: colours[4]),
+    ]
+    var scene = SceneState(eyeScale: 0.5, colour: SIMD3(0.2, 0.5, 0.9), colourBands: bands, colourBandWidth: 0.1)
+    func uniforms() -> SceneUniforms { SceneUniforms(scene: scene, geometry: geometry, width: 128, height: 96) }
+    func linear(_ colour: SIMD3<Float>, _ strength: Float) -> SIMD4<Float> {
+        SIMD4(SceneUniforms.decode(colour.x), SceneUniforms.decode(colour.y), SceneUniforms.decode(colour.z), strength)
+    }
+    // The first four, each colour in linear light with its strength held between 0 and 1; the fifth
+    // is ignored.
+    #expect(uniforms().colourBand0 == linear(colours[0], 1))
+    #expect(uniforms().colourBand1 == linear(colours[1], 0.4))
+    #expect(uniforms().colourBand2 == linear(colours[2], 1))
+    #expect(uniforms().colourBand3 == linear(colours[3], 0))
+    #expect(uniforms().colourBandRadii == SIMD4(0.25 * 40, 0.5 * 40, 1.1 * 40, 0))
+    #expect(uniforms().colourBandWidth == 0.1 * 40)
+    // Neither the eye's size nor the target's changes them: they are in the field's own pixels.
+    let carried = uniforms()
+    scene.eyeScale = 0.9
+    let resized = SceneUniforms(scene: scene, geometry: geometry, width: 256, height: 300)
+    #expect(resized.colourBandRadii == carried.colourBandRadii)
+    #expect(resized.colourBandWidth == carried.colourBandWidth)
+
+    // Fewer bands leave the other slots without one.
+    scene.colourBands = [bands[1]]
+    #expect(uniforms().colourBand0 == linear(colours[1], 0.4))
+    #expect(uniforms().colourBand1 == .zero)
+    #expect(uniforms().colourBand2 == .zero)
+    #expect(uniforms().colourBand3 == .zero)
+    #expect(uniforms().colourBandRadii == SIMD4(0.5 * 40, 0, 0, 0))
+
+    // None at all, and a width of 0 or less is taken as a tiny one.
+    scene.colourBands = []
+    scene.colourBandWidth = 0
+    #expect(uniforms().colourBand0 == .zero && uniforms().colourBand3 == .zero)
+    #expect(uniforms().colourBandRadii == .zero)
+    #expect(uniforms().colourBandWidth == 1e-6 * 40)
+    scene.colourBandWidth = -1
+    #expect(uniforms().colourBandWidth == 1e-6 * 40)
+}
+
+/// The eye's colour and a band's, both under the shoulder's knee in linear light.
+private let bandEyeColour = SIMD3<Float>(0.2, 0.5, 0.9)
+private let bandColour = SIMD3<Float>(0.9, 0.3, 0.1)
+
+/// The synthetic disc at an eye scale of 0.5, drawn 256 x 192: a radius of 48 drawable pixels about
+/// (128, 96), 1.2 drawable pixels to a source pixel, with `bands` one drawable pixel, 1/48 eye radii,
+/// wide, and a glow of `haloStrength` and `hazeStrength`.
+private func bandScene(_ bands: [ColourBand], haloStrength: Float = 0, hazeStrength: Float = 0) -> SceneState {
+    SceneState(
+        eyeScale: 0.5, colour: bandEyeColour, haloStrength: haloStrength, hazeStrength: hazeStrength,
+        colourBands: bands, colourBandWidth: 1.0 / 48
+    )
+}
+
+/// The distance, in drawable pixels, of the centre of pixel (x, y) of a 256 x 192 frame from its centre.
+private func distanceFromBandCentre(_ x: Int, _ y: Int) -> Double {
+    let dx = Double(x) + 0.5 - 128
+    let dy = Double(y) + 0.5 - 96
+    return (dx * dx + dy * dy).squareRoot()
+}
+
+@MainActor
+@Test func aColourBandColoursTheEyeAtItsRadius() throws {
+    let renderer = try makeRenderer(square: false)
+    // The band at the distance of pixel (152, 96)'s centre, 24.5 pixels across and half a pixel down.
+    let crest = distanceFromBandCentre(152, 96)
+    let band = ColourBand(radius: Float(crest / 48), strength: 1, colour: bandColour)
+    let frame = try render(renderer, scene: bandScene([band]), width: 256, height: 192)
+
+    // At its radius, on every side, the eye is in the band's colour.
+    for (x, y) in [(152, 96), (103, 96), (128, 71), (128, 120)] {
+        #expect(frame[x, y].has(bandColour), "(\(x), \(y)): \(frame[x, y])")
+    }
+    // Far from it, inward and outward, the eye is in its own colour.
+    for (x, y) in [(128, 96), (129, 96), (127, 95), (140, 96), (168, 96), (128, 136)] {
+        #expect(frame[x, y].has(bandEyeColour), "(\(x), \(y)): \(frame[x, y])")
+    }
+    // Beyond the eye there is nothing.
+    #expect(frame[2, 2].isBlack)
+    #expect(frame[180, 96].isBlack)
+
+    // A pixel off the crest takes the band's colour by exp(-x * x), x its distance from the crest over
+    // the width, mixed with the eye's in linear light.
+    for (x, y) in [(153, 96), (151, 96), (154, 96), (128, 69)] {
+        let off = distanceFromBandCentre(x, y) - crest
+        let share = exp(-off * off)
+        let pixel = frame[x, y]
+        let measured = [pixel.red, pixel.green, pixel.blue].map { Double(SceneUniforms.decode(Float($0) / 1023)) }
+        for channel in 0 ..< 3 {
+            let eye = Double(SceneUniforms.decode(bandEyeColour[channel]))
+            let band = Double(SceneUniforms.decode(bandColour[channel]))
+            let expected = eye + (band - eye) * share
+            #expect(
+                abs(measured[channel] - expected) <= 0.003,
+                "(\(x), \(y)), channel \(channel): \(measured[channel]) against \(expected)"
+            )
+        }
+    }
+}
+
+@MainActor
+@Test func withoutABandWithAStrengthTheFrameIsUnchanged() throws {
+    let renderer = try makeRenderer(square: false)
+    let plain = try render(renderer, scene: bandScene([], haloStrength: 0.05, hazeStrength: 0.2), width: 256, height: 192)
+    // A band of strength 0, anywhere, changes nothing.
+    for radius in [Float(0), 0.3, 0.5, 1] {
+        let weak = ColourBand(radius: radius, strength: 0, colour: bandColour)
+        let frame = try render(
+            renderer, scene: bandScene([weak, weak], haloStrength: 0.05, hazeStrength: 0.2), width: 256, height: 192
+        )
+        #expect(frame == plain, "radius \(radius)")
+    }
+}
+
+@MainActor
+@Test func aColourBandChangesTheEyeAloneAndBeyondFourAreIgnored() throws {
+    let renderer = try makeRenderer(square: false)
+    let plain = try render(renderer, scene: bandScene([], haloStrength: 0.05, hazeStrength: 0.2), width: 256, height: 192)
+    let bands = [Float(0.2), 0.4, 0.6, 0.8].map { ColourBand(radius: $0, strength: 1, colour: bandColour) }
+    let banded = try render(
+        renderer, scene: bandScene(bands, haloStrength: 0.05, hazeStrength: 0.2), width: 256, height: 192
+    )
+
+    // The glow is untouched: wherever the eye does not reach the pixel, the frame is the plain one.
+    var outside = 0
+    var changedInside = 0
+    for y in 0 ..< 192 {
+        for x in 0 ..< 256 {
+            let distance = distanceFromBandCentre(x, y)
+            if distance > 49.5 {
+                outside += 1
+                #expect(banded.pixels[y * 256 + x] == plain.pixels[y * 256 + x], "(\(x), \(y))")
+            } else if banded.pixels[y * 256 + x] != plain.pixels[y * 256 + x] {
+                changedInside += 1
+            }
+        }
+    }
+    #expect(outside > 0)
+    #expect(changedInside > 0)
+
+    // A fifth band is not drawn.
+    let fifth = ColourBand(radius: 0.1, strength: 1, colour: SIMD3(1, 1, 0))
+    let five = try render(
+        renderer, scene: bandScene(bands + [fifth], haloStrength: 0.05, hazeStrength: 0.2), width: 256, height: 192
+    )
+    #expect(five == banded)
 }
