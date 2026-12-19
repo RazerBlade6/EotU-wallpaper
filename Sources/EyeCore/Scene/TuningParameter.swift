@@ -169,7 +169,7 @@ extension Tuning {
         TuningParameter("emberSize", "Size", .embers, 0.0005 ... 0.01, \.emberSize, needs: [.embers]),
 
         // Colour band
-        TuningParameter("colourBandHue", "Hue offset", unit: "°", .colourBand, 0 ... 180, \.colourBandHue, needs: [.colourBand]),
+        TuningParameter("colourBandHue", "Hue offset", unit: "°", .colourBand, 0 ... 60, \.colourBandHue, needs: [.colourBand]),
         TuningParameter("colourBandBrightness", "Brightness", .colourBand, 0.5 ... 2, \.colourBandBrightness, needs: [.colourBand]),
         TuningParameter("colourBandStrength", "Strength", .colourBand, 0 ... 1, \.colourBandStrength, needs: [.colourBand]),
         TuningParameter("colourBandWidth", "Width", .colourBand, 0.02 ... 0.5, \.colourBandWidth, needs: [.colourBand]),

@@ -338,29 +338,62 @@ private func expectBand(
     var tuning = Tuning.defaults
     tuning.hueSmoothing = 0
     var director = Director(tuning: tuning)
-    // Launched leaning to the highs, then the tone swings to the bass for the rest of its life.
+    // Launched leaning to the highs, then the tone swings a little to the bass for the rest of its
+    // life.
     director.update(features: features(high: 0.6), by: frame)
     #expect(director.scene.colourBands.count == 1)
     let restHue = hsb(tuning.restScene.colour).hue
     for index in 0 ..< 200 {
-        director.update(features: features(bass: 1), by: frame)
-        #expect(director.tone == -1, "frame \(index)")
-        // The eye has swung the whole hue range towards blue.
+        director.update(features: features(bass: 0.1), by: frame)
+        // The eye has swung a fifth of the hue range towards blue.
+        let eyeShift = tuning.hueRange * tuning.hueGain * director.tone
+        #expect(abs(eyeShift + 3) <= 1e-3, "frame \(index)")
         let eyeHue = hsb(director.scene.colour).hue
-        #expect(abs(hueDifference(eyeHue, restHue) + tuning.hueRange) <= 1e-3, "frame \(index)")
-        // The band is still turned back from the eye's colour of each frame: its colour follows the
-        // eye's, its side stays.
+        #expect(abs(hueDifference(eyeHue, restHue) - eyeShift) <= 1e-3, "frame \(index)")
+        // The band is still on the blue side of the eye's colour of each frame, at the blue end of
+        // the hue range, which its offset would pass: its colour follows the eye's, its side stays.
+        // Had the side turned with the tone, the band would be the whole offset towards magenta.
         let band = try #require(director.scene.colourBands.first, "frame \(index)")
         expectBand(
-            band, turnedFrom: director.scene.colour, by: -tuning.colourBandHue,
+            band, turnedFrom: director.scene.colour, by: -tuning.hueRange - eyeShift,
             brightness: tuning.colourBandBrightness, "frame \(index)"
         )
     }
 }
 
+@Test func theBandsHueStaysWithinTheEyesHueRange() throws {
+    var tuning = Tuning.defaults
+    tuning.hueSmoothing = 0
+    tuning.colourBandHue = 60
+    let range = tuning.hueRange
+    let brightness = tuning.colourBandBrightness
+
+    // The eye at the magenta end of its range: the band is at the blue end, the whole range away,
+    // however large the offset.
+    var highs = Director(tuning: tuning)
+    highs.update(features: features(high: 0.6), by: frame)
+    let across = try #require(highs.scene.colourBands.first)
+    expectBand(across, turnedFrom: highs.scene.colour, by: -2 * range, brightness: brightness, "from the magenta end")
+
+    // With the colour off the eye is in the middle, and the band at the magenta end.
+    var colourOff = Director(tuning: tuning.withColourOff())
+    colourOff.update(features: features(high: 0.9), by: frame)
+    let half = try #require(colourOff.scene.colourBands.first)
+    expectBand(half, turnedFrom: colourOff.scene.colour, by: range, brightness: brightness, "colour off")
+
+    // With no hue range the band has the eye's hue, and its brightness alone sets it apart.
+    var flat = tuning
+    flat.hueRange = 0
+    var none = Director(tuning: flat)
+    none.update(features: features(high: 0.6), by: frame)
+    let same = try #require(none.scene.colourBands.first)
+    expectBand(same, turnedFrom: none.scene.colour, by: 0, brightness: brightness, "no hue range")
+}
+
 @Test func theDramaRaisesTheBandsHueOffsetToItsCeiling() throws {
     var tuning = Tuning.defaults.withColourOff()
-    tuning.colourBandHue = 40
+    tuning.hueRange = 30
+    tuning.colourBandHue = 8
     tuning.dramaBand = 3
     let eye = tuning.restScene.colour
     let brightness = tuning.colourBandBrightness
@@ -371,20 +404,19 @@ private func expectBand(
         return director.scene.colourBands.first
     }
     // Calm, the offset is the band's own; at full drama, the ceiling times it; between, in proportion.
-    for (drama, degrees) in [(Float(0), 40.0), (1, 120), (0.5, 80)] {
+    for (drama, degrees) in [(Float(0), 8.0), (1, 24), (0.5, 16)] {
         let launched = try #require(band(drama: drama, tuning), "drama \(drama)")
         expectBand(launched, turnedFrom: eye, by: degrees, brightness: brightness, "drama \(drama)")
     }
-    // The offset is held to 180 degrees.
+    // The band's hue is held at the end of the eye's hue range.
     var wide = tuning
-    wide.colourBandHue = 100
+    wide.colourBandHue = 20
     wide.dramaBand = 4
     let held = try #require(band(drama: 1, wide))
-    let difference = hueDifference(hsb(held.colour).hue, hsb(eye).hue)
-    #expect(abs(abs(difference) - 180) <= 1e-3, "\(difference)")
+    expectBand(held, turnedFrom: eye, by: 30, brightness: brightness, "held at the range's end")
     // With the ceilings off, the drama raises nothing.
     let calm = try #require(band(drama: 1, tuning.withCeilingsOff()))
-    expectBand(calm, turnedFrom: eye, by: 40, brightness: brightness, "ceilings off")
+    expectBand(calm, turnedFrom: eye, by: 8, brightness: brightness, "ceilings off")
 
     // A band already travelling follows the drama.
     var director = Director(tuning: tuning)
@@ -392,7 +424,7 @@ private func expectBand(
     director.update(features: features(drama: 1), by: frame)
     let travelling = try #require(director.scene.colourBands.first)
     #expect(travelling.radius > 0)
-    expectBand(travelling, turnedFrom: eye, by: 120, brightness: brightness, "travelling")
+    expectBand(travelling, turnedFrom: eye, by: 24, brightness: brightness, "travelling")
 }
 
 // MARK: - Rest

@@ -126,9 +126,10 @@ public struct Tuning: Sendable, Equatable {
 
     // MARK: Colour band
 
-    /// How far a colour band's hue is turned from the eye's, in degrees, before the drama's ceiling on
-    /// it, away from the side the eye's own hue has moved to.
-    public var colourBandHue: Double = 30
+    /// How far a colour band's hue is moved from the eye's, in degrees, before the drama's ceiling on
+    /// it, away from the side the eye's own hue has moved to. The band's hue goes no further than the
+    /// end of the eye's hue range, `hueRange`, on that side.
+    public var colourBandHue: Double = 15
     /// What a colour band's brightness is, as a multiple of the eye's. The brightness is held to 1.
     public var colourBandBrightness: Double = 1.25
     /// How fully a colour band's colour replaces the eye's at its radius, from 0, not at all, to 1,
@@ -247,8 +248,8 @@ public struct Tuning: Sendable, Equatable {
     public var dramaWarp: Double = 2.5
     /// What the breath gain and the ray length gain are multiplied by at full drama. 1 is no change.
     public var dramaExpansion: Double = 2
-    /// What a colour band's hue offset is multiplied by at full drama. 1 is no change. The offset is
-    /// held to 180 degrees.
+    /// What a colour band's hue offset is multiplied by at full drama. 1 is no change. The band's hue
+    /// is still held within the eye's hue range.
     public var dramaBand: Double = 2
 
     // MARK: Colour

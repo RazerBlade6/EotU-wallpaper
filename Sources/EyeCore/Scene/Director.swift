@@ -25,9 +25,11 @@ import Foundation
 /// four band slots, and while all are taken a launch is dropped and the interval is not begun again,
 /// so the next band is launched as soon as a slot frees and the highs allow. A band's colour is the
 /// eye's colour of the frame, with its brightness multiplied by the band's brightness and its hue
-/// turned by the hue offset, to the side away from the eye's own hue shift at the band's launch: the
-/// side is fixed for the band's life, while its colour follows the eye's and the drama's. In silence
-/// no band is launched, and those travelling leave the eye.
+/// moved by the hue offset, to the side away from the eye's own hue shift at the band's launch, and
+/// no further than the end of the eye's hue range on that side: a band shows a colour the eye itself
+/// takes, from the other part of its range, and never leaves the violet family. The side is fixed for
+/// the band's life, while its colour follows the eye's and the drama's. In silence no band is
+/// launched, and those travelling leave the eye.
 ///
 /// The mids drive the embers: their emission and their brightness, through the mids raised to the
 /// mid curve. The embers are born on the points of `emberSources`, scaled by the eye's size, and
@@ -39,15 +41,15 @@ import Foundation
 /// the music is not dramatic. Drama raises three ceilings, from calm at no drama to full at full
 /// drama: one on the warp, which multiplies the wobble gain, the bulge gain and a ring's strength; one
 /// on the expansion, which multiplies the breath gain and the ray length gain; and one on the band,
-/// which multiplies the colour bands' hue offset, held to 180 degrees. It raises nothing else.
+/// which multiplies the colour bands' hue offset, the bands' hue still held within the eye's hue
+/// range. It raises nothing else.
 ///
 /// The colours stay within the violet family. The hue of the eye and of the glow turns together, by
 /// at most the hue range either side, with the smoothed balance of the highs against the bass, the
 /// tone: towards blue for bass and towards magenta for highs. The eye's brightness and saturation
 /// follow the swell, so that the eye itself does not flicker with each hit. A flash pales the glow's
 /// colour, and with it the rays' and the sparks', towards lavender and never to white. In silence
-/// both colours are the tuning's. Only the colour bands leave the family, by their hue offset, and
-/// only for as long as they cross the eye.
+/// both colours are the tuning's. The colour bands stay within the same hue range.
 ///
 /// Each effect has a switch in the tuning. A switch that is off stops its effect animating, moving
 /// or reacting to the audio, so that it holds the look it has in the rest pose; it takes effect at the
@@ -598,14 +600,17 @@ public struct Director: Sendable, Equatable {
         }
 
         // Colour bands: each is the eye's colour of this frame, brightened by the band's brightness and
-        // its hue turned by the band's hue offset, raised by the drama's ceiling and held to 180
-        // degrees, to the side fixed at its launch.
+        // its hue moved by the band's hue offset, raised by the drama's ceiling, to the side fixed at
+        // its launch, and no further than the end of the eye's own hue range on that side. So a band
+        // shows a colour the eye itself takes, from the other part of its range.
         if tuning[effect: .colourBand] {
-            let hue = min(tuning.colourBandHue * bandCeiling, 180)
+            let offset = tuning.colourBandHue * bandCeiling
+            let eyeShift = eyeHueShift
             scene.colourBands = bands.compactMap { band in
                 guard let band else { return nil }
+                let shift = min(max(eyeShift + band.side * offset, -tuning.hueRange), tuning.hueRange)
                 let colour = eyeColour.shifted(
-                    hueBy: band.side * hue, saturationBy: 1, brightnessBy: tuning.colourBandBrightness
+                    hueBy: shift - eyeShift, saturationBy: 1, brightnessBy: tuning.colourBandBrightness
                 )
                 return ColourBand(
                     radius: Float(radius(of: band)),
