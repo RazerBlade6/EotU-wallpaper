@@ -749,6 +749,23 @@ Not checked
 - Anything on screen, including the panel's Beams group after Colour band with its "Enabled" checkbox on by default and six rows, and the switch: Beams off, no beams, and those alive removed.
 - Whether the starting values (brightness 2.5 first) suit; the launch rate is a stand-in's, to be replaced at M7.5.4.3.
 
+## M7.5.4.3 check: the beams' scheduling
+
+**Outcome: the voice launches the beams, checked by tests, by a probe on the real routes and by stills the assistant looked at; it is not yet checked on screen by the user, and every starting value is the user's to tune.** On 2026-12-19, at M7.5.4.3, on the development Mac (macOS 27.3), on the `experiments` branch.
+
+- `swift build` was clean. `swift test` passed all 1,118 tests (95 in EyeRender, 511 in the app target and 512 in EyeCore), against 1,088 before the step. Tests from before the step changed only as follows: the stand-in launcher's tests in `BeamSystemTests` and `DirectorBeamTests` were replaced by tests of the new behaviour; the counts (122 to 132 values, 123 to 133 stored children, 81 to 91 values with needs, 135 to 145 JSON members and 122 to 132 panel rows); `Renderer.beamSegmentLimit` (2,048 to 3,072), the test of that limit now being written in terms of it; the two tests that needed beams (`SceneDriverTests` and `MazeRoutesTests`) now feed a voice; and the dump test now feeds a voice that steps up and holds. No tolerance changed. While building, the implementer wanted to loosen two bounds in its own new tests and did not: it rewrote those two tests to expect exact values instead.
+- A first build's trail dropped to the voice at once. The assistant replayed the launcher's rules over the vocal trial's log (`build/vocal-trial/vocal-trial-log.csv`, the voice feature recomputed from its columns at ten readings a second, five stretches of music of 39 to 109 seconds) and found 40 to 85 attacks a minute, an attack at nearly every syllable. The trail was given a release time of its own (`beamAttackRelease`, 1 second) and the threshold's default was raised from 0.15 to 0.2 before the commit.
+- A throwaway probe, a temporary test removed before the commit, on the real baked routes and the committed code gave: among the 48 routes each shares more than 0.03 eye radii of its start with 1 to 10 others; in 300 bursts of 8 beams launched 0.025 s apart at 0.3 eye radii a second, 67 of the 8,400 pairs of beams were still on a stretch their routes share, against 845 of 8,400 with the routes picked at random; and the real launcher and Director at the default tuning, run at 60 frames a second over the same five stretches of logged voice (interpolated between readings), gave 6.9, 2.7, 29.0, 19.4 and 20.3 attacks a minute, 2.3, 1.8, 4.7, 3.2 and 3.0 beams launched a second, 4.6, 3.7, 9.7, 6.7 and 6.7 beams alive on average, and at most 18, 25, 26, 36 and 20 alive at once (the cap is 48). The spread between songs is wide: on the two with the steadiest voice attacks are rare and the sustain does most of the work.
+- Four stills were written by the dump test (`EYE_RENDER_DUMP`: `beams-1s.png`, `beams-2s.png`, `beams-warped.png` and `beams-dense.png`; a voice that steps to 0.6 and holds, and for the dense one a voice of 1 with the most the tuning allows) and looked at by the assistant, `beams-1s.png` and `beams-dense.png` enlarged about the eye. After the burst the beams are spread around the maze on different channels, not bunched on one. Their brightness is as subtle as noted at M7.5.4.2.
+- `scripts/bundle.sh` built and signed the bundle from the commit, and its self-test passed.
+
+Not checked
+
+- Anything on screen or in motion, including the panel's Beams group with its sixteen rows.
+- Whether attacks fall where a listener hears a line begin: the log has no markings of lines.
+- The cost on the GPU with up to 48 beams.
+- Whether the starting values suit; they are the user's to tune.
+
 ## Carried forward from M2
 
 Things found or left open during M2, grouped by the step that closes them.
