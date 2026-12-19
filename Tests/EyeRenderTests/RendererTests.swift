@@ -205,8 +205,8 @@ private func expectDisc(
 // MARK: - Uniforms
 
 @Test func uniformLayoutMatchesTheShader() throws {
-    #expect(MemoryLayout<SceneUniforms>.size == 304)
-    #expect(MemoryLayout<SceneUniforms>.stride == 304)
+    #expect(MemoryLayout<SceneUniforms>.size == 320)
+    #expect(MemoryLayout<SceneUniforms>.stride == 320)
     #expect(MemoryLayout<SceneUniforms>.alignment == 16)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.resolution) == 0)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.artCentre) == 8)
@@ -241,13 +241,14 @@ private func expectDisc(
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.emberColour) == 192)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.emberStrength) == 208)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.colourBandWidth) == 212)
-    #expect(MemoryLayout<SceneUniforms>.offset(of: \.padding0) == 216)
-    #expect(MemoryLayout<SceneUniforms>.offset(of: \.padding1) == 220)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.beamStrength) == 216)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.padding0) == 220)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.colourBand0) == 224)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.colourBand1) == 240)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.colourBand2) == 256)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.colourBand3) == 272)
     #expect(MemoryLayout<SceneUniforms>.offset(of: \.colourBandRadii) == 288)
+    #expect(MemoryLayout<SceneUniforms>.offset(of: \.beamColour) == 304)
 
     // Ask Metal for the shader's own layout of the struct.
     let device = try #require(MTLCreateSystemDefaultDevice())
@@ -274,8 +275,8 @@ private func expectDisc(
         "ringRadii": 128, "ringStrengths": 144, "ringWidth": 160, "bulgeRadius": 164,
         "rayStrength": 168, "rayLength": 172, "rayOnset": 176, "sparkStrength": 180,
         "rayShimmer": 184, "rayShimmerPhase": 188, "emberColour": 192, "emberStrength": 208,
-        "colourBandWidth": 212, "padding0": 216, "padding1": 220, "colourBand0": 224, "colourBand1": 240,
-        "colourBand2": 256, "colourBand3": 272, "colourBandRadii": 288,
+        "colourBandWidth": 212, "beamStrength": 216, "padding0": 220, "colourBand0": 224, "colourBand1": 240,
+        "colourBand2": 256, "colourBand3": 272, "colourBandRadii": 288, "beamColour": 304,
     ])
 }
 
@@ -2728,4 +2729,487 @@ private func distanceFromBandCentre(_ x: Int, _ y: Int) -> Double {
         renderer, scene: bandScene(bands + [fifth], haloStrength: 0.05, hazeStrength: 0.2), width: 256, height: 192
     )
     #expect(five == banded)
+}
+
+// MARK: - Beams
+
+@Test func uniformsCarryTheBeams() {
+    let segment = Spark(head: SIMD2(0.3, 0.2), tail: SIMD2(0.2, 0.1), size: 0.01, brightness: 1)
+    var scene = SceneState(
+        eyeScale: 0.5, colour: SIMD3(0.2, 0.5, 0.9), beams: [segment], beamStrength: 2, beamColour: SIMD3(0.9, 0.2, 0.6)
+    )
+    func uniforms() -> SceneUniforms { SceneUniforms(scene: scene, geometry: geometry, width: 128, height: 96) }
+    #expect(uniforms().beamStrength == 2)
+    #expect(uniforms().beamColour == SIMD4(
+        SceneUniforms.decode(0.9), SceneUniforms.decode(0.2), SceneUniforms.decode(0.6), 1
+    ))
+    // Without segments the strength is carried as none.
+    scene.beams = []
+    #expect(uniforms().beamStrength == 0)
+    // A negative strength is none.
+    scene.beams = [segment]
+    scene.beamStrength = -1
+    #expect(uniforms().beamStrength == 0)
+    // The beams' strength does not depend on the embers', nor the embers' on the beams'.
+    scene.beamStrength = 2
+    scene.emberStrength = 1.5
+    #expect(uniforms().emberStrength == 0)
+    #expect(uniforms().beamStrength == 2)
+    #expect(Renderer.beamSegmentLimit == 2048)
+}
+
+/// A renderer for the beams on their own, as `sparkRenderer` is for the sparks: a 200 x 200 field
+/// holding only a disc of radius 3 source pixels about (30, 30), out of the beams' way, with its centre
+/// at (100, 100), a radius of 100 source pixels, and a hole of `holeRadius`. On a 200 x 200 target at an eye scale of 1, s = 1 and
+/// drawable positions are source positions; the beam texture is 100 x 100, a texel to every two
+/// source pixels.
+@MainActor
+private func beamRenderer(holeRadius: Float = 0) throws -> Renderer {
+    let mask = hardMask(width: 200, height: 200) { x, y in
+        let dx = Double(x) + 0.5 - 30
+        let dy = Double(y) + 0.5 - 30
+        return dx * dx + dy * dy <= 9
+    }
+    let geometry = ArtGeometry(
+        width: 200, height: 200, centre: SIMD2(100, 100), radius: 100, holeRadius: holeRadius, rimRadius: 0
+    )
+    return try makeRenderer(mask: mask, geometry: geometry)
+}
+
+/// The beams' colour of the beam tests, under the shoulder's knee in linear light.
+private let beamColour = SIMD3<Float>(0.9, 0.5, 0.7)
+
+/// The scene of `beamRenderer`: no glow and no rays, only `beams`, at `strength` in `beamColour`.
+private func beamScene(_ beams: [Spark], strength: Float = 0.6, eyeScale: Float = 1) -> SceneState {
+    SceneState(
+        eyeScale: eyeScale, colour: SIMD3(0.2, 0.5, 0.9), beams: beams, beamStrength: strength, beamColour: beamColour
+    )
+}
+
+/// The beam texture's light at source position (x, y) for `segments` in eye units, drawn over a field
+/// laid out as `geometry`, as the formulas say: each segment's ends at the centre plus its position,
+/// y flipped, times the radius, then in texels of a texture of half the field's size, rounded up, its
+/// sigma its size in texels but no less than 0.8, its brightness dimmed by the same factor, its level at
+/// each texel centre the sparks' Gaussian of the distance to it, and the greatest of the levels kept.
+/// Read bilinearly between texel centres, clamped to the edge, and 0 outside the field's rectangle.
+private func referenceBeamLight(_ segments: [Spark], geometry: ArtGeometry, x: Double, y: Double) -> Double {
+    let artWidth = Double(geometry.width)
+    let artHeight = Double(geometry.height)
+    guard x >= 0, y >= 0, x <= artWidth, y <= artHeight else { return 0 }
+    let width = (geometry.width + 1) / 2
+    let height = (geometry.height + 1) / 2
+    let scaleX = Double(width) / artWidth
+    let scaleY = Double(height) / artHeight
+    let centre = SIMD2(Double(geometry.centre.x), Double(geometry.centre.y))
+    let radius = Double(geometry.radius)
+    func texel(_ i: Int, _ j: Int) -> Double {
+        let p = SIMD2(Double(i) + 0.5, Double(j) + 0.5)
+        var best = 0.0
+        for segment in segments {
+            func toTexels(_ point: SIMD2<Float>) -> SIMD2<Double> {
+                let source = centre + SIMD2(Double(point.x), -Double(point.y)) * radius
+                return SIMD2(source.x * scaleX, source.y * scaleY)
+            }
+            let head = toTexels(segment.head)
+            let tail = toTexels(segment.tail)
+            let size = Double(segment.size) * radius * 0.5 * (scaleX + scaleY)
+            let sigma = max(size, 0.8)
+            let brightness = segment.size > 0 ? Double(segment.brightness) * min(size / sigma, 1) : 0
+            let along = head - tail
+            let lengthSquared = (along * along).sum()
+            let t = lengthSquared > 0 ? min(max(((p - tail) * along).sum() / lengthSquared, 0), 1) : 0
+            let offset = p - (tail + t * along)
+            let d = (offset * offset).sum().squareRoot()
+            best = max(best, sparkLevel(d, brightness: brightness, sigma: sigma))
+        }
+        return best
+    }
+    let u = x * scaleX - 0.5
+    let v = y * scaleY - 0.5
+    let x0 = u.rounded(.down)
+    let y0 = v.rounded(.down)
+    let fx = u - x0
+    let fy = v - y0
+    let left = min(max(Int(x0), 0), width - 1)
+    let right = min(max(Int(x0) + 1, 0), width - 1)
+    let top = min(max(Int(y0), 0), height - 1)
+    let bottom = min(max(Int(y0) + 1, 0), height - 1)
+    let upper = texel(left, top) * (1 - fx) + texel(right, top) * fx
+    let lower = texel(left, bottom) * (1 - fx) + texel(right, bottom) * fx
+    return upper * (1 - fy) + lower * fy
+}
+
+/// The distance, in eye units, from `point` to the segment from `segment`'s tail to its head.
+private func distance(from point: SIMD2<Double>, to segment: Spark) -> Double {
+    let head = SIMD2(Double(segment.head.x), Double(segment.head.y))
+    let tail = SIMD2(Double(segment.tail.x), Double(segment.tail.y))
+    let along = head - tail
+    let lengthSquared = (along * along).sum()
+    let t = lengthSquared > 0 ? min(max(((point - tail) * along).sum() / lengthSquared, 0), 1) : 0
+    let offset = point - (tail + t * along)
+    return (offset * offset).sum().squareRoot()
+}
+
+/// The channels of pixel (x, y) of `frame`, decoded to linear light.
+private func linearChannels(_ frame: Frame, _ x: Int, _ y: Int) -> SIMD3<Double> {
+    let pixel = frame[x, y]
+    return SIMD3(
+        Double(SceneUniforms.decode(Float(pixel.red) / 1023)),
+        Double(SceneUniforms.decode(Float(pixel.green) / 1023)),
+        Double(SceneUniforms.decode(Float(pixel.blue) / 1023))
+    )
+}
+
+@MainActor
+@Test func withoutBeamsOrABeamStrengthThereAreNoBeams() throws {
+    let renderer = try makeRenderer(mask: spokedMask(), geometry: spokedGlowGeometry)
+    let segment = Spark(head: SIMD2(0.5, 0.3), tail: SIMD2(0.2, 0.1), size: 0.02, brightness: 1)
+    let cases: [(eyeScale: Float, width: Int, height: Int)] = [
+        (0.66, 80, 60), (0.9, 160, 120), (1.017, 240, 200), (1.8984, 300, 256),
+    ]
+    for (eyeScale, width, height) in cases {
+        // With the sparks, the warp and the rays, and with the rays alone.
+        let withoutSparks = spokedRayScene(eyeScale: eyeScale, rayStrength: 0.5, rayLength: 0.4, rayOnset: 0.02)
+        for plain in [sparkReferenceScene(eyeScale: eyeScale), withoutSparks] {
+            #expect(plain.beams.isEmpty && plain.beamStrength == 0)
+            let plainFrame = try render(renderer, scene: plain, width: width, height: height)
+            var noBeams = plain
+            noBeams.beamStrength = 2.5
+            noBeams.beamColour = beamColour
+            #expect(try render(renderer, scene: noBeams, width: width, height: height) == plainFrame, "eye scale \(eyeScale)")
+            var noStrength = plain
+            noStrength.beams = [segment, segment]
+            noStrength.beamColour = beamColour
+            noStrength.beamStrength = 0
+            #expect(try render(renderer, scene: noStrength, width: width, height: height) == plainFrame, "eye scale \(eyeScale)")
+        }
+    }
+    // The pass was never drawn, so nothing was made for it.
+    #expect(!renderer.hasBeamTexture)
+    #expect(renderer.beamBufferCount == 0)
+}
+
+@MainActor
+@Test func aBeamLightsItsPixelsInItsOwnColourAsTheFormulaSays() throws {
+    let renderer = try beamRenderer()
+    // A slanted segment, 6 source pixels in size: a sigma of 3 texels.
+    let segment = Spark(head: SIMD2(0.5, 0.25), tail: SIMD2(0.2, 0.1), size: 0.06, brightness: 0.8)
+    let scene = beamScene([segment], strength: 0.7)
+    let frame = try render(renderer, scene: scene, width: 200, height: 200)
+    #expect(renderer.hasBeamTexture)
+    #expect(renderer.beamBufferCount == 1)
+
+    let linear = SIMD3(
+        Double(SceneUniforms.decode(beamColour.x)), Double(SceneUniforms.decode(beamColour.y)),
+        Double(SceneUniforms.decode(beamColour.z))
+    )
+    let geometry = renderer.geometry
+    var checked = 0
+    var lit = 0
+    var notBlack = 0
+    for y in 0 ..< 200 {
+        for x in 0 ..< 200 {
+            let px = Double(x) + 0.5
+            let py = Double(y) + 0.5
+            // The pixel's position in eye units, which here are source pixels over 100, y up; away
+            // from the disc.
+            let eye = SIMD2((px - 100) / 100, (100 - py) / 100)
+            let fromDisc = ((px - 30) * (px - 30) + (py - 30) * (py - 30)).squareRoot()
+            guard fromDisc > 10 else { continue }
+            let fromBeam = distance(from: eye, to: segment) * 100
+            if fromBeam <= 16 {
+                // Within the beam: its light, channel by channel, as the formula says.
+                let level = 0.7 * referenceBeamLight([segment], geometry: geometry, x: px, y: py)
+                let measured = linearChannels(frame, x, y)
+                for channel in 0 ..< 3 {
+                    #expect(
+                        abs(measured[channel] - linear[channel] * level) <= 0.003,
+                        "(\(x), \(y)), channel \(channel): \(measured[channel]) against \(linear[channel] * level)"
+                    )
+                }
+                checked += 1
+                if level > 0.1 { lit += 1 }
+            } else if fromBeam > 22, !frame[x, y].isBlack {
+                // Beyond its reach of three sigmas and a texel's filtering, nothing.
+                notBlack += 1
+            }
+        }
+    }
+    #expect(checked > 1000)
+    #expect(lit > 100)
+    #expect(notBlack == 0)
+
+    // In the beam's colour: red and green over blue, in linear light, within 3% of the colour's.
+    func near(_ measured: Double, _ expected: Double) -> Bool { abs(measured / expected - 1) <= 0.03 }
+    let ratios = frame.linearRatios(x: 135, y: 82)
+    #expect(near(ratios.red, linear.x / linear.z), "\(ratios)")
+    #expect(near(ratios.green, linear.y / linear.z), "\(ratios)")
+}
+
+@MainActor
+@Test func overlappingSegmentsTakeTheGreaterLightNotTheSum() throws {
+    let renderer = try beamRenderer()
+    let segment = Spark(head: SIMD2(0.5, 0.25), tail: SIMD2(0.2, 0.1), size: 0.06, brightness: 0.6)
+    var dimmer = segment
+    dimmer.brightness = 0.3
+    var brighter = segment
+    brighter.brightness = 1.2
+    let single = try render(renderer, scene: beamScene([segment]), width: 200, height: 200)
+    // The same segment twice, or with a dimmer one over it, is the segment once.
+    #expect(try render(renderer, scene: beamScene([segment, segment]), width: 200, height: 200) == single)
+    #expect(try render(renderer, scene: beamScene([dimmer, segment, dimmer]), width: 200, height: 200) == single)
+    // A brighter one over it is the brighter one alone, and twice the light is another frame.
+    let bright = try render(renderer, scene: beamScene([brighter]), width: 200, height: 200)
+    #expect(try render(renderer, scene: beamScene([segment, brighter]), width: 200, height: 200) == bright)
+    #expect(bright != single)
+
+    // A segment cut in two at a point along it, the two joined end to end, is the whole segment:
+    // the greater of the two lights is the light of the nearer, as the whole has it.
+    let middle = segment.tail + (segment.head - segment.tail) * 0.4
+    var first = segment
+    first.head = middle
+    var second = segment
+    second.tail = middle
+    let cut = try render(renderer, scene: beamScene([first, second]), width: 200, height: 200)
+    var worst = 0
+    for y in 0 ..< 200 {
+        for x in 0 ..< 200 {
+            let a = cut[x, y]
+            let b = single[x, y]
+            worst = max(worst, abs(a.red - b.red), abs(a.green - b.green), abs(a.blue - b.blue))
+        }
+    }
+    #expect(worst <= 1)
+}
+
+@MainActor
+@Test func theHoleIsNotLitByTheBeams() throws {
+    // A hole of 20 source pixels about the centre.
+    let renderer = try beamRenderer(holeRadius: 20)
+    let across = Spark(head: SIMD2(0.6, 0), tail: SIMD2(-0.6, 0), size: 0.06, brightness: 1)
+    let frame = try render(renderer, scene: beamScene([across], strength: 1), width: 200, height: 200)
+    var checked = 0
+    var notBlack = 0
+    for y in 0 ..< 200 {
+        for x in 0 ..< 200 {
+            let dx = Double(x) + 0.5 - 100
+            let dy = Double(y) + 0.5 - 100
+            guard (dx * dx + dy * dy).squareRoot() <= 20 else { continue }
+            checked += 1
+            if !frame[x, y].isBlack { notBlack += 1 }
+        }
+    }
+    #expect(checked > 0)
+    #expect(notBlack == 0, "\(notBlack) of \(checked) pixels in the hole are not black")
+    #expect(frame[150, 99].red > 100)
+}
+
+@MainActor
+@Test func theEyeClipsTheBeams() throws {
+    // The synthetic disc, 40 source pixels in radius about (80.5, 70.5), drawn at s = 1.2: a beam
+    // across it lights the frame only beyond it, and the eye's own pixels are its colour alone.
+    let renderer = try makeRenderer(square: false)
+    let scene = SceneState(eyeScale: 0.5, colour: bandEyeColour)
+    var lit = scene
+    lit.beams = [Spark(head: SIMD2(1.6, 0.05), tail: SIMD2(-1.6, 0.05), size: 0.05, brightness: 1)]
+    lit.beamStrength = 1
+    lit.beamColour = beamColour
+    let plain = try render(renderer, scene: scene, width: 256, height: 192)
+    let frame = try render(renderer, scene: lit, width: 256, height: 192)
+    var inside = 0
+    var changedOutside = 0
+    for y in 0 ..< 192 {
+        for x in 0 ..< 256 {
+            let distance = distanceFromBandCentre(x, y)
+            if distance < 46 {
+                inside += 1
+                #expect(frame.pixels[y * 256 + x] == plain.pixels[y * 256 + x], "(\(x), \(y))")
+            } else if frame.pixels[y * 256 + x] != plain.pixels[y * 256 + x] {
+                changedOutside += 1
+            }
+        }
+    }
+    #expect(inside > 0)
+    #expect(changedOutside > 100)
+}
+
+@MainActor
+@Test func theBeamsCastNoRays() throws {
+    // The spoked shapes with rays, and a bright beam over a corner of the field: away from the beam,
+    // the frame is the one without it, rays and all.
+    let renderer = try makeRenderer(mask: spokedMask(), geometry: spokedGlowGeometry)
+    let segment = Spark(head: SIMD2(-0.9, -0.6), tail: SIMD2(-0.5, -0.9), size: 0.03, brightness: 1)
+    for (eyeScale, width, height) in [(Float(0.9), 160, 120), (1.017, 240, 200)] {
+        let plain = spokedRayScene(eyeScale: eyeScale, rayStrength: 0.5, rayLength: 0.4, rayOnset: 0.02)
+        var lit = plain
+        lit.beams = [segment]
+        lit.beamStrength = 3
+        lit.beamColour = beamColour
+        var rayless = plain
+        rayless.rayStrength = 0
+        let plainFrame = try render(renderer, scene: plain, width: width, height: height)
+        let litFrame = try render(renderer, scene: lit, width: width, height: height)
+        let raylessFrame = try render(renderer, scene: rayless, width: width, height: height)
+        let uniforms = SceneUniforms(scene: plain, geometry: spokedGlowGeometry, width: width, height: height)
+        // Eye units to drawable pixels: the eye's radius in source pixels times s.
+        let pixelsPerEyeUnit = Double(spokedGlowGeometry.radius * uniforms.pixelsPerUnit * uniforms.unitsPerSourcePixel)
+        // The beam's reach in source pixels: three sigmas of 1.35 texels and a texel's filtering, at
+        // two source pixels a texel, and a pixel more.
+        let reach = (3 * 1.35 + 1) * 2 * pixelsPerEyeUnit / Double(spokedGlowGeometry.radius) + 1
+        var away = 0
+        var changedAway = 0
+        var raysAway = 0
+        var changedNear = 0
+        for y in 0 ..< height {
+            for x in 0 ..< width {
+                let eye = SIMD2(
+                    (Double(x) + 0.5 - 0.5 * Double(width)) / pixelsPerEyeUnit,
+                    (0.5 * Double(height) - Double(y) - 0.5) / pixelsPerEyeUnit
+                )
+                let index = y * width + x
+                if distance(from: eye, to: segment) * pixelsPerEyeUnit > reach {
+                    away += 1
+                    if litFrame.pixels[index] != plainFrame.pixels[index] { changedAway += 1 }
+                    if plainFrame.pixels[index] != raylessFrame.pixels[index] { raysAway += 1 }
+                } else if litFrame.pixels[index] != plainFrame.pixels[index] {
+                    changedNear += 1
+                }
+            }
+        }
+        #expect(away > 0)
+        #expect(changedAway == 0, "eye scale \(eyeScale): \(changedAway) pixels away from the beam changed")
+        #expect(raysAway > 100, "eye scale \(eyeScale): the rays are not drawn away from the beam")
+        #expect(changedNear > 10, "eye scale \(eyeScale): the beam is not drawn")
+    }
+}
+
+@MainActor
+@Test func theBeamsBendWithTheWarp() throws {
+    let renderer = try beamRenderer()
+    // A dot 0.3 eye units right of the centre, 2 source pixels in size: undistorted, at the centre of
+    // pixel (130, 99).
+    let dot = Spark(head: SIMD2(0.305, 0.005), tail: SIMD2(0.305, 0.005), size: 0.02, brightness: 1)
+    var bulged = beamScene([dot], strength: 1)
+    bulged.bulge = 0.5
+    bulged.bulgeRadius = 0.5
+    var ringed = beamScene([dot], strength: 1)
+    ringed.ringRadii = SIMD4(0.36, 0, 0, 0)
+    ringed.ringStrengths = SIMD4(0.07, 0, 0, 0)
+    ringed.ringWidth = 0.14
+    var wobbled = beamScene([dot], strength: 1)
+    wobbled.wobbleStrength = 0.08
+    wobbled.wobblePhases = SIMD3(0.4, 2.1, 4.0)
+
+    let still = try render(renderer, scene: beamScene([dot], strength: 1), width: 200, height: 200)
+    func brightest(_ frame: Frame) -> (x: Int, y: Int) {
+        var best = (x: 0, y: 0)
+        var level = -1
+        for y in 0 ..< 200 {
+            for x in 0 ..< 200 where frame[x, y].red > level {
+                level = frame[x, y].red
+                best = (x, y)
+            }
+        }
+        return best
+    }
+    let unwarped = brightest(still)
+    #expect(abs(unwarped.x - 130) <= 1 && abs(unwarped.y - 99) <= 1, "\(unwarped)")
+
+    for (name, scene) in [("bulge", bulged), ("ring", ringed), ("wobble", wobbled)] {
+        let frame = try render(renderer, scene: scene, width: 200, height: 200)
+        let found = brightest(frame)
+        // The warp maps the pixel where the light is found onto the dot.
+        let uniforms = SceneUniforms(scene: scene, geometry: renderer.geometry, width: 200, height: 200)
+        let warp = ReferenceWarp(uniforms: uniforms)
+        let read = warp(x: (Double(found.x) + 0.5 - 100) / 100, y: (100 - Double(found.y) - 0.5) / 100)
+        let dx = read.x - 0.305
+        let dy = read.y - 0.005
+        #expect((dx * dx + dy * dy).squareRoot() * 100 <= 1.5, "\(name): the light is at \(found), read at \(read)")
+        // Not where the dot is drawn without the warp: the warp moves it there by some pixels.
+        let moved = Double((found.x - unwarped.x) * (found.x - unwarped.x) + (found.y - unwarped.y) * (found.y - unwarped.y))
+        #expect(moved.squareRoot() >= 4, "\(name): the light is at \(found)")
+        #expect(frame[unwarped.x, unwarped.y].red < still[unwarped.x, unwarped.y].red / 4, "\(name)")
+    }
+}
+
+@MainActor
+@Test func outsideTheArtworkThereIsNoBeamLight() throws {
+    // At an eye scale of 0.5 on a 300 x 300 target, s = 0.75 and the 200 x 200 field covers drawable
+    // pixels 75 to 225 either way. A beam along the field's right edge, 2 source pixels inside it.
+    let renderer = try beamRenderer()
+    let edge = Spark(head: SIMD2(0.98, 0.6), tail: SIMD2(0.98, -0.6), size: 0.04, brightness: 1)
+    let frame = try render(renderer, scene: beamScene([edge], strength: 1, eyeScale: 0.5), width: 300, height: 300)
+    var beyond = 0
+    var notBlack = 0
+    for y in 0 ..< 300 {
+        for x in 226 ..< 300 {
+            beyond += 1
+            if !frame[x, y].isBlack { notBlack += 1 }
+        }
+    }
+    #expect(beyond > 0)
+    #expect(notBlack == 0, "\(notBlack) of \(beyond) pixels beyond the field are lit")
+    // Inside the field the beam is drawn.
+    #expect(frame[223, 150].red > 100)
+}
+
+@MainActor
+@Test func beamSegmentsBeyondTheCapAreIgnored() throws {
+    let renderer = try beamRenderer()
+    var generator = SeededGenerator(seed: 97)
+    let segments = (0 ..< 2100).map { _ in
+        let tail = SIMD2(generator.nextUnit() * 1.8 - 0.9, generator.nextUnit() * 1.8 - 0.9)
+        let head = tail + SIMD2(generator.nextUnit() * 0.04 - 0.02, generator.nextUnit() * 0.04 - 0.02)
+        return Spark(head: head, tail: tail, size: 0.01, brightness: generator.nextUnit())
+    }
+    let all = try render(renderer, scene: beamScene(segments), width: 200, height: 200)
+    let capped = try render(renderer, scene: beamScene(Array(segments.prefix(2048))), width: 200, height: 200)
+    #expect(all == capped)
+    // The cap's last segments are drawn: fewer than the cap is another frame.
+    let fewer = try render(renderer, scene: beamScene(Array(segments.prefix(2000))), width: 200, height: 200)
+    #expect(fewer != capped)
+}
+
+@MainActor
+@Test func framesInFlightTogetherEachDrawTheirOwnBeams() throws {
+    // Two targets, as two displays drawing in one frame, each with beams of its own, both encoded
+    // before either is committed.
+    let renderer = try beamRenderer()
+    let first = beamScene([Spark(head: SIMD2(0.5, 0.25), tail: SIMD2(0.2, 0.1), size: 0.06, brightness: 0.8)])
+    let second = beamScene([Spark(head: SIMD2(-0.5, -0.3), tail: SIMD2(-0.1, -0.6), size: 0.04, brightness: 1)])
+    let alone = try [render(renderer, scene: first, width: 200, height: 200), render(renderer, scene: second, width: 240, height: 180)]
+    #expect(renderer.beamBufferCount == 1)
+
+    func makeTarget(width: Int, height: Int) throws -> any MTLTexture {
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgr10a2Unorm, width: width, height: height, mipmapped: false
+        )
+        descriptor.usage = .renderTarget
+        descriptor.storageMode = .shared
+        return try #require(renderer.device.makeTexture(descriptor: descriptor))
+    }
+    let targets = try [makeTarget(width: 200, height: 200), makeTarget(width: 240, height: 180)]
+    let commandBuffers = try [
+        renderer.encodeFrame(scene: first, into: targets[0]),
+        renderer.encodeFrame(scene: second, into: targets[1]),
+    ]
+    // Each frame in flight has a buffer of its own.
+    #expect(renderer.beamBufferCount == 2)
+    for commandBuffer in commandBuffers {
+        commandBuffer.commit()
+    }
+    for commandBuffer in commandBuffers {
+        commandBuffer.waitUntilCompleted()
+        #expect(commandBuffer.status == .completed)
+    }
+    for (index, target) in targets.enumerated() {
+        var pixels = [UInt32](repeating: 0, count: target.width * target.height)
+        pixels.withUnsafeMutableBytes { buffer in
+            target.getBytes(
+                buffer.baseAddress!, bytesPerRow: target.width * 4,
+                from: MTLRegionMake2D(0, 0, target.width, target.height), mipmapLevel: 0
+            )
+        }
+        #expect(Frame(width: target.width, height: target.height, pixels: pixels) == alone[index], "target \(index)")
+    }
 }

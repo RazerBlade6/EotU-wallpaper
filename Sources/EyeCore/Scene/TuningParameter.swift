@@ -7,9 +7,10 @@
 ///
 /// The Voice switch drives nothing in the scene yet: off, the voice reads 0 and the sound
 /// classifier is not run. The Colour band switch is the colour bands' own; they are launched by the
-/// highs, so the Highs switch must be on too for a band to be launched.
+/// highs, so the Highs switch must be on too for a band to be launched. The Beams switch is the
+/// beams' own; for now a stand-in launcher launches them at a steady rate, whatever the audio.
 public enum Effect: String, CaseIterable, Sendable {
-    case glow, rays, sparks, embers, colourBand, warp, loudness, pulse, highs, voice, ceilings, colour
+    case glow, rays, sparks, embers, colourBand, beams, warp, loudness, pulse, highs, voice, ceilings, colour
 
     /// The switch's key in the saved JSON, the raw value followed by `On`, such as `glowOn`. It must
     /// stay the same from one version to the next.
@@ -18,8 +19,8 @@ public enum Effect: String, CaseIterable, Sendable {
 
 /// The groups the tuning panel shows the parameters in, in the order it shows them.
 public enum TuningGroup: String, Sendable, CaseIterable {
-    case eye, glow, rays, sparks, embers, colourBand, warp, loudness, pulse, highs, voice, ceilings, colour, rest,
-        bands, normalisation, beats, drama
+    case eye, glow, rays, sparks, embers, colourBand, beams, warp, loudness, pulse, highs, voice, ceilings, colour,
+        rest, bands, normalisation, beats, drama
 
     /// The effect whose switch the tuning panel shows under the group's heading: the effect of the
     /// same name, or `nil` for a group that has none.
@@ -30,6 +31,7 @@ public enum TuningGroup: String, Sendable, CaseIterable {
         case .sparks: .sparks
         case .embers: .embers
         case .colourBand: .colourBand
+        case .beams: .beams
         case .warp: .warp
         case .loudness: .loudness
         case .pulse: .pulse
@@ -50,6 +52,7 @@ public enum TuningGroup: String, Sendable, CaseIterable {
         case .sparks: "Sparks"
         case .embers: "Embers"
         case .colourBand: "Colour band"
+        case .beams: "Beams"
         case .warp: "Warp"
         case .loudness: "Loudness"
         case .pulse: "Pulse"
@@ -176,6 +179,14 @@ extension Tuning {
         TuningParameter("colourBandSpeed", "Speed", .colourBand, 0.05 ... 2, \.colourBandSpeed, needs: [.colourBand]),
         TuningParameter("colourBandTrigger", "Trigger level", .colourBand, 0.05 ... 0.95, \.colourBandTrigger, needs: [.colourBand, .highs]),
         TuningParameter("colourBandInterval", "Interval", unit: "s", .colourBand, 0.5 ... 20, \.colourBandInterval, needs: [.colourBand, .highs]),
+
+        // Beams
+        TuningParameter("beamBrightness", "Brightness", .beams, 0 ... 8, \.beamBrightness, needs: [.beams]),
+        TuningParameter("beamWidth", "Width", .beams, 0.002 ... 0.03, \.beamWidth, needs: [.beams]),
+        TuningParameter("beamTail", "Tail length", .beams, 0.02 ... 0.5, \.beamTail, needs: [.beams]),
+        TuningParameter("beamSpeed", "Speed", .beams, 0.02 ... 1, \.beamSpeed, needs: [.beams]),
+        TuningParameter("beamExitReach", "Exit reach", .beams, 0 ... 0.7, \.beamExitReach, needs: [.beams]),
+        TuningParameter("beamLaunchRate", "Launch rate (stand-in)", .beams, 0 ... 10, \.beamLaunchRate, needs: [.beams]),
 
         // Warp
         TuningParameter("ringWidth", "Ring width", .warp, 0.02 ... 0.25, \.ringWidth, needs: [.warp, .pulse]),

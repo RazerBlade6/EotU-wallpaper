@@ -30,10 +30,10 @@ private func tuning(_ value: (TuningParameter) -> Double) -> Tuning {
     let children = Mirror(reflecting: Tuning.defaults).children
     let values = children.filter { $0.value is Double }
     let labels = values.compactMap(\.label)
-    #expect(children.count == 117)
-    #expect(values.count == 116)
-    #expect(labels.count == 116)
-    #expect(Tuning.parameters.count == 116)
+    #expect(children.count == 123)
+    #expect(values.count == 122)
+    #expect(labels.count == 122)
+    #expect(Tuning.parameters.count == 122)
 
     let keys = Tuning.parameters.map(\.key)
     #expect(Set(keys).count == keys.count)
@@ -90,7 +90,10 @@ private func tuning(_ value: (TuningParameter) -> Double) -> Tuning {
         rayLength: 0.3,
         rayOnset: 0.03,
         sparkStrength: 1.5,
-        emberStrength: 1
+        emberStrength: 1,
+        // The beams' strength is their brightness, and their colour the eye's.
+        beamStrength: 2.5,
+        beamColour: SIMD3(0.4, 4.0 / 15.0, 2.0 / 3.0)
     )
     // The embers' colour is the eye's, #6644AA, with its brightness 0.75 of the eye's and its hue and
     // saturation kept: every component times 0.75.
@@ -215,11 +218,12 @@ private func expectValid(_ tuning: Tuning) {
 
 @Test func theEffectsAreInThePanelsOrderWithTheirKeys() {
     #expect(Effect.allCases == [
-        .glow, .rays, .sparks, .embers, .colourBand, .warp, .loudness, .pulse, .highs, .voice, .ceilings, .colour,
+        .glow, .rays, .sparks, .embers, .colourBand, .beams, .warp, .loudness, .pulse, .highs, .voice, .ceilings,
+        .colour,
     ])
     #expect(Effect.allCases.map(\.key) == [
-        "glowOn", "raysOn", "sparksOn", "embersOn", "colourBandOn", "warpOn", "loudnessOn", "pulseOn", "highsOn",
-        "voiceOn", "ceilingsOn", "colourOn",
+        "glowOn", "raysOn", "sparksOn", "embersOn", "colourBandOn", "beamsOn", "warpOn", "loudnessOn", "pulseOn",
+        "highsOn", "voiceOn", "ceilingsOn", "colourOn",
     ])
     // Each group with an effect has the one of its own name, and the groups give them in order.
     #expect(TuningGroup.allCases.compactMap(\.effect) == Effect.allCases)
@@ -292,6 +296,9 @@ private let expectedNeeds: [String: [Effect]] = [
     "colourBandWidth": [.colourBand], "colourBandSpeed": [.colourBand],
     "colourBandTrigger": [.colourBand, .highs], "colourBandInterval": [.colourBand, .highs],
 
+    "beamBrightness": [.beams], "beamWidth": [.beams], "beamTail": [.beams], "beamSpeed": [.beams],
+    "beamExitReach": [.beams], "beamLaunchRate": [.beams],
+
     "ringWidth": [.warp, .pulse], "bulgeRadius": [.warp, .pulse],
 
     "loudnessCurve": [.loudness], "loudnessSmoothing": [.loudness], "loudnessSettle": [.loudness],
@@ -325,7 +332,7 @@ private let expectedNeeds: [String: [Effect]] = [
     for parameter in Tuning.parameters where [.eye, .glow, .rays].contains(parameter.group) {
         #expect(parameter.needs.isEmpty, "\(parameter.key)")
     }
-    #expect(Tuning.parameters.filter { !$0.needs.isEmpty }.count == 75)
+    #expect(Tuning.parameters.filter { !$0.needs.isEmpty }.count == 81)
 }
 
 @Test func aParameterIsLiveOnlyWhileEverySwitchItNeedsIsOn() throws {

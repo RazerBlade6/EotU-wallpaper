@@ -35,8 +35,8 @@ private final class Harness {
 
 @Test func sceneStatsLineHasTheAgreedShape() {
     #expect(
-        SceneDriver.statsLine(swell: 0.416, flowSpeed: 0.35, sparks: 212, embers: 30, wake: 1)
-            == "scene: swell 0.42, flow 0.35, 212 sparks, 30 embers, wake 1.00"
+        SceneDriver.statsLine(swell: 0.416, flowSpeed: 0.35, sparks: 212, embers: 30, beams: 8, wake: 1)
+            == "scene: swell 0.42, flow 0.35, 212 sparks, 30 embers, 8 beams, wake 1.00"
     )
 }
 
@@ -212,4 +212,20 @@ private func wakeUp(_ harness: Harness, from start: Double = 100) -> Double {
     // With sources, the scene has embers once it has moved on for a while.
     harness.run(frames: 120)
     #expect(!harness.driver.live.director.scene.embers.isEmpty)
+}
+
+@MainActor
+@Test func theMazeRoutesAreTheDirectors() {
+    let harness = Harness()
+    #expect(harness.driver.mazeRoutes.isEmpty)
+    let route = MazeRoute(
+        points: (0 ... 100).map { SIMD2(0.1 + Float($0) * 0.005, 0) },
+        spacing: 0.005, exitIndex: 40, opening: 0, isAlternative: false
+    )
+    harness.driver.mazeRoutes = [route]
+    #expect(harness.driver.live.director.mazeRoutes == [route])
+    // With routes, the scene has beams once it has moved on for a while.
+    harness.run(frames: 120)
+    #expect(harness.driver.live.director.beamCount > 0)
+    #expect(!harness.driver.live.director.scene.beams.isEmpty)
 }

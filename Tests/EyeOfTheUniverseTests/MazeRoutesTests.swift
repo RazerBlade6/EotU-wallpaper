@@ -136,6 +136,29 @@ private func sourceRadius(of point: SIMD2<Float>) -> Float {
 }
 
 @MainActor
+@Test func theDriverHandsTheLoadersRoutesToTheDirector() async throws {
+    let device = try #require(MTLCreateSystemDefaultDevice())
+    let renderer = try Renderer(device: device)
+    let loader = DistanceFieldLoader(renderer: renderer, device: device)
+    let driver = SceneDriver { .silent }
+    // As the app delegate wires them: the routes the loader has now, and those it hands on later.
+    driver.mazeRoutes = loader.mazeRoutes
+    loader.onMazeRoutes = { [weak driver] routes in driver?.mazeRoutes = routes }
+    #expect(driver.live.director.mazeRoutes.isEmpty)
+
+    loader.start()
+    await loader.waitUntilFinished()
+    let baked = try EyeStencil.loadMazeRoutes()
+    #expect(driver.mazeRoutes == baked)
+    #expect(driver.live.director.mazeRoutes == baked)
+    // And the beams run on them.
+    for index in 0 ..< 120 {
+        _ = driver.scene(at: Double(index) / 60)
+    }
+    #expect(driver.live.director.beamCount > 0)
+}
+
+@MainActor
 @Test func aMissingOrBrokenRoutesFileLeavesTheRoutesEmptyButNotTheField() async throws {
     let device = try #require(MTLCreateSystemDefaultDevice())
     let failures: [@Sendable () throws -> [MazeRoute]] = [

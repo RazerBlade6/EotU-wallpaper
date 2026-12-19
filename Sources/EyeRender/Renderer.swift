@@ -12,10 +12,10 @@ import Synchronization
 /// 112, `ringRadii` at 128 and `ringStrengths` at 144 (`SIMD4<Float>`, like `float4`, is 16-byte
 /// aligned), then `ringWidth` at 160, `bulgeRadius` at 164, `rayStrength` at 168, `rayLength` at 172,
 /// `rayOnset` at 176, `sparkStrength` at 180, `rayShimmer` at 184 and `rayShimmerPhase` at 188, then
-/// `emberColour` at 192, `emberStrength` at 208, `colourBandWidth` at 212 and the two unused values
-/// `padding0` and `padding1` at 216 and 220, then `colourBand0` to `colourBand3` at 224, 240, 256 and
-/// 272 and `colourBandRadii` at 288, 304 bytes in all, a multiple of the alignment, so neither Swift
-/// nor Metal pads the struct.
+/// `emberColour` at 192, `emberStrength` at 208, `colourBandWidth` at 212, `beamStrength` at 216 and
+/// the unused value `padding0` at 220, then `colourBand0` to `colourBand3` at 224, 240, 256 and 272,
+/// `colourBandRadii` at 288 and `beamColour` at 304, 320 bytes in all, a multiple of the alignment, so
+/// neither Swift nor Metal pads the struct.
 public struct SceneUniforms: Equatable, Sendable {
     /// The drawable's size in pixels.
     public var resolution: SIMD2<Float>
@@ -102,9 +102,11 @@ public struct SceneUniforms: Equatable, Sendable {
     /// share of the eye's colour falls to 1/e this far either side of its radius; never below 1e-6
     /// eye radii.
     public var colourBandWidth: Float
-    /// Unused, and 0: they keep the colour bands' colours on a 16-byte boundary.
+    /// The beams' brightness, as a multiple of their colour, for a segment of brightness 1; never
+    /// negative, and 0 is no beams, as it is whenever the scene has none.
+    public var beamStrength: Float
+    /// Unused, and 0: it keeps the colour bands' colours on a 16-byte boundary.
     public var padding0: Float = 0
-    public var padding1: Float = 0
     /// The four colour bands, in the order they are applied: red, green and blue in linear light, and
     /// in the fourth value how fully the band's colour replaces the eye's at its radius, between 0 and
     /// 1, with 0 no band.
@@ -115,6 +117,8 @@ public struct SceneUniforms: Equatable, Sendable {
     /// The four colour bands' distances from the eye's centre, in source pixels, in the order of
     /// `colourBand0` to `colourBand3`.
     public var colourBandRadii: SIMD4<Float>
+    /// The beams' colour in linear light, red, green and blue; the fourth value is unused.
+    public var beamColour: SIMD4<Float>
 
     public init(
         resolution: SIMD2<Float>,
@@ -151,7 +155,9 @@ public struct SceneUniforms: Equatable, Sendable {
         emberStrength: Float = 0,
         colourBands: [SIMD4<Float>] = [],
         colourBandRadii: SIMD4<Float> = .zero,
-        colourBandWidth: Float
+        colourBandWidth: Float,
+        beamColour: SIMD4<Float> = SIMD4(0, 0, 0, 1),
+        beamStrength: Float = 0
     ) {
         self.resolution = resolution
         self.artCentre = artCentre
@@ -193,6 +199,8 @@ public struct SceneUniforms: Equatable, Sendable {
         colourBand3 = band(3)
         self.colourBandRadii = colourBandRadii
         self.colourBandWidth = colourBandWidth
+        self.beamColour = beamColour
+        self.beamStrength = beamStrength
     }
 
     /// The uniforms for drawing `scene` from a field laid out as `geometry`, on a target of `width` x
@@ -224,7 +232,9 @@ public struct SceneUniforms: Equatable, Sendable {
     /// rest ignored: each band's colour in linear light, with its strength held between 0 and 1 beside
     /// it, and its radius in source pixels, the eye radii it is given in times the geometry's radius,
     /// as the shader measures the distance from the eye's centre. The bands' width is carried in source
-    /// pixels likewise, from no less than 1e-6 eye radii, so the shader never divides by zero.
+    /// pixels likewise, from no less than 1e-6 eye radii, so the shader never divides by zero. The
+    /// beams' strength is no less than 0, and 0 when the scene has no beams, as the embers' is, and
+    /// their colour is carried in linear light.
     public init(scene: SceneState, geometry: ArtGeometry, width: Int, height: Int, ditherStep: Float = 0) {
         let pixelsPerUnit = 0.5 * Float(min(width, height))
         let unitsPerSourcePixel = scene.eyeScale / geometry.radius
@@ -279,7 +289,9 @@ public struct SceneUniforms: Equatable, Sendable {
                 return colour
             },
             colourBandRadii: bandRadii,
-            colourBandWidth: max(scene.colourBandWidth, 1e-6) * geometry.radius
+            colourBandWidth: max(scene.colourBandWidth, 1e-6) * geometry.radius,
+            beamColour: linear(scene.beamColour),
+            beamStrength: scene.beams.isEmpty ? 0 : max(scene.beamStrength, 0)
         )
     }
 
@@ -328,6 +340,8 @@ public enum RendererError: Error, CustomStringConvertible {
     case noRayTexture(width: Int, height: Int)
     case noSparkTexture(width: Int, height: Int)
     case noSparkBuffer
+    case noBeamTexture(width: Int, height: Int)
+    case noBeamBuffer
 
     public var description: String {
         switch self {
@@ -351,12 +365,17 @@ public enum RendererError: Error, CustomStringConvertible {
             "could not create a \(width) x \(height) texture for the sparks"
         case .noSparkBuffer:
             "could not create a Metal buffer for the sparks"
+        case .noBeamTexture(let width, let height):
+            "could not create a \(width) x \(height) texture for the beams"
+        case .noBeamBuffer:
+            "could not create a Metal buffer for the beams"
         }
     }
 }
 
 /// The buffers the sparks and the embers reach the GPU in, each able to hold `ParticleSystem.hardCap`
-/// sparks followed by `EmberSystem.hardCap` embers.
+/// sparks followed by `EmberSystem.hardCap` embers, or, in a pool of their own, the buffers the beams'
+/// segments reach it in, each able to hold `Renderer.beamSegmentLimit` of them.
 ///
 /// A buffer is copied into on the CPU while the GPU may still be reading the frames before, so it
 /// must not be one a frame in flight reads: each frame takes a free buffer, or makes one when none is
@@ -383,9 +402,10 @@ private final class SparkBufferPool: Sendable {
 }
 
 /// Draws the scene: a light pass and a ray pass at half resolution when the scene has rays, a spark
-/// pass at full resolution when it has sparks or embers, then a composite pass into the target,
-/// reading the eye's distance field for the eye and its glow, the ray pass's texture for the rays and
-/// the spark pass's for the sparks and the embers.
+/// pass at full resolution when it has sparks or embers, a beam pass over the artwork at half its
+/// resolution when it has beams, then a composite pass into the target, reading the eye's distance
+/// field for the eye and its glow, the ray pass's texture for the rays, the spark pass's for the
+/// sparks and the embers and the beam pass's for the beams.
 ///
 /// One instance serves every display: composite pipelines are cached per pixel format, the other
 /// passes' pipelines are built once, and the field and its sampler are shared. The field is made in
@@ -398,6 +418,7 @@ public final class Renderer {
     public nonisolated static let rayFragmentFunctionName = "rays_fragment"
     public nonisolated static let sparkVertexFunctionName = "spark_vertex"
     public nonisolated static let sparkFragmentFunctionName = "spark_fragment"
+    public nonisolated static let beamVertexFunctionName = "beam_vertex"
 
     /// The format of the light pass's and the ray pass's textures: one channel, and enough precision
     /// that the light summed along a ray does not band.
@@ -407,6 +428,14 @@ public final class Renderer {
     /// embers, each a float so that overlapping sparks sum beyond 1 without clipping, and blendable,
     /// which the additive sum needs.
     public nonisolated static let sparkPixelFormat: MTLPixelFormat = .rg16Float
+
+    /// The format of the beam pass's texture: one channel, a float, and blendable, which taking the
+    /// greater of two segments' light needs.
+    public nonisolated static let beamPixelFormat: MTLPixelFormat = .r16Float
+
+    /// The most beam segments drawn in a frame: `BeamSystem.segmentLimit` for each of
+    /// `BeamSystem.hardCap` beams. Those beyond it are ignored.
+    public nonisolated static let beamSegmentLimit = BeamSystem.hardCap * BeamSystem.segmentLimit
 
     /// How many target sizes the half-resolution and spark textures are kept for, together: one for
     /// each display, with room for the preview window being resized. Beyond it the least recently
@@ -433,11 +462,17 @@ public final class Renderer {
     private let rayPipeline: any MTLRenderPipelineState
     private let sparkPipeline: any MTLRenderPipelineState
     private let emberPipeline: any MTLRenderPipelineState
+    private let beamPipeline: any MTLRenderPipelineState
     private var pipelines: [MTLPixelFormat: any MTLRenderPipelineState] = [:]
     private var distanceField: (any MTLTexture)?
     /// The textures of each target size drawn with rays or sparks, the most recently drawn size last.
     private var targets: [TargetTextures] = []
     private let sparkBuffers = SparkBufferPool()
+    /// The beam pass's texture, made on first need. It covers the artwork, whatever the target, so one
+    /// serves every target: each frame's beam pass and composite pass are encoded together, and Metal
+    /// keeps a later frame's beam pass from writing it until the frames before have read it.
+    private var beamTexture: (any MTLTexture)?
+    private let beamBuffers = SparkBufferPool()
 
     /// Whether the distance field has arrived; until it has, frames are black.
     public var hasDistanceField: Bool { distanceField != nil }
@@ -452,6 +487,13 @@ public final class Renderer {
     /// How many buffers the renderer has made for the sparks and the embers: as many as there have been
     /// frames with sparks or embers in flight at once.
     public private(set) var sparkBufferCount = 0
+
+    /// Whether the renderer has made the beam pass's texture: whether it has drawn a frame with beams.
+    public var hasBeamTexture: Bool { beamTexture != nil }
+
+    /// How many buffers the renderer has made for the beams: as many as there have been frames with
+    /// beams in flight at once.
+    public private(set) var beamBufferCount = 0
 
     /// Uses an already compiled library, so callers that compile it themselves do not compile twice.
     public init(device: any MTLDevice, library: any MTLLibrary, geometry: ArtGeometry = EyeArt.geometry) throws {
@@ -480,6 +522,7 @@ public final class Renderer {
         rayPipeline = try Self.makeRayPipeline(device: device, library: library)
         sparkPipeline = try Self.makeSparkPipeline(device: device, library: library)
         emberPipeline = try Self.makeEmberPipeline(device: device, library: library)
+        beamPipeline = try Self.makeBeamPipeline(device: device, library: library)
     }
 
     /// Compiles the bundled shader sources.
@@ -575,7 +618,7 @@ public final class Renderer {
             fragment: sparkFragmentFunctionName,
             label: "Sparks",
             pixelFormat: sparkPixelFormat,
-            additive: true,
+            blending: .add,
             writeMask: .red
         )
     }
@@ -593,14 +636,43 @@ public final class Renderer {
             fragment: sparkFragmentFunctionName,
             label: "Embers",
             pixelFormat: sparkPixelFormat,
-            additive: true,
+            blending: .add,
             writeMask: .green
         )
     }
 
+    /// Builds the beam pass's pipeline without a renderer, for callers off the main actor: its own
+    /// vertex function, which places a segment over the artwork, and the sparks' fragment function.
+    /// Its blending keeps the greater of what is there and what is drawn, so overlapping segments,
+    /// of one beam or of beams sharing a channel, do not add up.
+    public nonisolated static func makeBeamPipeline(
+        device: any MTLDevice,
+        library: any MTLLibrary
+    ) throws -> any MTLRenderPipelineState {
+        try makePipeline(
+            device: device,
+            library: library,
+            vertex: beamVertexFunctionName,
+            fragment: sparkFragmentFunctionName,
+            label: "Beams",
+            pixelFormat: beamPixelFormat,
+            blending: .maximum
+        )
+    }
+
+    /// How a pipeline blends what it draws with what is there.
+    private enum Blending {
+        /// No blending: what is drawn replaces what is there.
+        case none
+        /// The sum of the two, both factors one.
+        case add
+        /// The greater of the two.
+        case maximum
+    }
+
     /// A pipeline of the vertex function named `vertex`, the full-screen one unless given, and the
-    /// fragment function named `fragment`, drawing into `pixelFormat`, with additive blending if
-    /// `additive`, and writing the channels of `writeMask`.
+    /// fragment function named `fragment`, drawing into `pixelFormat`, with `blending`, and writing the
+    /// channels of `writeMask`.
     private nonisolated static func makePipeline(
         device: any MTLDevice,
         library: any MTLLibrary,
@@ -608,7 +680,7 @@ public final class Renderer {
         fragment fragmentName: String,
         label: String,
         pixelFormat: MTLPixelFormat,
-        additive: Bool = false,
+        blending: Blending = .none,
         writeMask: MTLColorWriteMask = .all
     ) throws -> any MTLRenderPipelineState {
         guard let vertex = library.makeFunction(name: vertexName) else {
@@ -624,10 +696,11 @@ public final class Renderer {
         let attachment = descriptor.colorAttachments[0]!
         attachment.pixelFormat = pixelFormat
         attachment.writeMask = writeMask
-        if additive {
+        if blending != .none {
+            let operation: MTLBlendOperation = blending == .maximum ? .max : .add
             attachment.isBlendingEnabled = true
-            attachment.rgbBlendOperation = .add
-            attachment.alphaBlendOperation = .add
+            attachment.rgbBlendOperation = operation
+            attachment.alphaBlendOperation = operation
             attachment.sourceRGBBlendFactor = .one
             attachment.sourceAlphaBlendFactor = .one
             attachment.destinationRGBBlendFactor = .one
@@ -710,6 +783,36 @@ public final class Renderer {
         return sparks
     }
 
+    /// The beam texture, made on first use and kept: half the artwork's size, rounded up, so that it
+    /// covers the artwork's whole rectangle.
+    private func beamTarget() throws -> any MTLTexture {
+        if let beamTexture {
+            return beamTexture
+        }
+        let width = (geometry.width + 1) / 2
+        let height = (geometry.height + 1) / 2
+        let texture = try makePassTexture(
+            "Beams", pixelFormat: Self.beamPixelFormat, width: width, height: height,
+            error: .noBeamTexture(width: width, height: height)
+        )
+        beamTexture = texture
+        return texture
+    }
+
+    /// A buffer for the beams' segments of one frame: a free one from the pool, or a new one.
+    private func takeBeamBuffer() throws -> SparkBufferPool.Buffer {
+        if let buffer = beamBuffers.take() {
+            return buffer
+        }
+        let length = Self.beamSegmentLimit * MemoryLayout<Spark>.stride
+        guard let buffer = device.makeBuffer(length: length, options: .storageModeShared) else {
+            throw RendererError.noBeamBuffer
+        }
+        buffer.label = "Beams"
+        beamBufferCount += 1
+        return SparkBufferPool.Buffer(buffer: buffer)
+    }
+
     /// Where the embers start in a spark buffer, in bytes: after room for `ParticleSystem.hardCap`
     /// sparks.
     private nonisolated static let emberBufferOffset = ParticleSystem.hardCap * MemoryLayout<Spark>.stride
@@ -789,15 +892,61 @@ public final class Renderer {
         encoder.endEncoding()
     }
 
+    /// Encodes the beam pass into `target`, cleared to 0 first: the first `count` segments of
+    /// `buffer`, in source pixels, drawn over the artwork with the greatest of their lights kept. One
+    /// instanced draw, a quad of four vertices per segment.
+    private func encodeBeamPass(
+        uniforms: inout SceneUniforms,
+        buffer: any MTLBuffer,
+        count: Int,
+        into target: any MTLTexture,
+        commandBuffer: any MTLCommandBuffer
+    ) throws {
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = target
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        pass.colorAttachments[0].storeAction = .store
+        guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else {
+            throw RendererError.noRenderEncoder
+        }
+        encoder.label = "Beams"
+        encoder.setRenderPipelineState(beamPipeline)
+        encoder.setVertexBytes(&uniforms, length: MemoryLayout<SceneUniforms>.stride, index: 0)
+        encoder.setVertexBuffer(buffer, offset: 0, index: 1)
+        encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: count)
+        encoder.endEncoding()
+    }
+
+    /// Copies the first `count` of `segments`, in eye units, into `buffer` in source pixels, where
+    /// the beam pass places them: each end at the eye's centre plus its position, y flipped, times the
+    /// eye's radius, and its size times the radius.
+    private func copyBeams(_ segments: [Spark], count: Int, into buffer: any MTLBuffer) {
+        let centre = geometry.centre
+        let radius = geometry.radius
+        let destination = buffer.contents().bindMemory(to: Spark.self, capacity: count)
+        for index in 0 ..< count {
+            let segment = segments[index]
+            destination[index] = Spark(
+                head: centre + SIMD2(segment.head.x, -segment.head.y) * radius,
+                tail: centre + SIMD2(segment.tail.x, -segment.tail.y) * radius,
+                size: segment.size * radius,
+                brightness: segment.brightness
+            )
+        }
+    }
+
     /// Encodes one frame of `scene` into `texture`.
     ///
     /// With rays, and the distance field, the light pass and the ray pass go first, into the
     /// half-resolution textures kept for the target's size; with sparks or embers, and the field, the
     /// spark pass follows, into the spark texture kept for it, from a buffer the sparks and the embers
-    /// are copied into, at most `ParticleSystem.hardCap` sparks and `EmberSystem.hardCap` embers. The
-    /// composite pass clears to opaque black, so a frame without the distance field is black. Returns
-    /// the command buffer uncommitted, so the caller can present a drawable and commit; the spark
-    /// buffer goes back to the pool when the command buffer completes.
+    /// are copied into, at most `ParticleSystem.hardCap` sparks and `EmberSystem.hardCap` embers; with
+    /// beams, and the field, the beam pass follows, into the beam texture, from a buffer of their own
+    /// the beams' segments are copied into, at most `beamSegmentLimit` of them. The composite pass
+    /// clears to opaque black, so a frame without the distance field is black. Returns the command
+    /// buffer uncommitted, so the caller can present a drawable and commit; the spark and beam buffers
+    /// go back to their pools when the command buffer completes.
     public func encodeFrame(scene: SceneState, into texture: any MTLTexture) throws -> any MTLCommandBuffer {
         let pipeline = try preparePipeline(for: texture.pixelFormat)
         guard let commandBuffer = commandQueue.makeCommandBuffer() else {
@@ -814,8 +963,16 @@ public final class Renderer {
         )
         let sparkCount = uniforms.sparkStrength > 0 ? min(scene.sparks.count, ParticleSystem.hardCap) : 0
         let emberCount = uniforms.emberStrength > 0 ? min(scene.embers.count, EmberSystem.hardCap) : 0
-        let sparkBuffer = distanceField != nil && (sparkCount > 0 || emberCount > 0) ? try takeSparkBuffer() : nil
+        let beamCount = uniforms.beamStrength > 0 ? min(scene.beams.count, Self.beamSegmentLimit) : 0
+        var sparkBuffer: SparkBufferPool.Buffer?
+        var beamBuffer: SparkBufferPool.Buffer?
         do {
+            if distanceField != nil, sparkCount > 0 || emberCount > 0 {
+                sparkBuffer = try takeSparkBuffer()
+            }
+            if distanceField != nil, beamCount > 0 {
+                beamBuffer = try takeBeamBuffer()
+            }
             try encodePasses(
                 uniforms: &uniforms,
                 sparks: scene.sparks,
@@ -823,14 +980,20 @@ public final class Renderer {
                 embers: scene.embers,
                 emberCount: emberCount,
                 sparkBuffer: sparkBuffer?.buffer,
+                beams: scene.beams,
+                beamCount: beamCount,
+                beamBuffer: beamBuffer?.buffer,
                 pipeline: pipeline,
                 into: texture,
                 commandBuffer: commandBuffer
             )
         } catch {
-            // The command buffer is dropped uncommitted, so no frame reads the buffer.
+            // The command buffer is dropped uncommitted, so no frame reads the buffers.
             if let sparkBuffer {
                 sparkBuffers.giveBack(sparkBuffer)
+            }
+            if let beamBuffer {
+                beamBuffers.giveBack(beamBuffer)
             }
             throw error
         }
@@ -840,13 +1003,20 @@ public final class Renderer {
                 pool.giveBack(sparkBuffer)
             }
         }
+        if let beamBuffer {
+            let pool = beamBuffers
+            commandBuffer.addCompletedHandler { _ in
+                pool.giveBack(beamBuffer)
+            }
+        }
         return commandBuffer
     }
 
-    /// Encodes the passes of one frame into `commandBuffer`: those of the rays and the sparks the
-    /// uniforms ask for, then the composite pass into `texture`. With `sparkBuffer`, the first
-    /// `sparkCount` of `sparks` are copied into its start and the first `emberCount` of `embers` after
-    /// room for `ParticleSystem.hardCap` sparks, and both are drawn.
+    /// Encodes the passes of one frame into `commandBuffer`: those of the rays, the sparks and the
+    /// beams the uniforms ask for, then the composite pass into `texture`. With `sparkBuffer`, the
+    /// first `sparkCount` of `sparks` are copied into its start and the first `emberCount` of `embers`
+    /// after room for `ParticleSystem.hardCap` sparks, and both are drawn. With `beamBuffer`, the first
+    /// `beamCount` of `beams` are copied into it in source pixels, and drawn.
     private func encodePasses(
         uniforms: inout SceneUniforms,
         sparks: [Spark],
@@ -854,6 +1024,9 @@ public final class Renderer {
         embers: [Spark],
         emberCount: Int,
         sparkBuffer: (any MTLBuffer)?,
+        beams: [Spark],
+        beamCount: Int,
+        beamBuffer: (any MTLBuffer)?,
         pipeline: any MTLRenderPipelineState,
         into texture: any MTLTexture,
         commandBuffer: any MTLCommandBuffer
@@ -896,6 +1069,16 @@ public final class Renderer {
             sparkTexture = target
         }
 
+        var beamLight: (any MTLTexture)?
+        if let beamBuffer {
+            let target = try beamTarget()
+            copyBeams(beams, count: beamCount, into: beamBuffer)
+            try encodeBeamPass(
+                uniforms: &uniforms, buffer: beamBuffer, count: beamCount, into: target, commandBuffer: commandBuffer
+            )
+            beamLight = target
+        }
+
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = texture
         pass.colorAttachments[0].loadAction = .clear
@@ -910,10 +1093,12 @@ public final class Renderer {
             encoder.setRenderPipelineState(pipeline)
             encoder.setFragmentBytes(&uniforms, length: MemoryLayout<SceneUniforms>.stride, index: 0)
             encoder.setFragmentTexture(distanceField, index: 0)
-            // Without rays, or without sparks and embers, the shader does not read texture 1 or 2; the
-            // field stands in for them, so that every texture the function declares is bound.
+            // Without rays, without sparks and embers, or without beams, the shader does not read
+            // texture 1, 2 or 3; the field stands in for them, so that every texture the function
+            // declares is bound.
             encoder.setFragmentTexture(rays ?? distanceField, index: 1)
             encoder.setFragmentTexture(sparkTexture ?? distanceField, index: 2)
+            encoder.setFragmentTexture(beamLight ?? distanceField, index: 3)
             encoder.setFragmentSamplerState(sampler, index: 0)
             // One triangle covering the viewport, generated in the vertex shader.
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)

@@ -100,6 +100,17 @@ public struct SceneState: Sendable, Equatable {
     /// The colour bands' width, shared by all of them, in eye radii: a band's share of the eye's colour
     /// falls to 1/e this far either side of its radius.
     public var colourBandWidth: Float
+    /// The beams to draw, as `BeamSystem.segments(routes:)` gives them: each beam cut into segments
+    /// along its route through the eye's maze, in eye units rather than scene units, so that they are
+    /// drawn over the artwork and bend with it. The renderer draws no more than
+    /// `BeamSystem.hardCap` times `BeamSystem.segmentLimit` and ignores the rest.
+    public var beams: [Spark]
+    /// The beams' brightness, as a multiple of `beamColour` in linear light, for a segment of
+    /// brightness 1. 0 is no beams.
+    public var beamStrength: Float
+    /// The beams' colour, in Display P3 and gamma-encoded like `colour`. The beams are light in a
+    /// colour of their own, the eye's, rather than in the glow's.
+    public var beamColour: SIMD3<Float>
 
     /// The glow's colour at rest: the reference shade, sRGB #9C92FF, converted to Display P3. It is
     /// lighter than the eye's own colour, so the eye stands out against its glow as a wallpaper.
@@ -108,8 +119,8 @@ public struct SceneState: Sendable, Equatable {
     /// Without a halo or haze strength there is no glow, without a wobble, ring strength or bulge no
     /// warp, without a ray strength no rays, without a shimmer depth no shimmer, and without sparks or
     /// a spark strength no sparks, and without embers or an ember strength no embers, and without
-    /// colour bands the eye is in its one colour, so callers that give only a scale and a colour draw
-    /// the bare, undistorted eye.
+    /// colour bands the eye is in its one colour, and without beams or a beam strength no beams, so
+    /// callers that give only a scale and a colour draw the bare, undistorted eye.
     public init(
         eyeScale: Float,
         colour: SIMD3<Float>,
@@ -138,7 +149,10 @@ public struct SceneState: Sendable, Equatable {
         emberStrength: Float = 0,
         emberColour: SIMD3<Float> = .zero,
         colourBands: [ColourBand] = [],
-        colourBandWidth: Float = 0.08
+        colourBandWidth: Float = 0.08,
+        beams: [Spark] = [],
+        beamStrength: Float = 0,
+        beamColour: SIMD3<Float> = .zero
     ) {
         self.eyeScale = eyeScale
         self.colour = colour
@@ -168,17 +182,22 @@ public struct SceneState: Sendable, Equatable {
         self.emberColour = emberColour
         self.colourBands = colourBands
         self.colourBandWidth = colourBandWidth
+        self.beams = beams
+        self.beamStrength = beamStrength
+        self.beamColour = beamColour
     }
 
     /// The eye at rest, with the static soft glow of the rest pose, its rays at their minimum and
     /// without a shimmer, and no wobble, rings or bulge: the rest pose is undistorted. It has no sparks
     /// or embers either, since the rest pose has no particles; its spark and ember strengths are the
     /// ones they are drawn at when there are some. It has no colour bands, and their width is the one
-    /// they are drawn at when there are some.
+    /// they are drawn at when there are some. It has no beams either; their strength and colour are
+    /// the ones they are drawn at when there are some.
     /// The colour is the artwork's #6644AA taken as Display P3 components, which is more vivid than
     /// the sRGB original; it is deliberately darker than the glow, so that the eye stands out as a
     /// wallpaper. The scale, the colours, the glow's strengths and lengths, the rays' strength, length
-    /// and onset, the sparks' strength and the colour bands' width are tuning values: this is the rest
+    /// and onset, the sparks' strength, the colour bands' width and the beams' strength are tuning
+    /// values: this is the rest
     /// pose of `Tuning.defaults`, whose values are baked in there and tuned by the user at M7.3.
     public static let rest = Tuning.defaults.restScene
 }

@@ -145,6 +145,25 @@ public struct Tuning: Sendable, Equatable {
     /// The shortest time between the launches of two colour bands, in seconds.
     public var colourBandInterval: Double = 3
 
+    // MARK: Beams
+
+    /// The beams' light, as a multiple of their colour in linear light, at a beam's head. 0 is no
+    /// beams.
+    public var beamBrightness: Double = 2.5
+    /// A beam's width, in eye radii: the distance from its centre line at which its light has fallen
+    /// to 1/e.
+    public var beamWidth: Double = 0.006
+    /// How far behind its head a beam's tail reaches, in eye radii.
+    public var beamTail: Double = 0.10
+    /// How fast a beam's head travels along its route, in eye radii a second.
+    public var beamSpeed: Double = 0.15
+    /// How far beyond its route's opening a beam flies on, fading as it goes, in eye radii. 0 is gone
+    /// at the opening.
+    public var beamExitReach: Double = 0.25
+    /// How many beams the stand-in launcher launches a second, on routes chosen at random, until the
+    /// voice launches them.
+    public var beamLaunchRate: Double = 2
+
     // MARK: Warp
 
     /// The shockwave rings' width, in scene units: a ring's push falls to 1/e this far either side of
@@ -398,10 +417,11 @@ public struct Tuning: Sendable, Equatable {
     // MARK: Derived values
 
     /// The rest pose for this tuning: the eye at its rest size and colour, with the static soft glow
-    /// and the rays at their minimum, and no wobble, rings, bulge, sparks, embers or colour bands. The
-    /// embers' strength is the one they are drawn at when there are some, and their colour the eye's
-    /// with its brightness multiplied by the embers' shade; the colour bands' width is likewise the one
-    /// they are drawn at.
+    /// and the rays at their minimum, and no wobble, rings, bulge, sparks, embers, colour bands or
+    /// beams. The embers' strength is the one they are drawn at when there are some, and their colour
+    /// the eye's with its brightness multiplied by the embers' shade; the colour bands' width is
+    /// likewise the one they are drawn at, and so are the beams' strength, their brightness, and their
+    /// colour, the eye's.
     public var restScene: SceneState {
         let tuning = clamped()
         let emberColour = SIMD3(tuning.eyeRed, tuning.eyeGreen, tuning.eyeBlue).shifted(
@@ -425,7 +445,9 @@ public struct Tuning: Sendable, Equatable {
             sparkStrength: Float(tuning.sparkStrength),
             emberStrength: Float(tuning.emberStrength),
             emberColour: SIMD3(Float(emberColour.x), Float(emberColour.y), Float(emberColour.z)),
-            colourBandWidth: Float(tuning.colourBandWidth)
+            colourBandWidth: Float(tuning.colourBandWidth),
+            beamStrength: Float(tuning.beamBrightness),
+            beamColour: SIMD3(Float(tuning.eyeRed), Float(tuning.eyeGreen), Float(tuning.eyeBlue))
         )
     }
 
@@ -461,6 +483,17 @@ public struct Tuning: Sendable, Equatable {
             flickerRate: Float(tuning.emberFlickerRate),
             lifetime: Float(tuning.emberLifetime),
             size: Float(tuning.emberSize)
+        )
+    }
+
+    /// The beams' settings for this tuning.
+    public var beamSettings: BeamSettings {
+        let tuning = clamped()
+        return BeamSettings(
+            speed: Float(tuning.beamSpeed),
+            tailLength: Float(tuning.beamTail),
+            exitReach: Float(tuning.beamExitReach),
+            width: Float(tuning.beamWidth)
         )
     }
 

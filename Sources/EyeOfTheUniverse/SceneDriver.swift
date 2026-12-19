@@ -62,6 +62,13 @@ final class SceneDriver {
         set { live.director.emberSources = newValue }
     }
 
+    /// The routes through the eye's maze that the beams travel along, in eye units: the Director's.
+    /// Empty until they have been loaded, and while it is empty no beam is launched.
+    var mazeRoutes: [MazeRoute] {
+        get { live.director.mazeRoutes }
+        set { live.director.mazeRoutes = newValue }
+    }
+
     /// The tuning the scene is made from: the Director's. A new one takes effect at the next frame.
     var tuning: Tuning {
         get { live.director.tuning }
@@ -141,14 +148,16 @@ final class SceneDriver {
             flowSpeed: director.flowSpeed,
             sparks: director.scene.sparks.count,
             embers: director.scene.embers.count,
+            beams: director.beamCount,
             wake: director.wake
         ))
     }
 
     nonisolated static func statsLine(
-        swell: Double, flowSpeed: Double, sparks: Int, embers: Int, wake: Double
+        swell: Double, flowSpeed: Double, sparks: Int, embers: Int, beams: Int, wake: Double
     ) -> String {
         let values = String(format: "swell %.2f, flow %.2f", swell, flowSpeed)
-        return "scene: \(values), \(sparks) sparks, \(embers) embers, " + String(format: "wake %.2f", wake)
+        return "scene: \(values), \(sparks) sparks, \(embers) embers, \(beams) beams, "
+            + String(format: "wake %.2f", wake)
     }
 }

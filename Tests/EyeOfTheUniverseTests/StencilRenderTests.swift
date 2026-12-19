@@ -588,3 +588,155 @@ private func liveScene(_ features: (Int) -> AudioFeatures) -> SceneState {
     let rendered = try renderStencil(idle, width: 1600, height: 1000)
     try rendered.frame.dumpIfRequested(as: "m5.4-idle-1600x1000.png")
 }
+
+// MARK: - Beams
+
+/// The drawable position of `point`, in eye units, on a `width` x `height` target showing `scene`.
+private func drawablePosition(of point: SIMD2<Float>, scene: SceneState, width: Int, height: Int) -> SIMD2<Double> {
+    let pixelsPerEyeUnit = 0.5 * Double(min(width, height)) * Double(scene.eyeScale)
+    return SIMD2(
+        0.5 * Double(width) + Double(point.x) * pixelsPerEyeUnit,
+        0.5 * Double(height) - Double(point.y) * pixelsPerEyeUnit
+    )
+}
+
+/// The channels of pixel (x, y) of `frame`, decoded to linear light.
+private func linearChannels(_ frame: RenderedFrame, _ x: Int, _ y: Int) -> SIMD3<Double> {
+    let pixel = frame[x, y]
+    return SIMD3(
+        Double(SceneUniforms.decode(Float(pixel.red) / 1023)),
+        Double(SceneUniforms.decode(Float(pixel.green) / 1023)),
+        Double(SceneUniforms.decode(Float(pixel.blue) / 1023))
+    )
+}
+
+@MainActor
+@Test func aBeamInAChannelOfTheRealStencilLightsTheChannelInItsOwnColour() throws {
+    let routes = try EyeStencil.loadMazeRoutes()
+    let route = try #require(routes.first)
+    // A segment of the first route half way along its way through the maze, between two of its
+    // points, and one across the hole.
+    let k = route.exitIndex / 2
+    let inChannel = Spark(head: route.points[k + 1], tail: route.points[k - 1], size: 0.006, brightness: 1)
+    let acrossHole = Spark(head: SIMD2(0.06, 0), tail: SIMD2(-0.06, 0), size: 0.006, brightness: 1)
+    // The eye at rest, rays and all, drawn twice its size: s = 1.29.
+    var plain = SceneState.rest
+    plain.eyeScale = 2
+    var lit = plain
+    lit.beams = [inChannel, acrossHole]
+    lit.beamStrength = 0.5
+    let colour = SIMD3<Float>(0.9, 0.5, 0.7)
+    lit.beamColour = colour
+    let width = 1200
+    let height = 1200
+    let without = try renderStencil(plain, width: width, height: height)
+    let with = try renderStencil(lit, width: width, height: height)
+
+    // In the channel, at the segment's middle, the light the beam adds is in its colour.
+    let middle = drawablePosition(of: route.points[k], scene: lit, width: width, height: height)
+    let x = Int(middle.x.rounded(.down))
+    let y = Int(middle.y.rounded(.down))
+    let added = linearChannels(with.frame, x, y) - linearChannels(without.frame, x, y)
+    let linear = SIMD3(
+        Double(SceneUniforms.decode(colour.x)), Double(SceneUniforms.decode(colour.y)),
+        Double(SceneUniforms.decode(colour.z))
+    )
+    #expect(added.x > 0.1, "(\(x), \(y)) adds \(added)")
+    #expect(abs(added.x / added.z / (linear.x / linear.z) - 1) <= 0.05, "(\(x), \(y)) adds \(added)")
+    #expect(abs(added.y / added.z / (linear.y / linear.z) - 1) <= 0.05, "(\(x), \(y)) adds \(added)")
+
+    // The eye's own pixels, those well inside it, are unchanged, and so is everything beyond the
+    // beam's reach, rays and all: three sigmas of 2.8 texels and a texel and a half's filtering, at two
+    // source pixels a texel, and a few pixels more.
+    let s = with.scale
+    let reach = (3 * 2.8 + 1.5) * 2 * s + 4
+    let ends = [inChannel, acrossHole].map { segment in
+        (drawablePosition(of: segment.tail, scene: lit, width: width, height: height),
+         drawablePosition(of: segment.head, scene: lit, width: width, height: height))
+    }
+    func distanceToBeams(_ p: SIMD2<Double>) -> Double {
+        ends.map { tail, head in
+            let along = head - tail
+            let t = min(max(((p - tail) * along).sum() / (along * along).sum(), 0), 1)
+            let offset = p - (tail + t * along)
+            return (offset * offset).sum().squareRoot()
+        }.min()!
+    }
+    let uniforms = with.uniforms
+    var inside = 0
+    var changedInside = 0
+    var changedAway = 0
+    var changedNear = 0
+    for py in 0 ..< height {
+        for px in 0 ..< width {
+            let index = py * width + px
+            let changed = with.frame.pixels[index] != without.frame.pixels[index]
+            let p = SIMD2(Double(px) + 0.5, Double(py) + 0.5)
+            let scenePosition = (p - 0.5 * SIMD2(Double(width), Double(height))) / Double(uniforms.pixelsPerUnit)
+            let source = SIMD2(Double(uniforms.artCentre.x), Double(uniforms.artCentre.y))
+                + scenePosition / Double(uniforms.unitsPerSourcePixel)
+            if with.field.distance(x: source.x, y: source.y) * s <= -2 {
+                inside += 1
+                if changed { changedInside += 1 }
+            } else if distanceToBeams(p) > reach {
+                if changed { changedAway += 1 }
+            } else if changed {
+                changedNear += 1
+            }
+        }
+    }
+    #expect(inside > 1000)
+    #expect(changedInside == 0, "\(changedInside) of the eye's own pixels changed")
+    #expect(changedAway == 0, "\(changedAway) pixels away from the beams changed")
+    #expect(changedNear > 10)
+
+    // The hole stays black, the beam across it notwithstanding.
+    let centre = SIMD2(Double(width), Double(height)) / 2
+    let holeReach = 0.9 * Double(EyeArt.holeRadius) * s
+    var inHole = 0
+    var notBlackInHole = 0
+    for py in 0 ..< height {
+        for px in 0 ..< width {
+            let offset = SIMD2(Double(px) + 0.5, Double(py) + 0.5) - centre
+            guard (offset * offset).sum().squareRoot() <= holeReach else { continue }
+            inHole += 1
+            if !with.frame[px, py].isBlack { notBlackInHole += 1 }
+        }
+    }
+    #expect(inHole > 0)
+    #expect(notBlackInHole == 0, "\(notBlackInHole) of \(inHole) pixels in the hole are not black")
+}
+
+/// The Director's scene at the default tuning, with the baked routes, after `seconds` of silence at
+/// 60 frames a second, with the beams launched at `launchRate` a second.
+private func beamScene(after seconds: Int, launchRate: Double = Tuning.defaults.beamLaunchRate) throws -> SceneState {
+    var tuning = Tuning.defaults
+    tuning.beamLaunchRate = launchRate
+    var director = Director(tuning: tuning)
+    director.mazeRoutes = try EyeStencil.loadMazeRoutes()
+    for _ in 0 ..< seconds * 60 {
+        director.update(features: .silent, by: 1.0 / 60)
+    }
+    return director.scene
+}
+
+/// The beams on their routes through the real stencil, for looking at by eye: after two and six seconds
+/// of the stand-in launcher, under a strong warp, and launched at the most the tuning allows. Rendered
+/// only when frames are being dumped, and not compared with anything.
+@MainActor
+@Test func dumpTheBeams() throws {
+    guard let path = ProcessInfo.processInfo.environment[RenderedFrame.dumpVariable], !path.isEmpty else { return }
+    let width = 1800
+    let height = 1169
+    try renderStencil(beamScene(after: 2), width: width, height: height).frame.dumpIfRequested(as: "beams-2s.png")
+    let later = try beamScene(after: 6)
+    try renderStencil(later, width: width, height: height).frame.dumpIfRequested(as: "beams-6s.png")
+    var warped = later
+    warped.wobbleStrength = 0.03
+    warped.wobblePhases = SIMD3(0.4, 2.1, 4.0)
+    warped.bulge = 0.3
+    warped.bulgeRadius = 0.3
+    try renderStencil(warped, width: width, height: height).frame.dumpIfRequested(as: "beams-warped.png")
+    let dense = try beamScene(after: 6, launchRate: 10)
+    try renderStencil(dense, width: width, height: height).frame.dumpIfRequested(as: "beams-dense.png")
+}

@@ -1,4 +1,5 @@
-// The composite pass: the eye, its glow, its rays, the sparks and the embers drawn into the drawable.
+// The composite pass: the eye, its glow, its rays, the sparks, the embers and the beams drawn into the
+// drawable.
 // Joined last, after the files whose uniforms and helpers it uses.
 
 // Black, plus the glow, the rays and the sparks, plus the eye in one colour, crossed by the colour
@@ -28,6 +29,14 @@
 // of the light. Without embers the channel is not read, and the pixel is what it was before there were
 // embers.
 //
+// The beams are the beam pass's light, laid over the artwork, and are read where the eye is read: at
+// the warped position, in source pixels over the artwork's size, with linear filtering, so they bend
+// with the warp and the eye's walls clip them, and only within the artwork's rectangle, outside which
+// there is none, where a clamped read would smear the texture's border outward. They are light in
+// their own colour, (1 - coverage) * beamColour * beamStrength * beams, masked off in the hole as the
+// embers are and added with them, before the shoulder. Without beams the texture is not read, and the
+// pixel is what it was before there were beams. They cast no rays.
+//
 // The colour bands change the eye's own colour and nothing else: the glow, the rays, the sparks and the
 // embers keep theirs. Each band with a strength is mixed into the eye's colour in linear light, in slot
 // order, by its strength times exp(-x * x), x being the distance from the eye's centre less the band's
@@ -43,6 +52,7 @@ fragment float4 composite_fragment(FullscreenVertexOut in [[stage_in]],
                                    texture2d<float> field [[texture(0)]],
                                    texture2d<float> rays [[texture(1)]],
                                    texture2d<float> sparks [[texture(2)]],
+                                   texture2d<float> beams [[texture(3)]],
                                    sampler fieldSampler [[sampler(0)]]) {
     float2 pixel = in.position.xy;
     float2 p = warp(scene_position(pixel, uniforms), uniforms);
@@ -78,6 +88,15 @@ fragment float4 composite_fragment(FullscreenVertexOut in [[stage_in]],
     if (uniforms.emberStrength > 0.0) {
         float embers = sparks.read(uint2(pixel)).g * hole_mask(eye_radius(p, uniforms), uniforms);
         rgb += (1.0 - coverage) * uniforms.emberColour.rgb * (uniforms.emberStrength * embers);
+    }
+    if (uniforms.beamStrength > 0.0) {
+        float2 source = scene_to_source(p, uniforms);
+        float drawn = 0.0;
+        if (all(source >= 0.0) && all(source <= uniforms.artSize)) {
+            drawn = beams.sample(fieldSampler, source / uniforms.artSize).r;
+        }
+        float lit = drawn * hole_mask(eye_radius(p, uniforms), uniforms);
+        rgb += (1.0 - coverage) * uniforms.beamColour.rgb * (uniforms.beamStrength * lit);
     }
     float3 encoded = encode_colour(shoulder(rgb));
     encoded += (dither_noise(uint2(pixel)) - 0.5) * uniforms.ditherStep;

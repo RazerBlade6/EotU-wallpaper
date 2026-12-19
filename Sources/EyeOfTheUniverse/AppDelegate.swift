@@ -163,11 +163,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         driver.sparkReach = Self.sparkReach(covering: WallpaperWindowManager.currentDisplays())
         driver.onSettled = { [weak playback] in playback?.sceneSettled() }
         sceneDriver = driver
-        // The embers are born on the spokes, whose points arrive with the distance field; until then
-        // there are none.
+        // The embers are born on the spokes, whose points arrive with the distance field, and the beams
+        // run along the routes through the maze, which arrive after it; until then there are none.
         if let loader = distanceField {
             driver.emberSources = loader.spokePoints
             loader.onSpokePoints = { [weak driver] points in driver?.emberSources = points }
+            driver.mazeRoutes = loader.mazeRoutes
+            loader.onMazeRoutes = { [weak driver] routes in driver?.mazeRoutes = routes }
         }
         // The stills are of the rest pose for the tuning in use. Without a renderer, or until the
         // distance field arrives, the menu item is disabled.

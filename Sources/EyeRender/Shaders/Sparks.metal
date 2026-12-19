@@ -1,10 +1,16 @@
 // The spark pass: the sparks and the embers summed into a full-resolution rg16Float texture, the sparks
 // into its red channel and the embers into its green, which the composite pass adds to the light.
 // Both are drawn with these shaders, through two pipelines that differ only in the channel they write.
+//
+// The beam pass: the beams' segments drawn into an r16Float texture laid over the artwork at half its
+// resolution, keeping the greatest of their lights at each texel rather than their sum, which the
+// composite pass reads where it reads the eye. It has a vertex function of its own, which places the
+// segments over the artwork, and the sparks' fragment function.
 // Joined after Rays.metal, and the files before it, whose uniforms it uses.
 
 // One spark as the CPU hands it over. Must match Spark in EyeCore's Spark.swift: float2 is
 // 8-byte aligned, so the offsets are 0, 8, 16 and 20, and the struct is 24 bytes, a multiple of 8.
+// The beam pass reads the same struct with its positions and size in source pixels.
 struct Spark {
     float2 head;        // the streak's leading end, in scene units
     float2 tail;        // where the streak starts, in scene units
@@ -69,11 +75,51 @@ vertex SparkVertexOut spark_vertex(uint vertexID [[vertex_id]],
     return out;
 }
 
+// One corner of beam segment `instanceID`'s quad, as spark_vertex makes a spark's, but over the
+// artwork: the segment's ends and size are in source pixels, and the beam texture covers the artwork's
+// rectangle at half its resolution, rounded up, so a source position S is texel position S times the
+// texture's size over the artwork's. The light's least width, its dimming when widened and the quad's
+// reach are the sparks', in texels; a texel's size is taken as the mean of its two sides, which differ
+// by less than a texel across the artwork.
+vertex SparkVertexOut beam_vertex(uint vertexID [[vertex_id]],
+                                  uint instanceID [[instance_id]],
+                                  constant SceneUniforms &uniforms [[buffer(0)]],
+                                  const device Spark *segments [[buffer(1)]]) {
+    Spark beam = segments[instanceID];
+    float2 size = ceil(0.5 * uniforms.artSize);
+    float2 scale = size / uniforms.artSize;
+    float2 head = beam.head * scale;
+    float2 tail = beam.tail * scale;
+    float width = beam.size * 0.5 * (scale.x + scale.y);
+    float sigma = max(width, sparkSmallestSigma);
+    float brightness = beam.size > 0.0 ? beam.brightness * min(width / sigma, 1.0) : 0.0;
+
+    float2 segment = head - tail;
+    float span = length(segment);
+    float2 along = span >= 1e-4 ? segment / span : float2(1.0, 0.0);
+    float2 across = float2(-along.y, along.x);
+    float reach = sparkReach * sigma;
+    float2 corner = (vertexID & 2) != 0 ? head + along * reach : tail - along * reach;
+    corner += ((vertexID & 1) != 0 ? reach : -reach) * across;
+
+    SparkVertexOut out;
+    // Texels to clip space: x from -1 at the left to 1 at the right, y from 1 at the top to -1 at the
+    // bottom.
+    out.position = float4(2.0 * corner.x / size.x - 1.0, 1.0 - 2.0 * corner.y / size.y, 0.0, 1.0);
+    out.head = head;
+    out.tail = tail;
+    out.sigma = sigma;
+    out.brightness = brightness;
+    return out;
+}
+
 // A spark's light at a pixel centre P: B max(exp(-(d / sigma)^2) - exp(-9), 0) / (1 - exp(-9)), with d
 // the distance from P to the segment and B the spark's brightness as the vertex stage scaled it. The
 // Gaussian is lowered by its value at sparkReach sigma and rescaled to keep its peak, so it reaches
 // exactly 0 at the quad's edge. Summed over the sparks by additive blending. The light is returned in
-// both channels, and the pipeline's write mask keeps the one it draws into.
+// both channels, and the pipeline's write mask keeps the one it draws into. The beam pass draws a
+// segment's light with it too, at texel centres, keeping the greatest of the segments' lights by its
+// blending, and keeps the first channel, the only one its texture has.
 fragment float2 spark_fragment(SparkVertexOut in [[stage_in]]) {
     float2 p = in.position.xy;
     float2 segment = in.head - in.tail;

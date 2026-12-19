@@ -4,9 +4,9 @@
 // Must match SceneUniforms in Renderer.swift: float2 is 8-byte aligned, uint and float 4-byte aligned
 // and float4 16-byte aligned, so the offsets are 0, 8, 16, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 64,
 // 68, 72 and 76, then 80, 96, 112, 128 and 144, the float4s, then 160, 164, 168, 172, 176, 180, 184
-// and 188, then 192, a float4, then 208, 212, 216 and 220, then 224, 240, 256, 272 and 288, the last
-// float4s, and the struct is 304 bytes in all, a multiple of its alignment of 16, with no padding
-// beyond the two unused floats that bring the colour bands to a 16-byte boundary.
+// and 188, then 192, a float4, then 208, 212, 216 and 220, then 224, 240, 256, 272, 288 and 304, the
+// last float4s, and the struct is 320 bytes in all, a multiple of its alignment of 16, with no padding
+// beyond the one unused float that brings the colour bands to a 16-byte boundary.
 struct SceneUniforms {
     float2 resolution;           // drawable size in pixels
     float2 artCentre;            // the eye's centre in source pixels
@@ -41,13 +41,14 @@ struct SceneUniforms {
     float4 emberColour;          // the embers' rgb in linear light; a unused
     float emberStrength;         // the embers' brightness for an ember of 1, a multiple of their colour; 0 is none
     float colourBandWidth;       // a band's share of the eye's colour falls to 1/e this far from its radius, in source pixels
+    float beamStrength;          // the beams' brightness for a segment of 1, a multiple of their colour; 0 is none
     float padding0;              // unused, bringing the colour bands to a 16-byte boundary
-    float padding1;              // unused
     float4 colourBand0;          // the first colour band's rgb in linear light; a its strength, 0 to 1; 0 is no band
     float4 colourBand1;          // the second, likewise
     float4 colourBand2;          // the third, likewise
     float4 colourBand3;          // the fourth, likewise
     float4 colourBandRadii;      // the four bands' distances from the eye's centre, in source pixels
+    float4 beamColour;           // the beams' rgb in linear light; a unused
 };
 
 // A drawable position (in.position.xy: pixel centres, top-left origin, y down) in scene units: the

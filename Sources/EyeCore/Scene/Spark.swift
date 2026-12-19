@@ -1,5 +1,6 @@
 /// One spark as the renderer draws it: a soft streak of light from `tail` to `head`, in the glow's
-/// colour.
+/// colour. The embers are drawn as sparks too, and so are the segments of the beams, whose positions
+/// and size are in eye units rather than scene units.
 ///
 /// The layout is the shader's `Spark` in `Sparks.metal`, which reads an array of them straight from a
 /// buffer: `head` at offset 0, `tail` at 8, `size` at 16 and `brightness` at 20, 24 bytes in all, with
