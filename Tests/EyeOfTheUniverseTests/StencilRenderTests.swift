@@ -707,36 +707,42 @@ private func linearChannels(_ frame: RenderedFrame, _ x: Int, _ y: Int) -> SIMD3
     #expect(notBlackInHole == 0, "\(notBlackInHole) of \(inHole) pixels in the hole are not black")
 }
 
-/// The Director's scene at the default tuning, with the baked routes, after `seconds` of silence at
-/// 60 frames a second, with the beams launched at `launchRate` a second.
-private func beamScene(after seconds: Int, launchRate: Double = Tuning.defaults.beamLaunchRate) throws -> SceneState {
-    var tuning = Tuning.defaults
-    tuning.beamLaunchRate = launchRate
+/// The Director's scene on `tuning`, with the baked routes, after `seconds` at 60 frames a second of
+/// silence but for a voice that steps up to `voice` at the start and holds, so that the beams are
+/// launched by an attack and then by the sustain.
+private func beamScene(after seconds: Int, voice: Float = 0.6, tuning: Tuning = .defaults) throws -> SceneState {
     var director = Director(tuning: tuning)
     director.mazeRoutes = try EyeStencil.loadMazeRoutes()
+    var features = AudioFeatures.silent
+    features.voice = voice
     for _ in 0 ..< seconds * 60 {
-        director.update(features: .silent, by: 1.0 / 60)
+        director.update(features: features, by: 1.0 / 60)
     }
     return director.scene
 }
 
-/// The beams on their routes through the real stencil, for looking at by eye: after two and six seconds
-/// of the stand-in launcher, under a strong warp, and launched at the most the tuning allows. Rendered
-/// only when frames are being dumped, and not compared with anything.
+/// The beams on their routes through the real stencil, for looking at by eye: after one and two
+/// seconds of a voice that steps up and holds, under a strong warp, and launched at the most the
+/// tuning allows. Rendered only when frames are being dumped, and not compared with anything.
 @MainActor
 @Test func dumpTheBeams() throws {
     guard let path = ProcessInfo.processInfo.environment[RenderedFrame.dumpVariable], !path.isEmpty else { return }
     let width = 1800
     let height = 1169
-    try renderStencil(beamScene(after: 2), width: width, height: height).frame.dumpIfRequested(as: "beams-2s.png")
-    let later = try beamScene(after: 6)
-    try renderStencil(later, width: width, height: height).frame.dumpIfRequested(as: "beams-6s.png")
+    try renderStencil(beamScene(after: 1), width: width, height: height).frame.dumpIfRequested(as: "beams-1s.png")
+    let later = try beamScene(after: 2)
+    try renderStencil(later, width: width, height: height).frame.dumpIfRequested(as: "beams-2s.png")
     var warped = later
     warped.wobbleStrength = 0.03
     warped.wobblePhases = SIMD3(0.4, 2.1, 4.0)
     warped.bulge = 0.3
     warped.bulgeRadius = 0.3
     try renderStencil(warped, width: width, height: height).frame.dumpIfRequested(as: "beams-warped.png")
-    let dense = try beamScene(after: 6, launchRate: 10)
+    var most = Tuning.defaults
+    most.beamAttackMost = 32
+    most.beamSustainRate = 6
+    most.beamSustainLeast = 5
+    most.beamSustainMost = 8
+    let dense = try beamScene(after: 1, voice: 1, tuning: most)
     try renderStencil(dense, width: width, height: height).frame.dumpIfRequested(as: "beams-dense.png")
 }

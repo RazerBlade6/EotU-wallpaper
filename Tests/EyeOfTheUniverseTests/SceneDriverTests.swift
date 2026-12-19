@@ -7,11 +7,13 @@ private let frame = 1.0 / 60
 /// Lively music: a loud level, strong bass and highs and some drama, no beat.
 private let lively = AudioFeatures(level: 0.9, bass: 0.8, mid: 0, high: 0.7, beat: 0, drama: 0.5, isSilent: false)
 
-/// A driver whose features are `lively`, with its reads counted and its lines kept.
+/// A driver whose features are `features`, at first `lively`, with its reads counted and its lines
+/// kept.
 @MainActor
 private final class Harness {
     var reads = 0
     var lines: [String] = []
+    var features = lively
     private(set) var driver: SceneDriver!
 
     init(printsStats: Bool = false) {
@@ -20,7 +22,7 @@ private final class Harness {
             output: { [unowned self] in self.lines.append($0) },
             readFeatures: { [unowned self] in
                 self.reads += 1
-                return lively
+                return self.features
             }
         )
     }
@@ -224,7 +226,8 @@ private func wakeUp(_ harness: Harness, from start: Double = 100) -> Double {
     )
     harness.driver.mazeRoutes = [route]
     #expect(harness.driver.live.director.mazeRoutes == [route])
-    // With routes, the scene has beams once it has moved on for a while.
+    // With routes and a voice, the scene has beams once it has moved on for a while.
+    harness.features.voice = 0.6
     harness.run(frames: 120)
     #expect(harness.driver.live.director.beamCount > 0)
     #expect(!harness.driver.live.director.scene.beams.isEmpty)

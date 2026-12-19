@@ -2,11 +2,11 @@ import Foundation
 
 /// Turns the audio features into the scene to draw, using the tuning values (PLAN 4.9).
 ///
-/// Every quantity it drives is an idle floor plus an audio-driven part, so that silence gives the
-/// rest pose with a slow idle wobble. So far it is driven by the loudness, the bass, the mids, the
-/// highs, the beats and the drama. The flow and the wobble's strength follow the smoothed loudness,
-/// the swell, so that the eye does not jolt with every hit; the glow and the rays' length follow the
-/// loudness directly, so that they pulse with the music.
+/// Every quantity it drives is an idle floor (none for the beams' launches) plus an audio-driven part,
+/// so that silence gives the rest pose with a slow idle wobble. So far it is driven by the loudness,
+/// the bass, the mids, the highs, the beats, the drama and the voice. The flow and the wobble's
+/// strength follow the smoothed loudness, the swell, so that the eye does not jolt with every hit;
+/// the glow and the rays' length follow the loudness directly, so that they pulse with the music.
 ///
 /// The bass drives the bulge directly, the punchy, local pulse at the centre, and the eye's size
 /// through the smoothed bass, the breath, a rounder swell of the whole eye. Each beat launches a
@@ -37,11 +37,16 @@ import Foundation
 /// loudness, the bass or the highs, nor the loudness's, the pulse's or the highs' switches. In silence
 /// there is a slow trickle of embers.
 ///
-/// The beams run from the eye's hole along the channels of its maze, on the routes of `mazeRoutes`,
-/// each with a bright head and a fading tail, leave by an opening and fade out beyond it. For now a
-/// stand-in launcher launches them at the beam launch rate, each on a route chosen at random, and
-/// nothing about them reads the audio: not even silence stops them. Their colour is the eye's colour of
-/// the frame, and their strength the beam brightness. While `mazeRoutes` is empty no beam is launched.
+/// The voice drives the beams. They run from the eye's hole along the channels of its maze, on the
+/// routes of `mazeRoutes`, each with a bright head and a fading tail, leave by an opening and fade out
+/// beyond it. A `BeamLauncher` turns the voice into launches: a vocal attack, a jump in the voice
+/// above its trail, launches a burst of beams, more the higher the jump, spread over the burst
+/// spread, and while the voice goes on a sustain launches small groups at a rate that follows the
+/// voice. Each beam is launched at the beam speed raised by the speed gain times the voice of its
+/// launch, and keeps that speed for its life, on a route chosen so that beams launched close together
+/// take different channels. Without a voice no beam is launched, and those travelling go on to their
+/// end. Their colour is the eye's colour of the frame, and their strength the beam brightness, which
+/// nothing in the music changes. While `mazeRoutes` is empty no beam is launched.
 ///
 /// The gains are the calm ceilings: what full loudness, full bass or a full-strength beat adds when
 /// the music is not dramatic. Drama raises three ceilings, from calm at no drama to full at full
@@ -61,16 +66,17 @@ import Foundation
 /// or reacting to the audio, so that it holds the look it has in the rest pose; it takes effect at the
 /// next update, with no ease. Off, the loudness gives no loudness and no swell, so the flow is the
 /// idle flow; the pulse gives no thump, breath, flash, rings or bursts; the highs give no sparkle and
-/// launch no colour bands, though the bands already travelling go on; and the drama ceilings stay at
-/// 1. The glow keeps the rest pose's strengths, the rays its length with no shimmer, the sparks none
-/// at all (none are emitted, those alive are removed and the emission rate is 0), the embers
-/// likewise, the beams none (none are launched and those alive are removed), the colour bands none
-/// (those travelling are removed and the interval counts as passed), the warp no wobble, bulge or
-/// rings, and the colour both of the rest pose's colours, with the tone held at 0, so that a colour
-/// band's side is the one for no hue shift. A value moves only when
-/// every switch it needs is on, so with every switch off the scene is the rest pose, whatever the
-/// audio. The tone reads the bass and the highs as they are, so only the colour's switch holds it.
-/// The phases may go on turning while their effects are off, unseen. Resting and waking are the same
+/// launch no colour bands, though the bands already travelling go on; the voice launches no beams and
+/// the beams' launcher is reset, though the beams already travelling go on; and the drama ceilings
+/// stay at 1. The glow keeps the rest pose's strengths, the rays its length with no shimmer, the
+/// sparks none at all (none are emitted, those alive are removed and the emission rate is 0), the
+/// embers likewise, the beams none (none are launched, those alive are removed and the launcher is
+/// reset), the colour bands none (those travelling are removed and the interval counts as passed),
+/// the warp no wobble, bulge or rings, and the colour both of the rest pose's colours, with the tone
+/// held at 0, so that a colour band's side is the one for no hue shift. A value moves only when every
+/// switch it needs is on, so with every switch off the scene is the rest pose, whatever the audio.
+/// The tone reads the bass and the highs as they are, so only the colour's switch holds it. The
+/// phases may go on turning while their effects are off, unseen. Resting and waking are the same
 /// whatever the switches.
 ///
 /// The wobble's and the shimmer's speeds are integrated through `Phase`, so a change of loudness
@@ -86,8 +92,8 @@ import Foundation
 /// over `Tuning.restEaseIn`. `wake` says how far the scene is from the rest pose, 0 at rest and 1
 /// live, and `isAtRest` is true when it is 0. At rest the scene is exactly the tuning's rest pose,
 /// with no wobble, shimmer, sparks, embers, colour bands or beams, and the swell, the breath, the
-/// flash, the rings, the sparks, the embers, the colour bands and the beams are cleared, and the
-/// interval counts as passed, so that a resume starts clean; the features are not read and nothing
+/// flash, the rings, the sparks, the embers, the colour bands and the beams are cleared, the beams'
+/// launcher is reset and the interval counts as passed, so that a resume starts clean; the features are not read and nothing
 /// moves. `wake` moves linearly with time, so the rest pose is reached at a definite frame, and the
 /// blend between the live scene and the rest pose follows a smoothstep of it, so that neither end
 /// jolts.
@@ -99,8 +105,8 @@ public struct Director: Sendable, Equatable {
     /// The tuning values the scene is made from. Whatever is set, the value kept is the clamped one,
     /// so every value the Director reads is in range. A new tuning takes effect at the next
     /// `update(features:by:)` with a positive step; setting it does not change `scene`, though the
-    /// sparks', the embers' and the beams' settings change at once. The sparks keep `sparkReach` as
-    /// their reach.
+    /// sparks', the embers', the beams' and the beams' launcher's settings change at once. The sparks
+    /// keep `sparkReach` as their reach.
     public var tuning: Tuning {
         didSet {
             tuning = tuning.clamped()
@@ -108,6 +114,7 @@ public struct Director: Sendable, Equatable {
             particles.settings = Self.particleSettings(for: tuning, reach: sparkReach)
             embers.settings = tuning.emberSettings
             beams.settings = tuning.beamSettings
+            beamLauncher.settings = tuning.beamLaunchSettings
         }
     }
 
@@ -118,8 +125,13 @@ public struct Director: Sendable, Equatable {
     /// The routes through the eye's maze that the beams travel along, in eye units, as `MazePaths`
     /// finds them: empty at first, and while it is empty no beam is launched. The app sets it once the
     /// routes have been loaded. A beam whose route is no longer among them is removed at the next
-    /// update.
-    public var mazeRoutes: [MazeRoute] = []
+    /// update. Setting it works out, once, how far each pair of the routes share their start, by which
+    /// the beams' routes are chosen.
+    public var mazeRoutes: [MazeRoute] = [] {
+        didSet {
+            beamRoutes = BeamRoutes(mazeRoutes)
+        }
+    }
 
     /// The distance from the centre, in scene units, at which sparks die; at first the default of
     /// `ParticleSettings`. The app sets it from the connected displays. It takes effect at once, for
@@ -206,12 +218,16 @@ public struct Director: Sendable, Equatable {
     private var embers: EmberSystem
     /// The beams.
     private var beams: BeamSystem
+    /// What turns the voice into the beams' launches.
+    private var beamLauncher: BeamLauncher
+    /// `mazeRoutes`, with how far each pair of them share their start, for choosing the beams' routes.
+    private var beamRoutes = BeamRoutes()
 
     /// A Director in silence: no swell, breath, flash or tone, the idle flow and emission, the wobble's
     /// layers and the shimmer at 0, no rings and no sparks yet, and the scene the rest pose of
     /// `tuning` with the idle wobble and the idle shimmer. `seed` seeds the random values of the
-    /// sparks, the first value of a generator seeded with it seeds the embers' and the second the
-    /// beams', so no two share a stream.
+    /// sparks, the first value of a generator seeded with it seeds the embers', the second the beams'
+    /// and the third the beams' launcher's, so no two share a stream.
     ///
     /// With `atRest` true the Director starts at the rest pose instead: `wake` is 0 and the scene
     /// is exactly the tuning's rest pose. `isResting` is false either way, so a Director made at rest
@@ -236,6 +252,7 @@ public struct Director: Sendable, Equatable {
         var seeds = SeededGenerator(seed: seed)
         embers = EmberSystem(seed: seeds.next(), settings: tuning.emberSettings)
         beams = BeamSystem(seed: seeds.next(), settings: tuning.beamSettings)
+        beamLauncher = BeamLauncher(seed: seeds.next(), settings: tuning.beamLaunchSettings)
         // Every property must be set before `makeScene` can be called; the rest pose stands in.
         scene = restScene
         if !atRest {
@@ -411,13 +428,23 @@ public struct Director: Sendable, Equatable {
             clearBands()
         }
 
-        // Beams: each runs on along its route at the beam speed, and the stand-in launcher launches
-        // them at a steady rate, whatever the audio. Switched off, none are launched and those alive
-        // are removed.
+        // Beams: the launcher turns the voice into launches, each beam at the beam speed raised by the
+        // voice of this step, and each runs on along its route at its own speed. With the voice off,
+        // none are launched and the launcher is reset, while those travelling go on; with the beams
+        // off, those alive are removed too.
         if tuning[effect: .beams] {
-            beams.advance(by: Float(step), launchRate: Float(tuning.beamLaunchRate), routes: mazeRoutes)
+            if tuning[effect: .voice] {
+                let voice = Self.unitValue(features.voice)
+                let count = beamLauncher.update(voice: Float(voice), by: Float(step))
+                let speed = tuning.beamSpeed * (1 + tuning.beamSpeedGain * voice)
+                beams.launch(count, speed: Float(speed), routes: beamRoutes)
+            } else {
+                beamLauncher.reset()
+            }
+            beams.advance(by: Float(step), routes: mazeRoutes)
         } else {
             beams.removeAll()
+            beamLauncher.reset()
         }
 
         let live = makeScene(
@@ -428,7 +455,8 @@ public struct Director: Sendable, Equatable {
     }
 
     /// Puts the Director at rest: no swell, breath, flash or tone, no rings, sparks, embers, colour
-    /// bands or beams, the interval since the last band counted as passed, the idle flow and
+    /// bands or beams, the beams' launcher reset, the interval since the last band counted as passed,
+    /// the idle flow and
     /// emissions, and the scene exactly the rest pose. The phases are left where they are.
     private mutating func settleAtRest() {
         swell = 0
@@ -442,6 +470,7 @@ public struct Director: Sendable, Equatable {
         embers.removeAll()
         clearBands()
         beams.removeAll()
+        beamLauncher.reset()
         flowSpeed = tuning.flowIdle
         emissionRate = tuning.emissionIdle
         emberEmissionRate = tuning.emberEmissionIdle
@@ -654,7 +683,8 @@ public struct Director: Sendable, Equatable {
             }
         }
 
-        // Beams: in the eye's colour of this frame, as it is, at the beam brightness.
+        // Beams: in the eye's colour of this frame, as it is, at the beam brightness, which nothing in
+        // the music changes.
         if tuning[effect: .beams] {
             scene.beams = beams.segments(routes: mazeRoutes)
             scene.beamStrength = Float(tuning.beamBrightness)

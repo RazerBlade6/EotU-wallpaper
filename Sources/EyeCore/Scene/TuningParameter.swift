@@ -5,10 +5,11 @@
 /// audio, so that it holds the look it has in the rest pose. With every switch off the scene is the
 /// rest pose.
 ///
-/// The Voice switch drives nothing in the scene yet: off, the voice reads 0 and the sound
-/// classifier is not run. The Colour band switch is the colour bands' own; they are launched by the
-/// highs, so the Highs switch must be on too for a band to be launched. The Beams switch is the
-/// beams' own; for now a stand-in launcher launches them at a steady rate, whatever the audio.
+/// The Voice switch drives the beams' launches: off, the voice reads 0, the sound classifier is not
+/// run and no beam is launched. The Colour band switch is the colour bands' own; they are launched by
+/// the highs, so the Highs switch must be on too for a band to be launched. The Beams switch is the
+/// beams' own; they are launched by the voice, so the Voice switch must be on too for a beam to be
+/// launched.
 public enum Effect: String, CaseIterable, Sendable {
     case glow, rays, sparks, embers, colourBand, beams, warp, loudness, pulse, highs, voice, ceilings, colour
 
@@ -185,8 +186,18 @@ extension Tuning {
         TuningParameter("beamWidth", "Width", .beams, 0.002 ... 0.03, \.beamWidth, needs: [.beams]),
         TuningParameter("beamTail", "Tail length", .beams, 0.02 ... 0.5, \.beamTail, needs: [.beams]),
         TuningParameter("beamSpeed", "Speed", .beams, 0.02 ... 1, \.beamSpeed, needs: [.beams]),
+        TuningParameter("beamSpeedGain", "Speed gain", .beams, 0 ... 4, \.beamSpeedGain, needs: [.beams, .voice]),
+        TuningParameter("beamSustainRate", "Sustain rate", .beams, 0 ... 6, \.beamSustainRate, needs: [.beams, .voice]),
+        TuningParameter("beamSustainLeast", "Sustain beams, least", .beams, 1 ... 5, \.beamSustainLeast, needs: [.beams, .voice]),
+        TuningParameter("beamSustainMost", "Sustain beams, most", .beams, 1 ... 8, \.beamSustainMost, needs: [.beams, .voice]),
+        TuningParameter("beamAttackThreshold", "Attack threshold", .beams, 0.02 ... 0.9, \.beamAttackThreshold, needs: [.beams, .voice]),
+        TuningParameter("beamAttackFull", "Attack full jump", .beams, 0.1 ... 1, \.beamAttackFull, needs: [.beams, .voice]),
+        TuningParameter("beamAttackLeast", "Attack beams, least", .beams, 0 ... 20, \.beamAttackLeast, needs: [.beams, .voice]),
+        TuningParameter("beamAttackMost", "Attack beams, most", .beams, 0 ... 32, \.beamAttackMost, needs: [.beams, .voice]),
+        TuningParameter("beamAttackMemory", "Attack memory", unit: "s", .beams, 0.1 ... 3, \.beamAttackMemory, needs: [.beams, .voice]),
+        TuningParameter("beamAttackRelease", "Attack release", unit: "s", .beams, 0 ... 5, \.beamAttackRelease, needs: [.beams, .voice]),
+        TuningParameter("beamBurstSpread", "Burst spread", unit: "s", .beams, 0 ... 1, \.beamBurstSpread, needs: [.beams, .voice]),
         TuningParameter("beamExitReach", "Exit reach", .beams, 0 ... 0.7, \.beamExitReach, needs: [.beams]),
-        TuningParameter("beamLaunchRate", "Launch rate (stand-in)", .beams, 0 ... 10, \.beamLaunchRate, needs: [.beams]),
 
         // Warp
         TuningParameter("ringWidth", "Ring width", .warp, 0.02 ... 0.25, \.ringWidth, needs: [.warp, .pulse]),

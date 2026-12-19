@@ -155,14 +155,39 @@ public struct Tuning: Sendable, Equatable {
     public var beamWidth: Double = 0.006
     /// How far behind its head a beam's tail reaches, in eye radii.
     public var beamTail: Double = 0.10
-    /// How fast a beam's head travels along its route, in eye radii a second.
+    /// How fast a beam's head travels along its route, in eye radii a second, before the voice raises
+    /// it.
     public var beamSpeed: Double = 0.15
+    /// The share of the beam speed that full voice adds to it: a beam travels at the beam speed times
+    /// 1 plus this times the voice at its launch.
+    public var beamSpeedGain: Double = 1.5
+    /// How many groups of beams the sustain launches a second at full voice: the rate is this times
+    /// the voice.
+    public var beamSustainRate: Double = 1.5
+    /// The fewest beams in a group the sustain launches.
+    public var beamSustainLeast: Double = 1
+    /// The most beams in a group the sustain launches.
+    public var beamSustainMost: Double = 3
+    /// The jump in the voice above its trail, from 0 to 1, at or above which a vocal attack begins.
+    public var beamAttackThreshold: Double = 0.2
+    /// The jump in the voice at or above which an attack launches the most beams.
+    public var beamAttackFull: Double = 0.6
+    /// How many beams an attack at the threshold launches.
+    public var beamAttackLeast: Double = 4
+    /// How many beams an attack at or beyond the full jump launches.
+    public var beamAttackMost: Double = 14
+    /// The time constant, in seconds, with which the voice's trail rises towards the voice: a rise
+    /// much slower than this is no attack.
+    public var beamAttackMemory: Double = 0.5
+    /// The time constant, in seconds, with which the voice's trail falls towards the voice: a dip in
+    /// the voice much shorter than this is no new attack when the voice returns. 0 drops the trail to
+    /// the voice at once.
+    public var beamAttackRelease: Double = 1
+    /// How long an attack's burst is spread over, in seconds. 0 is all at once.
+    public var beamBurstSpread: Double = 0.2
     /// How far beyond its route's opening a beam flies on, fading as it goes, in eye radii. 0 is gone
     /// at the opening.
     public var beamExitReach: Double = 0.25
-    /// How many beams the stand-in launcher launches a second, on routes chosen at random, until the
-    /// voice launches them.
-    public var beamLaunchRate: Double = 2
 
     // MARK: Warp
 
@@ -490,10 +515,26 @@ public struct Tuning: Sendable, Equatable {
     public var beamSettings: BeamSettings {
         let tuning = clamped()
         return BeamSettings(
-            speed: Float(tuning.beamSpeed),
             tailLength: Float(tuning.beamTail),
             exitReach: Float(tuning.beamExitReach),
             width: Float(tuning.beamWidth)
+        )
+    }
+
+    /// How the voice launches the beams, for this tuning.
+    public var beamLaunchSettings: BeamLaunchSettings {
+        let tuning = clamped()
+        return BeamLaunchSettings(
+            sustainRate: Float(tuning.beamSustainRate),
+            sustainLeast: Float(tuning.beamSustainLeast),
+            sustainMost: Float(tuning.beamSustainMost),
+            attackThreshold: Float(tuning.beamAttackThreshold),
+            attackFull: Float(tuning.beamAttackFull),
+            attackLeast: Float(tuning.beamAttackLeast),
+            attackMost: Float(tuning.beamAttackMost),
+            attackMemory: Float(tuning.beamAttackMemory),
+            attackRelease: Float(tuning.beamAttackRelease),
+            burstSpread: Float(tuning.beamBurstSpread)
         )
     }
 

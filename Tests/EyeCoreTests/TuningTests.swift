@@ -30,10 +30,10 @@ private func tuning(_ value: (TuningParameter) -> Double) -> Tuning {
     let children = Mirror(reflecting: Tuning.defaults).children
     let values = children.filter { $0.value is Double }
     let labels = values.compactMap(\.label)
-    #expect(children.count == 123)
-    #expect(values.count == 122)
-    #expect(labels.count == 122)
-    #expect(Tuning.parameters.count == 122)
+    #expect(children.count == 133)
+    #expect(values.count == 132)
+    #expect(labels.count == 132)
+    #expect(Tuning.parameters.count == 132)
 
     let keys = Tuning.parameters.map(\.key)
     #expect(Set(keys).count == keys.count)
@@ -297,7 +297,12 @@ private let expectedNeeds: [String: [Effect]] = [
     "colourBandTrigger": [.colourBand, .highs], "colourBandInterval": [.colourBand, .highs],
 
     "beamBrightness": [.beams], "beamWidth": [.beams], "beamTail": [.beams], "beamSpeed": [.beams],
-    "beamExitReach": [.beams], "beamLaunchRate": [.beams],
+    "beamExitReach": [.beams], "beamSpeedGain": [.beams, .voice], "beamSustainRate": [.beams, .voice],
+    "beamSustainLeast": [.beams, .voice], "beamSustainMost": [.beams, .voice],
+    "beamAttackThreshold": [.beams, .voice], "beamAttackFull": [.beams, .voice],
+    "beamAttackLeast": [.beams, .voice], "beamAttackMost": [.beams, .voice],
+    "beamAttackMemory": [.beams, .voice], "beamAttackRelease": [.beams, .voice],
+    "beamBurstSpread": [.beams, .voice],
 
     "ringWidth": [.warp, .pulse], "bulgeRadius": [.warp, .pulse],
 
@@ -332,7 +337,7 @@ private let expectedNeeds: [String: [Effect]] = [
     for parameter in Tuning.parameters where [.eye, .glow, .rays].contains(parameter.group) {
         #expect(parameter.needs.isEmpty, "\(parameter.key)")
     }
-    #expect(Tuning.parameters.filter { !$0.needs.isEmpty }.count == 81)
+    #expect(Tuning.parameters.filter { !$0.needs.isEmpty }.count == 91)
 }
 
 @Test func aParameterIsLiveOnlyWhileEverySwitchItNeedsIsOn() throws {

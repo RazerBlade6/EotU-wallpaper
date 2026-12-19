@@ -1,12 +1,11 @@
 import Foundation
 
-/// How the beams move and look. The defaults are the beams' look. All are tuning values:
+/// How the beams look and leave. The defaults are the beams' look. All are tuning values:
 /// `Tuning.beamSettings` makes the settings from a tuning, and `Tuning.defaults` gives these defaults.
+/// A beam's speed is its own, given at its launch.
 ///
 /// Lengths are in eye units, as `MazeRoute` gives its points: eye radii.
 public struct BeamSettings: Sendable, Equatable {
-    /// How fast a beam's head travels along its route, in eye radii a second.
-    public var speed: Float
     /// How far behind its head a beam's tail reaches, in eye radii: the beam's light fades over it to
     /// nothing at the tail's end.
     public var tailLength: Float
@@ -17,11 +16,68 @@ public struct BeamSettings: Sendable, Equatable {
     /// to 1/e, as a spark's size is.
     public var width: Float
 
-    public init(speed: Float = 0.15, tailLength: Float = 0.10, exitReach: Float = 0.25, width: Float = 0.006) {
-        self.speed = speed
+    public init(tailLength: Float = 0.10, exitReach: Float = 0.25, width: Float = 0.006) {
         self.tailLength = tailLength
         self.exitReach = exitReach
         self.width = width
+    }
+}
+
+/// The routes the beams travel along, with how far each pair of them share their start, worked out
+/// once when the routes are given.
+///
+/// Two routes share their start over the stretch from their starts along which each point of one
+/// lies within `sharedReach` of the same point of the other, counted from the start: the k-th of
+/// one with the k-th of the other. A route shares the whole of itself with itself.
+public struct BeamRoutes: Sendable, Equatable {
+    /// How near the same points of two routes must be for the routes to share them, in eye units: 4
+    /// source pixels.
+    public static let sharedReach: Float = 4 / EyeArt.radius
+
+    /// The routes, in the order given.
+    public let routes: [MazeRoute]
+    /// `shared(a, b)` for every pair, row `a` after row `a - 1`.
+    private let table: [Float]
+
+    /// The routes of `routes`, with the stretch each pair of them share.
+    public init(_ routes: [MazeRoute] = []) {
+        self.routes = routes
+        let count = routes.count
+        var table = [Float](repeating: 0, count: count * count)
+        for a in 0 ..< count {
+            table[a * count + a] = routes[a].length
+            for b in a + 1 ..< count {
+                let shared = Self.shared(routes[a], routes[b])
+                table[a * count + b] = shared
+                table[b * count + a] = shared
+            }
+        }
+        self.table = table
+    }
+
+    /// How many routes there are.
+    public var count: Int { routes.count }
+
+    /// How far, in eye radii, the routes at `a` and `b` share their start; the whole route when they
+    /// are the same. Both are indices of `routes`.
+    public func shared(_ a: Int, _ b: Int) -> Float {
+        table[a * routes.count + b]
+    }
+
+    /// How far, in eye radii, `a` and `b` share their start: the length along them over which their
+    /// k-th points lie within `sharedReach` of each other, from their starts, measured at the smaller
+    /// of their spacings. With m points shared it is m - 1 spacings, so a pair whose first points are
+    /// apart share nothing, and a route shares its whole length with itself.
+    public static func shared(_ a: MazeRoute, _ b: MazeRoute) -> Float {
+        let count = min(a.points.count, b.points.count)
+        let reach = sharedReach * sharedReach
+        var matched = 0
+        while matched < count {
+            let offset = a.points[matched] - b.points[matched]
+            guard (offset * offset).sum() <= reach else { break }
+            matched += 1
+        }
+        return Float(max(matched - 1, 0)) * min(a.spacing, b.spacing)
     }
 }
 
@@ -29,19 +85,25 @@ public struct BeamSettings: Sendable, Equatable {
 /// CPU.
 ///
 /// Each beam travels along one of the routes the caller gives, as `MazePaths` finds them: its head
-/// starts at the route's start, on the hole's radius, and moves on at the speed, with a tail fading
-/// behind it. Once past its route's opening it flies on along the route's straight exit leg, fading
-/// out over the exit reach, and it has finished when its tail has passed where it is gone.
+/// starts at the route's start, on the hole's radius, and moves on at its own speed, given at its
+/// launch, with a tail fading behind it. Once past its route's opening it flies on along the route's
+/// straight exit leg, fading out over the exit reach, and it has finished when its tail has passed
+/// where it is gone.
 ///
-/// The beams are launched at a steady rate, each on a route chosen at random. The random values come
-/// from a `SeededGenerator` in a fixed order, so the same seed and the same calls give the same beams,
-/// on every machine. The settings are read at every step, so a change moves the beams already alive.
-/// There are never more than `hardCap` beams, and once the room is reserved no step allocates.
+/// The caller launches the beams, `launch(_:speed:routes:)`, each on a route chosen so that beams
+/// launched close together spread over different channels rather than following one another and
+/// seeming to fork. The random values come from a `SeededGenerator` in a fixed order, so the same
+/// seed and the same calls give the same beams, on every machine. The settings are read at every
+/// step, so a change applies to the beams already alive. There are never more than `hardCap` beams,
+/// and once the room is reserved no step allocates.
 public struct BeamSystem: Sendable, Equatable {
     /// The most beams any system holds.
-    public static let hardCap = 32
+    public static let hardCap = 48
     /// The most segments one beam is drawn in.
     public static let segmentLimit = 64
+    /// How many routes are drawn at random for each beam launched, the one it is launched on the best
+    /// of them.
+    public static let candidateCount = 6
 
     /// One live beam.
     public struct Beam: Sendable, Equatable {
@@ -49,18 +111,18 @@ public struct BeamSystem: Sendable, Equatable {
         public var route: Int
         /// How far the beam's head has travelled along its route from the route's start, in eye radii.
         public var head: Float
+        /// How fast the beam's head travels along its route, in eye radii a second: set at its launch
+        /// and kept for its life.
+        public var speed: Float
     }
 
-    /// How the beams move and look. A change applies to the beams already alive too.
+    /// How the beams look and leave. A change applies to the beams already alive too.
     public var settings: BeamSettings
 
     /// The live beams, the earliest launched first.
     public private(set) var beams: [Beam] = []
 
     private var generator: SeededGenerator
-    /// The share of a beam not yet launched, carried from step to step so that the rate is kept
-    /// however short the steps are.
-    private var pending: Float = 0
 
     /// How many beams are alive.
     public var count: Int { beams.count }
@@ -72,53 +134,63 @@ public struct BeamSystem: Sendable, Equatable {
         beams.reserveCapacity(Self.hardCap)
     }
 
-    /// Removes every beam, keeping the room reserved for them, and drops the share of a beam not yet
-    /// launched. The generator is left as it is.
+    /// Removes every beam, keeping the room reserved for them. The generator is left as it is.
     public mutating func removeAll() {
         beams.removeAll(keepingCapacity: true)
-        pending = 0
     }
 
-    /// Moves every beam's head on by the speed times `step` seconds, removes the beams that have
-    /// finished, then launches new ones at `launchRate` a second, each on a route of `routes` chosen
-    /// at random, with its head at the route's start.
+    /// Moves every beam's head on by its speed times `step` seconds, then removes the beams that have
+    /// finished. It launches none.
     ///
-    /// A `step` that is not a number above 0 changes nothing. A launch rate that is negative or not
-    /// finite is taken as 0. A beam has finished when its tail has passed its end, `end(of:)`, and a
-    /// beam whose route is no longer among `routes` is removed. A launch that would take the beams
-    /// beyond `hardCap` is dropped. With no routes no beam is launched, and the share of a beam not
-    /// yet launched is dropped, so that routes arriving later do not start with a burst.
-    public mutating func advance(by step: Float, launchRate: Float, routes: [MazeRoute]) {
+    /// A `step` that is not a number above 0 changes nothing. A beam has finished when its tail has
+    /// passed its end, `end(of:)`, and a beam whose route is no longer among `routes` is removed.
+    public mutating func advance(by step: Float, routes: [MazeRoute]) {
         guard step.isFinite, step > 0 else { return }
-        let launchRate = launchRate.isFinite && launchRate > 0 ? launchRate : 0
         let settings = settings
 
         for index in beams.indices {
-            beams[index].head += settings.speed * step
+            beams[index].head += beams[index].speed * step
         }
         // In order, so the same calls give the same order of beams.
         beams.removeAll { beam in
             guard beam.route < routes.count else { return true }
             return beam.head - settings.tailLength >= Self.end(of: routes[beam.route], settings: settings)
         }
+    }
 
-        guard !routes.isEmpty else {
-            pending = 0
-            return
-        }
-        pending += launchRate * step
-        let whole = pending.rounded(.down)
-        pending -= whole
-        // Only an overflow can leave the remainder without a value; start again from none.
-        if !pending.isFinite {
-            pending = 0
-        }
-        let room = Self.hardCap - count
-        let launched = whole < Float(room) ? Int(whole) : room
+    /// Launches up to `count` beams at `speed`, in eye radii a second, each with its head at the start
+    /// of a route of `routes`, and never more than `hardCap` alive.
+    ///
+    /// Each beam's route is chosen in turn, the beams already launched counting for the next: of
+    /// `candidateCount` routes drawn uniformly at random, the one whose stretch shared with a beam
+    /// alive, and still ahead of that beam, is shortest. A candidate's stretch ahead is the largest,
+    /// over the beams alive, of `max(0, routes.shared(candidate, beam.route) - beam.head)`, and the
+    /// first drawn wins a tie; so with no beam alive the first drawn is chosen. A beam whose route is
+    /// not among `routes` does not count.
+    ///
+    /// A count not above 0, a speed that is not a number above 0, or no routes launch nothing and
+    /// draw nothing.
+    public mutating func launch(_ count: Int, speed: Float, routes: BeamRoutes) {
+        guard count > 0, speed.isFinite, speed > 0, routes.count > 0 else { return }
+        let routeCount = routes.count
+        let launched = min(count, Self.hardCap - beams.count)
         for _ in 0 ..< max(launched, 0) {
-            // The top 32 bits times the count, over 2^32: an index below the count, as even as can be.
-            let choice = Int(((generator.next() >> 32) * UInt64(routes.count)) >> 32)
-            beams.append(Beam(route: min(choice, routes.count - 1), head: 0))
+            var best = 0
+            var bestAhead = Float.infinity
+            for _ in 0 ..< Self.candidateCount {
+                // The top 32 bits times the count, over 2^32: an index below the count, as even as can
+                // be.
+                let candidate = min(Int(((generator.next() >> 32) * UInt64(routeCount)) >> 32), routeCount - 1)
+                var ahead: Float = 0
+                for beam in beams where beam.route < routeCount {
+                    ahead = max(ahead, routes.shared(candidate, beam.route) - beam.head)
+                }
+                if ahead < bestAhead {
+                    best = candidate
+                    bestAhead = ahead
+                }
+            }
+            beams.append(Beam(route: best, head: 0, speed: speed))
         }
     }
 

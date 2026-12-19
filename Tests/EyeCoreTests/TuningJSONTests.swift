@@ -44,7 +44,7 @@ private func parameter(_ key: String) throws -> TuningParameter {
 @Test func theFullTextHasEveryKeyInTheParametersOrder() throws {
     let text = Tuning.defaults.jsonText()
     let members = try #require(object(text))
-    #expect(members.count == 135)
+    #expect(members.count == 145)
     #expect(Set(members.keys) == Set(Tuning.parameters.map(\.key) + Effect.allCases.map(\.key)))
 
     var searchFrom = text.startIndex
@@ -144,7 +144,7 @@ private func switchedOff(_ effects: [Effect], in tuning: Tuning = .defaults) -> 
     }
 
     let off = try #require(object(switchedOff([.rays, .highs]).jsonText()))
-    #expect(off.count == 135)
+    #expect(off.count == 145)
     for effect in Effect.allCases {
         #expect(off[effect.key] as? Bool == ![.rays, .highs].contains(effect), "\(effect)")
     }

@@ -2755,7 +2755,7 @@ private func distanceFromBandCentre(_ x: Int, _ y: Int) -> Double {
     scene.emberStrength = 1.5
     #expect(uniforms().emberStrength == 0)
     #expect(uniforms().beamStrength == 2)
-    #expect(Renderer.beamSegmentLimit == 2048)
+    #expect(Renderer.beamSegmentLimit == 3072)
 }
 
 /// A renderer for the beams on their own, as `sparkRenderer` is for the sparks: a 200 x 200 field
@@ -3157,16 +3157,16 @@ private func linearChannels(_ frame: Frame, _ x: Int, _ y: Int) -> SIMD3<Double>
 @Test func beamSegmentsBeyondTheCapAreIgnored() throws {
     let renderer = try beamRenderer()
     var generator = SeededGenerator(seed: 97)
-    let segments = (0 ..< 2100).map { _ in
+    let segments = (0 ..< Renderer.beamSegmentLimit + 52).map { _ in
         let tail = SIMD2(generator.nextUnit() * 1.8 - 0.9, generator.nextUnit() * 1.8 - 0.9)
         let head = tail + SIMD2(generator.nextUnit() * 0.04 - 0.02, generator.nextUnit() * 0.04 - 0.02)
         return Spark(head: head, tail: tail, size: 0.01, brightness: generator.nextUnit())
     }
     let all = try render(renderer, scene: beamScene(segments), width: 200, height: 200)
-    let capped = try render(renderer, scene: beamScene(Array(segments.prefix(2048))), width: 200, height: 200)
+    let capped = try render(renderer, scene: beamScene(Array(segments.prefix(Renderer.beamSegmentLimit))), width: 200, height: 200)
     #expect(all == capped)
     // The cap's last segments are drawn: fewer than the cap is another frame.
-    let fewer = try render(renderer, scene: beamScene(Array(segments.prefix(2000))), width: 200, height: 200)
+    let fewer = try render(renderer, scene: beamScene(Array(segments.prefix(Renderer.beamSegmentLimit - 48))), width: 200, height: 200)
     #expect(fewer != capped)
 }
 
