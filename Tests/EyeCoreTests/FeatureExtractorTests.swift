@@ -137,8 +137,8 @@ func oneBeatPerKickAtEachTempo(bpm: Double, kickCount: Int) {
     let period = 60 / bpm
     let kicks = evenKicks(period: period, count: Int(9.5 / period))
     #expect(kicks.count == kickCount)
-    // The bed is no louder than the kicks, so that they are full beats in the music.
-    let hops = read(kickTrack(duration: 10, kicks: kicks, bed: 0.3))
+    // The bed is well under the kicks, so that they are full beats in the music.
+    let hops = read(kickTrack(duration: 10, kicks: kicks, bed: 0.1))
     #expect(hops.count == 934)
     expectOneBeatPerKick(hops, kicks, within: 2304)
     for hop in beatHops(hops) {
@@ -148,7 +148,7 @@ func oneBeatPerKickAtEachTempo(bpm: Double, kickCount: Int) {
 
 @Test func weakKicksGiveWeakerBeats() {
     let kicks = evenKicks(period: 0.5, count: 19) { $0 % 2 == 0 ? 1 : 0.5 }
-    let hops = read(kickTrack(duration: 10, kicks: kicks, bed: 0.3))
+    let hops = read(kickTrack(duration: 10, kicks: kicks, bed: 0.1))
     let found = expectOneBeatPerKick(hops, kicks, within: 2304)
     for (k, hop) in found.enumerated() {
         guard let hop else { continue }
@@ -161,17 +161,17 @@ func oneBeatPerKickAtEachTempo(bpm: Double, kickCount: Int) {
     }
 }
 
-@Test(arguments: [(0.06, 2), (0.09, 2), (0.13, 3), (0.2, 3)])
-func closeHitsMergeWithinTheRefractoryTime(gap: Double, beatCount: Int) {
+@Test(arguments: [(0.06, 2), (0.13, 2), (0.25, 2), (0.35, 3), (0.45, 3)])
+func closeHitsMergeWithinTheLeastGap(gap: Double, beatCount: Int) {
     let kicks: [Kick] = [(0.25, 1), (1.25, 1), (1.25 + gap, 1)]
     let hops = read(kickTrack(duration: 2.5, kicks: kicks, decay: 0.02))
     #expect(beatHops(hops).count == beatCount, "beat hops \(beatHops(hops))")
 }
 
-@Test(arguments: [(90.0, 45.0), (55.0, 110.0)])
+@Test(arguments: [(70.0, 45.0), (55.0, 110.0)])
 func kicksStandOutOverASustainedBassNote(frequency: Double, bedFrequency: Double) {
     let kicks = evenKicks(period: 0.5, count: 19)
-    let samples = kickTrack(duration: 10, kicks: kicks, frequency: frequency, bed: 0.3, bedFrequency: bedFrequency)
+    let samples = kickTrack(duration: 10, kicks: kicks, frequency: frequency, bed: 0.2, bedFrequency: bedFrequency)
     let hops = read(samples)
     expectOneBeatPerKick(hops, kicks, within: 24000)
     for hop in beatHops(hops) {

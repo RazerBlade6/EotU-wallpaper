@@ -2,17 +2,22 @@ import Accelerate
 
 /// What one analysis frame holds: its power, and how much of that power lies in each band.
 ///
-/// Every value is a mean square on a linear scale, where a full-scale sine is 0.5. The bands are
-/// parts of `power`, so they never add up to more than it.
+/// Every value is a mean square on a linear scale, where a full-scale sine is 0.5. The bass, mid and
+/// high bands are parts of `power`, so they never add up to more than it.
 public struct SpectrumFeatures: Sendable, Equatable {
     /// The Hann-weighted mean square of the whole frame: the loudness.
     public var power: Float
     public var bass: Float
     public var mid: Float
     public var high: Float
+    /// The lowest part of the sound, where kicks and basses are and strummed strings are not. It
+    /// overlaps the bass.
+    public var pulse: Float
 
-    public init(power: Float, bass: Float, mid: Float, high: Float) {
+    /// Without `pulse`, it is the same as `bass`.
+    public init(power: Float, bass: Float, mid: Float, high: Float, pulse: Float? = nil) {
         self.power = power
+        self.pulse = pulse ?? bass
         self.bass = bass
         self.mid = mid
         self.high = high
@@ -47,17 +52,21 @@ public final class SpectrumAnalyzer {
         public var bass: Range<Double>
         public var mid: Range<Double>
         public var high: Range<Double>
+        /// The pulse band, which overlaps the bass.
+        public var pulse: Range<Double>
 
         public init(
             windowSize: Int = 2048,
             bass: Range<Double> = 30 ..< 150,
             mid: Range<Double> = 150 ..< 2000,
-            high: Range<Double> = 2000 ..< 12_000
+            high: Range<Double> = 2000 ..< 12_000,
+            pulse: Range<Double> = 20 ..< 82
         ) {
             self.windowSize = windowSize
             self.bass = bass
             self.mid = mid
             self.high = high
+            self.pulse = pulse
         }
     }
 
@@ -68,6 +77,7 @@ public final class SpectrumAnalyzer {
     public let bassBins: Range<Int>
     public let midBins: Range<Int>
     public let highBins: Range<Int>
+    public let pulseBins: Range<Int>
 
     /// `windowSize / 2`: the bins kept, from DC up to but not including Nyquist.
     private let binCount: Int
@@ -102,6 +112,7 @@ public final class SpectrumAnalyzer {
         bassBins = bins(configuration.bass)
         midBins = bins(configuration.mid)
         highBins = bins(configuration.high)
+        pulseBins = bins(configuration.pulse)
 
         guard let setup = vDSP_create_fftsetup(log2Size, FFTRadix(kFFTRadix2)) else {
             preconditionFailure("vDSP could not create an FFT setup for \(size) samples")
@@ -175,7 +186,8 @@ public final class SpectrumAnalyzer {
             power: power,
             bass: bandPower(bassBins),
             mid: bandPower(midBins),
-            high: bandPower(highBins)
+            high: bandPower(highBins),
+            pulse: bandPower(pulseBins)
         )
     }
 

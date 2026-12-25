@@ -96,7 +96,7 @@ func renderingInChunksGivesTheSamples(chunkSize: Int) {
         #expect(loudDrama > 0.7, "loop \(loop)")
 
         // Reference: bass 0.833, high 0.437, level 0.896 in the loud passage; no bass in the intro.
-        #expect(mean(\.bass, loop: loop, after: 20, upTo: 28) > 0.6, "loop \(loop)")
+        #expect(mean(\.ownBass, loop: loop, after: 20, upTo: 28) > 0.6, "loop \(loop)")
         #expect(mean(\.high, loop: loop, after: 20, upTo: 28) > 0.3, "loop \(loop)")
         #expect(mean(\.level, loop: loop, after: 20, upTo: 28) > 0.8, "loop \(loop)")
         #expect(mean(\.bass, loop: loop, after: 4, upTo: 12) < 0.05, "loop \(loop)")

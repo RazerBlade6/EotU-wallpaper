@@ -768,7 +768,7 @@ Not checked
 
 ## M7.7 check: bass and beats by their strength in the music
 
-**Outcome: on stock loops, music without strong bass no longer drives the pulse and music with it still does; not yet checked with music by the user.** On 2026-12-26, at M7.7, on the development Mac (macOS 27.3), on the `dev` branch.
+**Outcome: passed on stock loops, then rejected by the user on two real songs the same day; see the M7.7.2 check.** On 2026-12-26, at M7.7, on the development Mac (macOS 27.3), on the `dev` branch.
 
 - The suites passed: 519 tests in EyeCore, 95 in EyeRender and 511 in the app target, 1,125 in all, against 1,118 before the step. No tolerance or bound changed. Existing tests changed as follows: the normaliser's tests read `ownBass` where they read `bass`; the counts (132 to 136 values, 133 to 137 stored children, 145 to 149 JSON members and 132 to 136 panel rows); and in two beat tests the steady tone went from 0.4 to 0.3, since kicks of 0.3 under a louder tone are, by the new rule, not full beats.
 - A throwaway probe, outside the repository, ran 24 of Apple's stock loops and mixes of them, 30 s each, through the analysis before and after the step, at the default tuning. The table gives the mean of `bass` raised to the bass curve, which drives the bulge, and the beats a minute with their mean strength:
@@ -788,6 +788,32 @@ Not checked
 Not checked
 
 - Anything on screen or with real songs, and the panel's new rows.
+
+## M7.7.2 check: beats that stand out
+
+**Outcome: on recordings of the two songs M7.7 failed on, the acoustic one no longer pulses and the bass-heavy one pulses about as often as the user tapped; not yet checked on screen by the user.** On 2026-12-26, at M7.7.2, on the development Mac (macOS 27.3), on the `dev` branch.
+
+- How the songs were recorded: a throwaway app (`build/bass-recorder/`, which git ignores) saved 90 s of what the tap gives the wallpaper, in mono, with the moments the user tapped the space bar on a beat that should move the eye: none in the acoustic song, 58 in the bass-heavy one.
+- What the recordings showed. Acoustic: 54% of the energy from 150 to 300 Hz, 11% from 100 to 150 Hz, 3% from 60 to 100 Hz and none to speak of below. Bass-heavy: 94% below 100 Hz, in long held notes.
+- The finished code replayed over them with the user's own tuning, from 2 s in the acoustic song and from 22 s, where the bass enters, in the other:
+
+| | Beats a minute, M7.7 | M7.7.2 | Mean strength, M7.7 | M7.7.2 | Bulge above 0.2, M7.7 | M7.7.2 |
+|---|---|---|---|---|---|---|
+| Acoustic song | 78 | 1 | 0.56 | 0.24 | 0% of the time | 0% |
+| Bass-heavy song | 116 | 52 | 0.84 | 0.46 | 89% | 8% |
+| Drum loop, City Nights | 55 | 49 | 0.96 | 1.00 | 0% | 25% |
+| Drum loop, Longing | 85 | 68 | 0.94 | 0.92 | 0% | 35% |
+| Drum loop, Accelerate | 270 | 126 | 0.80 | 0.76 | 83% | 62% |
+
+- The user's taps cannot say which note is a beat: the old beats matched 46 of the 58, against about 36 for the same taps moved by a random time. How often they come can be used, and in stretches of 5 s the new beats and the taps differ by at most 2 throughout, except for a few faint beats in the quiet opening.
+- Three stock guitar loops give no beats. The drama and `ownBass` were the same as M7.7's on every hop of both songs.
+- The eye's breathing over the bass-heavy song is as large as before (about 10% of its size with the user's Breath gain).
+- The suites passed: 529 tests in EyeCore, 95 in EyeRender and 511 in the app target, 1,135 in all. No tolerance or bound was loosened. Existing tests changed as follows: the bulge's test was rewritten for the new behaviour; the counts (136 to 141 values, 137 to 142 stored children, 149 to 154 JSON members, 136 to 141 panel rows and 91 to 92 values with needs); the test signal's bass is read from `ownBass`, since its held note is at 110 Hz; the hits that merge now do so within the new gap (0.3 s, was 0.11 s); and some signals were changed so that what they test is in the pulse band and stands out: the bed under the kicks went from 0.3 to 0.1, the held bass note under the kicks from 0.3 to 0.2 with the 90 Hz kick moved to 70 Hz, and one steady tone from 100 to 60 Hz.
+- Known consequences: a kick no louder than the bass held under it is a middling beat, not a strong one; and a kick or drum whose whole body lies above about 90 Hz is weak in the pulse band.
+
+Not checked
+
+- Anything on screen, and any song but these two.
 
 ## Carried forward from M2
 

@@ -3,15 +3,15 @@ import Foundation
 /// What the analysis hands the scene once per frame.
 public struct AudioFeatures: Sendable, Equatable {
     public var level: Float
-    /// How strong the bass is in the music, against the loudness of the whole track. It drives the
-    /// pulse.
+    /// How strong the low end is in the music, against the loudness of the whole track. It drives the
+    /// breathing.
     public var bass: Float
     /// The bass against its own peak, however weak it is in the music. The colour's balance reads it.
     public var ownBass: Float
     public var mid: Float
     public var high: Float
-    /// The strongest beat since the last read, 0 if none: how hard it hits in the music, against the
-    /// loudness of the whole track.
+    /// The strongest beat since the last read, 0 if none: a hit in the low end that stands out from
+    /// the moments before it, scaled by how strong the low end is in the music.
     public var beat: Float
     public var drama: Float
     public var isSilent: Bool
@@ -53,9 +53,9 @@ public struct AudioFeatures: Sendable, Equatable {
 /// The whole analysis: mono and side samples in, `AudioFeatures` out.
 ///
 /// Samples are cut into hops, and each hop goes through the analyser, the normaliser, the beat
-/// detectors and the drama meter. There are two detectors: the beats handed out are read against the
-/// loudness of the whole track, so that only a beat that is strong in the music is strong here, and
-/// the drama's against the bass's own peak, so that music without strong bass can still build. The side samples, half the difference of the first two channels,
+/// detectors and the drama meter. There are two detectors: `HitDetector` finds the beats handed out,
+/// which stand out in the music, and `OnsetDetector` the drama's, which are read against the bass's
+/// own peak, so that music without strong bass can still build. The side samples, half the difference of the first two channels,
 /// are cut into hops in step with the mono ones and go through an analyser of their own; with the
 /// mono spectrum they give the voice band's centre level, which the voice gate lets through while
 /// the classifier's confidence, given through `voiceConfidence`, opens it. The scene reads at its
@@ -70,8 +70,8 @@ public final class FeatureExtractor {
         public var hopSize: Int
         public var spectrum: SpectrumAnalyzer.Configuration
         public var normalizer: Normalizer.Configuration
-        /// The detector of the beats handed out. Its flux is read against the loudness reference.
-        public var onset: OnsetDetector.Configuration
+        /// The detector of the beats handed out.
+        public var hits: HitDetector.Configuration
         /// The detector of the drama's beats. Its flux is read against the bass reference.
         public var dramaOnset: OnsetDetector.Configuration
         public var drama: DramaMeter.Configuration
@@ -84,7 +84,7 @@ public final class FeatureExtractor {
             hopSize: Int = 512,
             spectrum: SpectrumAnalyzer.Configuration = .init(),
             normalizer: Normalizer.Configuration = .init(),
-            onset: OnsetDetector.Configuration = .init(minimumFlux: 0.03, fullFlux: 0.25),
+            hits: HitDetector.Configuration = .init(),
             dramaOnset: OnsetDetector.Configuration = .init(),
             drama: DramaMeter.Configuration = .init(),
             voiceGate: VoiceGate.Configuration = .init(),
@@ -93,7 +93,7 @@ public final class FeatureExtractor {
             self.hopSize = hopSize
             self.spectrum = spectrum
             self.normalizer = normalizer
-            self.onset = onset
+            self.hits = hits
             self.dramaOnset = dramaOnset
             self.drama = drama
             self.voiceGate = voiceGate
@@ -126,7 +126,7 @@ public final class FeatureExtractor {
     private var framer: HopFramer
     private let analyzer: SpectrumAnalyzer
     private var normalizer: Normalizer
-    private var onset: OnsetDetector
+    private var hits: HitDetector
     private var dramaOnset: OnsetDetector
     private var dramaMeter: DramaMeter
     /// The side signal's framer and analyser, in step with the mono ones.
@@ -150,10 +150,10 @@ public final class FeatureExtractor {
         framer = HopFramer(windowSize: configuration.spectrum.windowSize, hopSize: configuration.hopSize)
         analyzer = SpectrumAnalyzer(sampleRate: sampleRate, configuration: configuration.spectrum)
         normalizer = Normalizer(hopDuration: hopDuration, configuration: configuration.normalizer)
-        onset = OnsetDetector(
+        hits = HitDetector(
             hopDuration: hopDuration,
-            binCount: analyzer.bassBins.count,
-            configuration: configuration.onset
+            overlapHops: (configuration.spectrum.windowSize + configuration.hopSize - 1) / configuration.hopSize,
+            configuration: configuration.hits
         )
         dramaOnset = OnsetDetector(
             hopDuration: hopDuration,
@@ -216,22 +216,24 @@ public final class FeatureExtractor {
     public func reset() {
         framer.reset()
         sideFramer.reset()
-        onset.reset()
+        hits.reset()
         dramaOnset.reset()
     }
 
     private func analyzeHop(_ frame: UnsafeBufferPointer<Float>) {
         let spectrum = analyzer.analyze(frame)
         let normalized = normalizer.process(spectrum)
-        // The flux is read against the references after this hop's update, so it scales with the
-        // volume exactly as the bins do.
-        let loudnessPower = pow(10, normalizer.references.level / 10)
+        let beat = hits.process(
+            power: spectrum.pulse, weight: normalizer.bassTarget, isSilent: normalized.isSilent
+        )
+        // The flux is read against the bass reference after this hop's update, so it scales with
+        // the volume exactly as the bins do.
         let bassPower = pow(10, normalizer.references.bass / 10)
-        let (beat, dramaBeat) = analyzer.withPowerSpectrum { bins in
-            let bass = UnsafeBufferPointer(rebasing: bins[analyzer.bassBins])
-            return (
-                onset.process(bins: bass, referencePower: loudnessPower, isSilent: normalized.isSilent),
-                dramaOnset.process(bins: bass, referencePower: bassPower, isSilent: normalized.isSilent)
+        let dramaBeat = analyzer.withPowerSpectrum { bins in
+            dramaOnset.process(
+                bins: UnsafeBufferPointer(rebasing: bins[analyzer.bassBins]),
+                referencePower: bassPower,
+                isSilent: normalized.isSilent
             )
         }
         let drama = dramaMeter.process(level: normalized.level, beat: dramaBeat, isSilent: normalized.isSilent)

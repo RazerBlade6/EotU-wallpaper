@@ -218,6 +218,7 @@ extension Tuning {
         // Pulse
         TuningParameter("bassCurve", "Bass curve", .pulse, 0.5 ... 4, \.bassCurve, needs: [.pulse]),
         TuningParameter("bulgeGain", "Bulge gain", .pulse, 0 ... 0.5, \.bulgeGain, needs: [.pulse, .warp]),
+        TuningParameter("bulgeDecay", "Bulge settle", unit: "s", .pulse, 0.05 ... 2, \.bulgeDecay, needs: [.pulse, .warp]),
         TuningParameter("breathSmoothing", "Breath smoothing", unit: "s", .pulse, 0 ... 2, \.breathSmoothing, needs: [.pulse]),
         TuningParameter("breathGain", "Breath gain", .pulse, 0 ... 0.15, \.breathGain, needs: [.pulse]),
         TuningParameter("ringStrength", "Ring strength", .pulse, 0 ... 0.1, \.ringStrength, needs: [.pulse, .warp]),
@@ -260,11 +261,12 @@ extension Tuning {
         TuningParameter("restEaseOut", "Ease to rest", unit: "s", .rest, 0.1 ... 5, \.restEaseOut),
         TuningParameter("restEaseIn", "Ease from rest", unit: "s", .rest, 0.1 ... 5, \.restEaseIn),
 
-        // Bands. The ranges do not overlap, so the edges are always in order.
+        // Bands. The first four ranges do not overlap, so the edges are always in order.
         TuningParameter("bassFrom", "Bass from", unit: "Hz", .bands, 20 ... 60, \.bassFrom),
         TuningParameter("bassToMid", "Bass to mid", unit: "Hz", .bands, 80 ... 300, \.bassToMid),
         TuningParameter("midToHigh", "Mid to high", unit: "Hz", .bands, 1000 ... 4000, \.midToHigh),
         TuningParameter("highTo", "High to", unit: "Hz", .bands, 6000 ... 20000, \.highTo),
+        TuningParameter("pulseTo", "Pulse to", unit: "Hz", .bands, 50 ... 160, \.pulseTo),
 
         // Normalisation
         TuningParameter("referenceHalfLife", "Reference half-life", unit: "s", .normalisation, 2 ... 60, \.referenceHalfLife),
@@ -278,17 +280,20 @@ extension Tuning {
         TuningParameter("featureAttack", "Attack", unit: "s", .normalisation, 0 ... 0.2, \.featureAttack),
         TuningParameter("featureRelease", "Release", unit: "s", .normalisation, 0.02 ... 2, \.featureRelease),
 
-        // Beats
-        TuningParameter("beatThresholdRatio", "Threshold ratio", .beats, 1 ... 4, \.beatThresholdRatio),
-        TuningParameter("beatMedianWindow", "Median window", unit: "s", .beats, 0.1 ... 2, \.beatMedianWindow),
-        TuningParameter("beatRefractory", "Refractory time", unit: "s", .beats, 0.03 ... 0.5, \.beatRefractory),
-        TuningParameter("beatWeakest", "Weakest beat", .beats, 0 ... 0.3, \.beatWeakest),
-        TuningParameter("beatFull", "Full beat", .beats, 0.05 ... 1, \.beatFull),
-        TuningParameter("beatThresholdDecay", "Threshold decay", unit: "s", .beats, 0 ... 1, \.beatThresholdDecay),
+        // Beats. The two rises' ranges do not overlap, so the full one is always the larger.
+        TuningParameter("beatRiseFrom", "Jump from", unit: "dB", .beats, 0 ... 5, \.beatRiseFrom),
+        TuningParameter("beatRiseFull", "Full jump", unit: "dB", .beats, 5.5 ... 20, \.beatRiseFull),
+        TuningParameter("beatLookBack", "Look back", unit: "s", .beats, 0.1 ... 2, \.beatLookBack),
+        TuningParameter("beatLeast", "Weakest beat", .beats, 0 ... 0.9, \.beatLeast),
+        TuningParameter("beatGap", "Least gap", unit: "s", .beats, 0.1 ... 1.5, \.beatGap),
 
         // Drama
         TuningParameter("beatMinimumFlux", "Minimum flux", .drama, 0 ... 0.5, \.beatMinimumFlux),
         TuningParameter("beatFullFlux", "Full flux", .drama, 0.1 ... 3, \.beatFullFlux),
+        TuningParameter("beatThresholdRatio", "Threshold ratio", .drama, 1 ... 4, \.beatThresholdRatio),
+        TuningParameter("beatMedianWindow", "Median window", unit: "s", .drama, 0.1 ... 2, \.beatMedianWindow),
+        TuningParameter("beatRefractory", "Refractory time", unit: "s", .drama, 0.03 ... 0.5, \.beatRefractory),
+        TuningParameter("beatThresholdDecay", "Threshold decay", unit: "s", .drama, 0 ... 1, \.beatThresholdDecay),
         TuningParameter("dramaLevelStart", "Level start", .drama, 0 ... 0.95, \.dramaLevelStart),
         TuningParameter("dramaLevelFull", "Level full", .drama, 0.05 ... 1, \.dramaLevelFull),
         TuningParameter("dramaBeatMemory", "Beat memory", unit: "s", .drama, 0.2 ... 10, \.dramaBeatMemory),

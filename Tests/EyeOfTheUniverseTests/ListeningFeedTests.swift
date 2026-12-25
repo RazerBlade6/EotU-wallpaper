@@ -55,9 +55,9 @@ private final class Harness {
     }
 }
 
-/// `count` samples of a full-scale 100 Hz sine at 48 kHz from sample `start`.
+/// `count` samples of a full-scale 60 Hz sine at 48 kHz from sample `start`.
 private func tone(from start: Int = 0, count: Int) -> [Float] {
-    (start ..< start + count).map { n in Float(sin(2 * Double.pi * 100 * Double(n) / 48000)) }
+    (start ..< start + count).map { n in Float(sin(2 * Double.pi * 60 * Double(n) / 48000)) }
 }
 
 // MARK: - Lines

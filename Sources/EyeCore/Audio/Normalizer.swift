@@ -3,7 +3,7 @@ import Foundation
 /// One hop's features after normalisation: each value is 0 ... 1.
 public struct NormalizedFeatures: Sendable, Equatable {
     public var level: Float
-    /// The bass against the loudness of the whole track: how strong the bass is in the music.
+    /// The pulse band against the loudness of the whole track: how strong the low end is in the music.
     public var bass: Float
     /// The bass against its own peak: where the bass is in its own range, however weak it is.
     public var ownBass: Float
@@ -30,9 +30,10 @@ public struct NormalizedFeatures: Sendable, Equatable {
 /// hops that are not quiet, so a pause between tracks loses no adaptation and noise is never
 /// amplified.
 ///
-/// The bass is read a second way, against the loudness's running peak instead of its own, over a
-/// range of its own. Read only against itself, the faint bass of an acoustic guitar would fill the
-/// range as the bass of a dance track does. Both peaks move with the volume, so this reading does
+/// The low end is read a second way, from the pulse band, which leaves out what strummed strings
+/// spill into the bass band, and against the loudness's running peak instead of its own, over a
+/// range of its own. Read against itself, the faint bass of an acoustic guitar would fill the range
+/// as the bass of a dance track does. Both peaks move with the volume, so this reading does
 /// not depend on it either.
 ///
 /// A pure value type: `process` does not allocate.
@@ -44,9 +45,9 @@ public struct Normalizer: Sendable {
         public var window: Float
         /// dB. A band's reference is never more than this far under the loudness reference.
         public var weakBandLimit: Float
-        /// dB. Bass this far under the loudness reference, or less, reads 1.
+        /// dB. A pulse band this far under the loudness reference, or less, reads 1.
         public var bassFullAt: Float
-        /// dB. Bass this far under the loudness reference, or more, reads 0.
+        /// dB. A pulse band this far under the loudness reference, or more, reads 0.
         public var bassNoneAt: Float
         /// dBFS. A hop whose loudness is below this is quiet.
         public var silenceThreshold: Float
@@ -91,6 +92,8 @@ public struct Normalizer: Sendable {
     public let configuration: Configuration
     public private(set) var references: References
     public private(set) var isSilent: Bool
+    /// The last hop's `bass` before the envelope: how strong the low end is at this moment.
+    public private(set) var bassTarget: Float = 0
 
     /// `silenceThreshold + window`: the loudness reference never falls below this, so a sound just
     /// above the silence threshold reads 0 instead of being stretched to fill the range.
@@ -160,6 +163,7 @@ public struct Normalizer: Sendable {
     public mutating func process(_ features: SpectrumFeatures) -> NormalizedFeatures {
         let levelDB = Self.decibels(features.power)
         let bassDB = Self.decibels(features.bass)
+        let pulseDB = Self.decibels(features.pulse)
         let midDB = Self.decibels(features.mid)
         let highDB = Self.decibels(features.high)
 
@@ -181,11 +185,12 @@ public struct Normalizer: Sendable {
         }
 
         follow(&level, target(levelDB, references.level))
-        follow(&bass, target(
-            bassDB,
+        bassTarget = target(
+            pulseDB,
             references.level - configuration.bassFullAt,
             window: configuration.bassNoneAt - configuration.bassFullAt
-        ))
+        )
+        follow(&bass, bassTarget)
         follow(&ownBass, target(bassDB, references.bass))
         follow(&mid, target(midDB, references.mid))
         follow(&high, target(highDB, references.high))

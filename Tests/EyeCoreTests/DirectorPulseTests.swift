@@ -48,14 +48,26 @@ private func distanceFromCentre(_ point: SIMD2<Float>) -> Double {
     }
 }
 
-@Test func theBulgeFollowsTheBassRaisedToTheCurve() {
+@Test func aBeatPushesTheBulgeOutByItsStrengthAndItSettles() {
     var director = Director()
-    director.update(features: features(bass: 0.5), by: frame)
-    #expect(director.scene.bulge == Float(0.08 * 0.25))
-    director.update(features: features(bass: 1), by: frame)
+    director.update(features: features(beat: 0.5), by: frame)
+    #expect(director.scene.bulge == Float(0.08 * 0.5))
+    // A weaker beat never pulls the bulge in.
+    director.update(features: features(beat: 0.1), by: frame)
+    #expect(abs(director.punch - 0.5 * exp(-frame / 0.3)) <= 1e-12)
+    director.update(features: features(beat: 1), by: frame)
     #expect(director.scene.bulge == Float(0.08 * 1.0))
-    director.update(features: features(bass: 0), by: frame)
+    hold(&director, features(), steps: 180, of: 1.0 / 600)
+    #expect(abs(director.punch - exp(-1)) <= 1e-9)
+    hold(&director, features(), steps: 600)
+    #expect(director.scene.bulge < 1e-6)
+}
+
+@Test func aHeldBassNoteSwellsTheEyeAndDoesNotBulge() {
+    var director = Director()
+    hold(&director, features(bass: 1), steps: 600)
     #expect(director.scene.bulge == 0)
+    #expect(director.breath > 0.99)
 }
 
 @Test func theBreathFollowsTheBassWithItsTimeConstant() {

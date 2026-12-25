@@ -30,10 +30,10 @@ private func tuning(_ value: (TuningParameter) -> Double) -> Tuning {
     let children = Mirror(reflecting: Tuning.defaults).children
     let values = children.filter { $0.value is Double }
     let labels = values.compactMap(\.label)
-    #expect(children.count == 137)
-    #expect(values.count == 136)
-    #expect(labels.count == 136)
-    #expect(Tuning.parameters.count == 136)
+    #expect(children.count == 142)
+    #expect(values.count == 141)
+    #expect(labels.count == 141)
+    #expect(Tuning.parameters.count == 141)
 
     let keys = Tuning.parameters.map(\.key)
     #expect(Set(keys).count == keys.count)
@@ -112,26 +112,32 @@ private func tuning(_ value: (TuningParameter) -> Double) -> Tuning {
     #expect(Tuning.defaults.analysis == FeatureExtractor.Configuration())
 }
 
-@Test func theStrengthsOfTheBassAndTheBeatsReachTheAnalysis() {
+@Test func theValuesOfThePulseReachTheAnalysis() {
     var tuning = Tuning()
     tuning.bassFullAt = 3
     tuning.bassNoneAt = 20
-    tuning.beatWeakest = 0.05
-    tuning.beatFull = 0.5
+    tuning.pulseTo = 100
+    tuning.beatLookBack = 1
+    tuning.beatRiseFrom = 2
+    tuning.beatRiseFull = 9
+    tuning.beatLeast = 0.5
+    tuning.beatGap = 0.75
     let changed = tuning.analysis
     #expect(changed.normalizer.bassFullAt == 3)
     #expect(changed.normalizer.bassNoneAt == 20)
-    #expect(changed.onset.minimumFlux == 0.05)
-    #expect(changed.onset.fullFlux == 0.5)
+    #expect(changed.spectrum.pulse == 20 ..< 100)
+    #expect(changed.hits == HitDetector.Configuration(
+        lookBack: 1, riseFrom: 2, riseFull: 9, leastStrength: 0.5, gap: 0.75
+    ))
     // The drama's beats have values of their own.
     #expect(changed.dramaOnset == Tuning.defaults.analysis.dramaOnset)
 
     tuning = Tuning()
-    tuning.beatMinimumFlux = 0.1
+    tuning.beatThresholdRatio = 3
     tuning.beatFullFlux = 1
-    #expect(tuning.analysis.dramaOnset.minimumFlux == 0.1)
+    #expect(tuning.analysis.dramaOnset.thresholdRatio == 3)
     #expect(tuning.analysis.dramaOnset.fullFlux == 1)
-    #expect(tuning.analysis.onset == Tuning.defaults.analysis.onset)
+    #expect(tuning.analysis.hits == Tuning.defaults.analysis.hits)
 }
 
 /// Builds the analysis and the particle system from `tuning`, which traps if a configuration is
@@ -333,7 +339,7 @@ private let expectedNeeds: [String: [Effect]] = [
     "glowGain": [.loudness, .glow], "rayLengthGain": [.loudness, .rays],
 
     "bassCurve": [.pulse], "breathSmoothing": [.pulse], "breathGain": [.pulse], "flashDecay": [.pulse],
-    "bulgeGain": [.pulse, .warp], "ringStrength": [.pulse, .warp], "ringStartRadius": [.pulse, .warp],
+    "bulgeGain": [.pulse, .warp], "bulgeDecay": [.pulse, .warp], "ringStrength": [.pulse, .warp], "ringStartRadius": [.pulse, .warp],
     "ringSpeed": [.pulse, .warp], "ringLifetime": [.pulse, .warp], "flashGain": [.pulse, .glow],
     "burstCount": [.pulse, .sparks],
 
@@ -359,7 +365,7 @@ private let expectedNeeds: [String: [Effect]] = [
     for parameter in Tuning.parameters where [.eye, .glow, .rays].contains(parameter.group) {
         #expect(parameter.needs.isEmpty, "\(parameter.key)")
     }
-    #expect(Tuning.parameters.filter { !$0.needs.isEmpty }.count == 91)
+    #expect(Tuning.parameters.filter { !$0.needs.isEmpty }.count == 92)
 }
 
 @Test func aParameterIsLiveOnlyWhileEverySwitchItNeedsIsOn() throws {

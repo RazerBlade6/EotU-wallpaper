@@ -157,7 +157,7 @@ private func parameter(_ key: String) throws -> TuningParameter {
     defer { harness.cleanUp() }
     let rows = harness.panel.rows
     #expect(rows.count == Tuning.parameters.count)
-    #expect(rows.count == 136)
+    #expect(rows.count == 141)
     for (row, parameter) in zip(rows, Tuning.parameters) {
         #expect(row.parameter.key == parameter.key)
         #expect(row.slider.minValue == parameter.range.lowerBound)

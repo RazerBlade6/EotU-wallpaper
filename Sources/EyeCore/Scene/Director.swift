@@ -8,9 +8,10 @@ import Foundation
 /// strength follow the smoothed loudness, the swell, so that the eye does not jolt with every hit;
 /// the glow and the rays' length follow the loudness directly, so that they pulse with the music.
 ///
-/// The bass drives the bulge directly, the punchy, local pulse at the centre, and the eye's size
-/// through the smoothed bass, the breath, a rounder swell of the whole eye. Each beat launches a
-/// ring, flashes the glow and fires a burst of sparks, all scaled by its strength. There are four
+/// Each beat pushes the bulge out, the punchy, local pulse at the centre, which then settles; the bass
+/// drives the eye's size through the smoothed bass, the breath, a rounder swell of the whole eye, so
+/// that a held bass note swells the eye and does not hold the bulge out. Each beat also launches a
+/// ring, flashes the glow and fires a burst of sparks. All are scaled by its strength. There are four
 /// ring slots, and when all are taken a new ring replaces the weakest only if it is stronger, so a
 /// faint beat never cuts a visible ring off. In silence there is no bulge, breath or ring.
 ///
@@ -65,7 +66,7 @@ import Foundation
 /// Each effect has a switch in the tuning. A switch that is off stops its effect animating, moving
 /// or reacting to the audio, so that it holds the look it has in the rest pose; it takes effect at the
 /// next update, with no ease. Off, the loudness gives no loudness and no swell, so the flow is the
-/// idle flow; the pulse gives no thump, breath, flash, rings or bursts; the highs give no sparkle and
+/// idle flow; the pulse gives no breath, punch, flash, rings or bursts; the highs give no sparkle and
 /// launch no colour bands, though the bands already travelling go on; the voice launches no beams and
 /// the beams' launcher is reset, though the beams already travelling go on; and the drama ceilings
 /// stay at 1. The glow keeps the rest pose's strengths, the rays its length with no shimmer, the
@@ -160,6 +161,9 @@ public struct Director: Sendable, Equatable {
     public private(set) var swell: Double
     /// The smoothed bass, raised to the bass curve, from 0 to 1: how far the eye has breathed out.
     public private(set) var breath: Double
+    /// The punch, from 0 to 1: the strongest recent beat, settling with the bulge decay. It drives the
+    /// bulge.
+    public private(set) var punch: Double
     /// The flash, from 0 to 1: the strongest recent beat, fading with the flash decay.
     public private(set) var flash: Double
     /// The tone: the smoothed balance of the highs against the bass, from -1, all bass, to 1, all
@@ -223,7 +227,7 @@ public struct Director: Sendable, Equatable {
     /// `mazeRoutes`, with how far each pair of them share their start, for choosing the beams' routes.
     private var beamRoutes = BeamRoutes()
 
-    /// A Director in silence: no swell, breath, flash or tone, the idle flow and emission, the wobble's
+    /// A Director in silence: no swell, breath, punch, flash or tone, the idle flow and emission, the wobble's
     /// layers and the shimmer at 0, no rings and no sparks yet, and the scene the rest pose of
     /// `tuning` with the idle wobble and the idle shimmer. `seed` seeds the random values of the
     /// sparks, the first value of a generator seeded with it seeds the embers', the second the beams'
@@ -238,6 +242,7 @@ public struct Director: Sendable, Equatable {
         restScene = tuning.restScene
         swell = 0
         breath = 0
+        punch = 0
         flash = 0
         tone = 0
         wake = atRest ? 0 : 1
@@ -257,7 +262,7 @@ public struct Director: Sendable, Equatable {
         scene = restScene
         if !atRest {
             scene = makeScene(
-                loud: 0, thump: 0, sparkle: 0, mids: 0, warpCeiling: 1, expansionCeiling: 1, bandCeiling: 1
+                loud: 0, sparkle: 0, mids: 0, warpCeiling: 1, expansionCeiling: 1, bandCeiling: 1
             )
         }
     }
@@ -323,7 +328,7 @@ public struct Director: Sendable, Equatable {
         phase2.advance(rate: rates[2] * tuning.wobbleRate * flowSpeed, by: step)
         shimmerPhase.advance(rate: tuning.shimmerRate * flowSpeed, by: step)
 
-        // Bass. Switched off, the pulse has no thump, breath, flash, rings or bursts.
+        // Bass. Switched off, the pulse has no breath, punch, flash, rings or bursts.
         let pulseOn = tuning[effect: .pulse]
         let thump = pulseOn ? pow(bass, tuning.bassCurve) : 0
 
@@ -352,12 +357,14 @@ public struct Director: Sendable, Equatable {
             }
         }
 
-        // Flash.
+        // Punch and flash.
         if pulseOn {
+            punch = min(max(punch * exp(-step / tuning.bulgeDecay), beat), 1)
             flash *= exp(-step / tuning.flashDecay)
             flash = max(flash, beat)
             flash = min(max(flash, 0), 1)
         } else {
+            punch = 0
             flash = 0
         }
 
@@ -450,19 +457,20 @@ public struct Director: Sendable, Equatable {
         }
 
         let live = makeScene(
-            loud: loud, thump: thump, sparkle: sparkle, mids: mids,
+            loud: loud, sparkle: sparkle, mids: mids,
             warpCeiling: warpCeiling, expansionCeiling: expansionCeiling, bandCeiling: bandCeiling
         )
         scene = wake < 1 ? blendedTowardsRest(live) : live
     }
 
-    /// Puts the Director at rest: no swell, breath, flash or tone, no rings, sparks, embers, colour
+    /// Puts the Director at rest: no swell, breath, punch, flash or tone, no rings, sparks, embers, colour
     /// bands or beams, the beams' launcher reset, the interval since the last band counted as passed,
     /// the idle flow and
     /// emissions, and the scene exactly the rest pose. The phases are left where they are.
     private mutating func settleAtRest() {
         swell = 0
         breath = 0
+        punch = 0
         flash = 0
         tone = 0
         for index in rings.indices {
@@ -584,9 +592,9 @@ public struct Director: Sendable, Equatable {
 
     /// The rest pose with the wobble, the glow, the rays' length and shimmer, the bulge, the eye's
     /// size, the rings, the sparks, the embers, the colour bands, the beams and the colours set for the
-    /// loudness `loud`, the bass `thump`, the highs `sparkle` and the mids `mids`, each raised to its
+    /// loudness `loud`, the highs `sparkle` and the mids `mids`, each raised to its
     /// curve and from 0 to 1, the drama's ceilings `warpCeiling`, `expansionCeiling` and
-    /// `bandCeiling`, each 1 or more, and the current swell, phases, breath, flash, tone, rings,
+    /// `bandCeiling`, each 1 or more, and the current swell, phases, breath, punch, flash, tone, rings,
     /// sparks, embers, colour bands and beams.
     ///
     /// The fields of an effect whose switch is off are left as the rest pose has them: the glow's
@@ -598,7 +606,6 @@ public struct Director: Sendable, Equatable {
     /// made from the eye's rest colour.
     private func makeScene(
         loud: Double,
-        thump: Double,
         sparkle: Double,
         mids: Double,
         warpCeiling: Double,
@@ -609,7 +616,7 @@ public struct Director: Sendable, Equatable {
         if tuning[effect: .warp] {
             scene.wobbleStrength = Float(tuning.wobbleIdle + tuning.wobbleGain * warpCeiling * swell)
             scene.wobblePhases = SIMD3(phase0.radians, phase1.radians, phase2.radians)
-            scene.bulge = Float(tuning.bulgeGain * warpCeiling * thump)
+            scene.bulge = Float(tuning.bulgeGain * warpCeiling * punch)
             for index in rings.indices {
                 if let ring = rings[index] {
                     scene.ringRadii[index] = Float(radius(of: ring))

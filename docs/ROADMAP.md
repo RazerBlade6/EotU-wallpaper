@@ -128,7 +128,13 @@ Description: A music-reactive animated wallpaper for macOS that draws the Eye of
 - [x] 7. Bass and beats by their strength in the music: both are read against the loudness of the
       whole track and not against the bass's own peak, so music without strong bass has no strong
       pulse; the hue and the drama keep the old readings
-      (built on `dev`; checked on Apple's stock loops; not yet checked with music by the user)
+      (built on `dev`)
+  - [x] 7.1. The bass and the beats read against the track's loudness
+        (the user tried it with two songs on 2026-12-26 and rejected it: strums and the dips within
+        held bass notes still counted as beats, and the bulge followed a bass level that never fell)
+  - [x] 7.2. Beats that stand out: a pulse band below the strings, beats found by their jump above
+        the moments before them, and a bulge that each beat pushes out and that then settles
+        (checked on recordings of the same two songs; not yet checked on screen by the user)
 
 ## M8 — Hardening
 
