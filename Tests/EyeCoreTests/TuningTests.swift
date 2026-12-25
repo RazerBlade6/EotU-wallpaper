@@ -30,10 +30,10 @@ private func tuning(_ value: (TuningParameter) -> Double) -> Tuning {
     let children = Mirror(reflecting: Tuning.defaults).children
     let values = children.filter { $0.value is Double }
     let labels = values.compactMap(\.label)
-    #expect(children.count == 133)
-    #expect(values.count == 132)
-    #expect(labels.count == 132)
-    #expect(Tuning.parameters.count == 132)
+    #expect(children.count == 137)
+    #expect(values.count == 136)
+    #expect(labels.count == 136)
+    #expect(Tuning.parameters.count == 136)
 
     let keys = Tuning.parameters.map(\.key)
     #expect(Set(keys).count == keys.count)
@@ -110,6 +110,28 @@ private func tuning(_ value: (TuningParameter) -> Double) -> Tuning {
     // These pin `Tuning` to the components' own defaults until the tuned values are baked at M7.3.
     #expect(Tuning.defaults.particleSettings == ParticleSettings())
     #expect(Tuning.defaults.analysis == FeatureExtractor.Configuration())
+}
+
+@Test func theStrengthsOfTheBassAndTheBeatsReachTheAnalysis() {
+    var tuning = Tuning()
+    tuning.bassFullAt = 3
+    tuning.bassNoneAt = 20
+    tuning.beatWeakest = 0.05
+    tuning.beatFull = 0.5
+    let changed = tuning.analysis
+    #expect(changed.normalizer.bassFullAt == 3)
+    #expect(changed.normalizer.bassNoneAt == 20)
+    #expect(changed.onset.minimumFlux == 0.05)
+    #expect(changed.onset.fullFlux == 0.5)
+    // The drama's beats have values of their own.
+    #expect(changed.dramaOnset == Tuning.defaults.analysis.dramaOnset)
+
+    tuning = Tuning()
+    tuning.beatMinimumFlux = 0.1
+    tuning.beatFullFlux = 1
+    #expect(tuning.analysis.dramaOnset.minimumFlux == 0.1)
+    #expect(tuning.analysis.dramaOnset.fullFlux == 1)
+    #expect(tuning.analysis.onset == Tuning.defaults.analysis.onset)
 }
 
 /// Builds the analysis and the particle system from `tuning`, which traps if a configuration is

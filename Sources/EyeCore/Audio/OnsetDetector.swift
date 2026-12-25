@@ -2,8 +2,10 @@ import Foundation
 
 /// Finds beats in the bass bins of the power spectrum, one hop at a time.
 ///
-/// Each hop's flux is the summed rise of the bins since the last hop, read against the bass
-/// reference so the volume setting has no effect. A beat is a local peak of the flux that clears a
+/// Each hop's flux is the summed rise of the bins since the last hop, read against a reference that
+/// moves with the volume, so the volume setting has no effect. The reference sets what the strength
+/// means: against the loudness it is how hard the beat hits in the music, and against the bass how
+/// hard it hits for that track's own bass. A beat is a local peak of the flux that clears a
 /// threshold: the larger of a floor, a multiple of the recent median flux and a trace of the last
 /// beat that fades away. Peaks closer together than the refractory time are one beat.
 ///

@@ -270,6 +270,9 @@ extension Tuning {
         TuningParameter("referenceHalfLife", "Reference half-life", unit: "s", .normalisation, 2 ... 60, \.referenceHalfLife),
         TuningParameter("normalizerWindow", "Window", unit: "dB", .normalisation, 10 ... 60, \.normalizerWindow),
         TuningParameter("weakBandLimit", "Weak band limit", unit: "dB", .normalisation, 0 ... 40, \.weakBandLimit),
+        // These two ranges do not overlap, so full bass is always above none.
+        TuningParameter("bassFullAt", "Bass full at", unit: "dB", .normalisation, 0 ... 8, \.bassFullAt),
+        TuningParameter("bassNoneAt", "Bass none at", unit: "dB", .normalisation, 9 ... 40, \.bassNoneAt),
         TuningParameter("silenceThreshold", "Silence threshold", unit: "dBFS", .normalisation, -90 ... -40, \.silenceThreshold),
         TuningParameter("silenceHold", "Silence hold", unit: "s", .normalisation, 0 ... 3, \.silenceHold),
         TuningParameter("featureAttack", "Attack", unit: "s", .normalisation, 0 ... 0.2, \.featureAttack),
@@ -279,11 +282,13 @@ extension Tuning {
         TuningParameter("beatThresholdRatio", "Threshold ratio", .beats, 1 ... 4, \.beatThresholdRatio),
         TuningParameter("beatMedianWindow", "Median window", unit: "s", .beats, 0.1 ... 2, \.beatMedianWindow),
         TuningParameter("beatRefractory", "Refractory time", unit: "s", .beats, 0.03 ... 0.5, \.beatRefractory),
-        TuningParameter("beatMinimumFlux", "Minimum flux", .beats, 0 ... 0.5, \.beatMinimumFlux),
-        TuningParameter("beatFullFlux", "Full flux", .beats, 0.1 ... 3, \.beatFullFlux),
+        TuningParameter("beatWeakest", "Weakest beat", .beats, 0 ... 0.3, \.beatWeakest),
+        TuningParameter("beatFull", "Full beat", .beats, 0.05 ... 1, \.beatFull),
         TuningParameter("beatThresholdDecay", "Threshold decay", unit: "s", .beats, 0 ... 1, \.beatThresholdDecay),
 
         // Drama
+        TuningParameter("beatMinimumFlux", "Minimum flux", .drama, 0 ... 0.5, \.beatMinimumFlux),
+        TuningParameter("beatFullFlux", "Full flux", .drama, 0.1 ... 3, \.beatFullFlux),
         TuningParameter("dramaLevelStart", "Level start", .drama, 0 ... 0.95, \.dramaLevelStart),
         TuningParameter("dramaLevelFull", "Level full", .drama, 0.05 ... 1, \.dramaLevelFull),
         TuningParameter("dramaBeatMemory", "Beat memory", unit: "s", .drama, 0.2 ... 10, \.dramaBeatMemory),

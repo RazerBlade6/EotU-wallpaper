@@ -766,6 +766,29 @@ Not checked
 - The cost on the GPU with up to 48 beams.
 - Whether the starting values suit; they are the user's to tune.
 
+## M7.7 check: bass and beats by their strength in the music
+
+**Outcome: on stock loops, music without strong bass no longer drives the pulse and music with it still does; not yet checked with music by the user.** On 2026-12-26, at M7.7, on the development Mac (macOS 27.3), on the `dev` branch.
+
+- The suites passed: 519 tests in EyeCore, 95 in EyeRender and 511 in the app target, 1,125 in all, against 1,118 before the step. No tolerance or bound changed. Existing tests changed as follows: the normaliser's tests read `ownBass` where they read `bass`; the counts (132 to 136 values, 133 to 137 stored children, 145 to 149 JSON members and 132 to 136 panel rows); and in two beat tests the steady tone went from 0.4 to 0.3, since kicks of 0.3 under a louder tone are, by the new rule, not full beats.
+- A throwaway probe, outside the repository, ran 24 of Apple's stock loops and mixes of them, 30 s each, through the analysis before and after the step, at the default tuning. The table gives the mean of `bass` raised to the bass curve, which drives the bulge, and the beats a minute with their mean strength:
+
+| Sound | Bulge before | after | Beats before | after |
+|---|---|---|---|---|
+| Contrails, acoustic guitar | 0.318 | 0.001 | 108 at 0.51 | 8 at 0.37 |
+| Summers End, acoustic guitar | 0.455 | 0.008 | 232 at 0.45 | 68 at 0.46 |
+| City of Angeles, choir | 0.190 | 0.000 | 20 at 0.43 | none |
+| Summers End, guitar and bass | 0.753 | 0.541 | 238 at 0.56 | 238 at 0.70 |
+| City Nights, four parts | 0.429 | 0.256 | 175 at 0.54 | 175 at 0.76 |
+| Longing, four parts | 0.778 | 0.662 | 110 at 0.61 | 105 at 0.83 |
+
+- The drama and `ownBass` had the same means before and after, to five decimals, in all 24.
+- Limits: loops at their own levels, not finished songs, and no opera or low solo voice among them.
+
+Not checked
+
+- Anything on screen or with real songs, and the panel's new rows.
+
 ## Carried forward from M2
 
 Things found or left open during M2, grouped by the step that closes them.

@@ -137,7 +137,8 @@ func oneBeatPerKickAtEachTempo(bpm: Double, kickCount: Int) {
     let period = 60 / bpm
     let kicks = evenKicks(period: period, count: Int(9.5 / period))
     #expect(kicks.count == kickCount)
-    let hops = read(kickTrack(duration: 10, kicks: kicks))
+    // The bed is no louder than the kicks, so that they are full beats in the music.
+    let hops = read(kickTrack(duration: 10, kicks: kicks, bed: 0.3))
     #expect(hops.count == 934)
     expectOneBeatPerKick(hops, kicks, within: 2304)
     for hop in beatHops(hops) {
@@ -147,7 +148,7 @@ func oneBeatPerKickAtEachTempo(bpm: Double, kickCount: Int) {
 
 @Test func weakKicksGiveWeakerBeats() {
     let kicks = evenKicks(period: 0.5, count: 19) { $0 % 2 == 0 ? 1 : 0.5 }
-    let hops = read(kickTrack(duration: 10, kicks: kicks))
+    let hops = read(kickTrack(duration: 10, kicks: kicks, bed: 0.3))
     let found = expectOneBeatPerKick(hops, kicks, within: 2304)
     for (k, hop) in found.enumerated() {
         guard let hop else { continue }

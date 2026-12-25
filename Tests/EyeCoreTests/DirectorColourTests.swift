@@ -375,3 +375,19 @@ private func expectHuesTurned(
     #expect(resting.scene == resting.tuning.restScene)
     #expect(resting.tone == 0)
 }
+
+@Test func theToneReadsTheBassAgainstItsOwnPeakAndThePulseDoesNot() {
+    var tuning = Tuning.defaults
+    tuning.hueSmoothing = 0
+    var director = Director(tuning: tuning)
+    // Music light on bass: none in the music, though the bass there is sits at its own peak.
+    director.update(
+        features: AudioFeatures(
+            level: 0.5, bass: 0, ownBass: 0.75, mid: 0, high: 0.5, beat: 0, drama: 0, isSilent: false
+        ),
+        by: frame
+    )
+    #expect(director.tone == -0.25)
+    #expect(director.scene.bulge == 0)
+    #expect(director.breath == 0)
+}

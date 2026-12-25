@@ -286,6 +286,7 @@ public struct Director: Sendable, Equatable {
 
         let level = Self.unitValue(features.level)
         let bass = Self.unitValue(features.bass)
+        let ownBass = Self.unitValue(features.ownBass)
         let high = Self.unitValue(features.high)
         let beat = Self.unitValue(features.beat)
         let drama = Self.unitValue(features.drama)
@@ -363,11 +364,12 @@ public struct Director: Sendable, Equatable {
         // Highs. Switched off, there is no sparkle.
         let sparkle = tuning[effect: .highs] ? pow(high, tuning.highCurve) : 0
 
-        // Tone: the balance of the highs against the bass, as read and not raised to their curves, so
-        // that it does not depend on the pulse's or the highs' switch. Switched off with the colour, it
-        // is held at 0.
+        // Tone: the balance of the highs against the bass, each against its own peak, so that music
+        // light on bass is not held at one end. They are as read and not raised to their curves, so
+        // that it does not depend on the pulse's or the highs' switch. Switched off with the colour,
+        // it is held at 0.
         if tuning[effect: .colour] {
-            let balance = high - bass
+            let balance = high - ownBass
             if tuning.hueSmoothing > 0 {
                 tone += (balance - tone) * (1 - exp(-step / tuning.hueSmoothing))
             } else {

@@ -3,14 +3,18 @@ import Foundation
 /// One hop's features after normalisation: each value is 0 ... 1.
 public struct NormalizedFeatures: Sendable, Equatable {
     public var level: Float
+    /// The bass against the loudness of the whole track: how strong the bass is in the music.
     public var bass: Float
+    /// The bass against its own peak: where the bass is in its own range, however weak it is.
+    public var ownBass: Float
     public var mid: Float
     public var high: Float
     public var isSilent: Bool
 
-    public init(level: Float, bass: Float, mid: Float, high: Float, isSilent: Bool) {
+    public init(level: Float, bass: Float, ownBass: Float, mid: Float, high: Float, isSilent: Bool) {
         self.level = level
         self.bass = bass
+        self.ownBass = ownBass
         self.mid = mid
         self.high = high
         self.isSilent = isSilent
@@ -26,6 +30,11 @@ public struct NormalizedFeatures: Sendable, Equatable {
 /// hops that are not quiet, so a pause between tracks loses no adaptation and noise is never
 /// amplified.
 ///
+/// The bass is read a second way, against the loudness's running peak instead of its own, over a
+/// range of its own. Read only against itself, the faint bass of an acoustic guitar would fill the
+/// range as the bass of a dance track does. Both peaks move with the volume, so this reading does
+/// not depend on it either.
+///
 /// A pure value type: `process` does not allocate.
 public struct Normalizer: Sendable {
     public struct Configuration: Sendable, Equatable {
@@ -35,6 +44,10 @@ public struct Normalizer: Sendable {
         public var window: Float
         /// dB. A band's reference is never more than this far under the loudness reference.
         public var weakBandLimit: Float
+        /// dB. Bass this far under the loudness reference, or less, reads 1.
+        public var bassFullAt: Float
+        /// dB. Bass this far under the loudness reference, or more, reads 0.
+        public var bassNoneAt: Float
         /// dBFS. A hop whose loudness is below this is quiet.
         public var silenceThreshold: Float
         /// Seconds of quiet hops in a row before the output is flagged silent.
@@ -47,6 +60,8 @@ public struct Normalizer: Sendable {
             referenceHalfLife: Double = 10,
             window: Float = 30,
             weakBandLimit: Float = 15,
+            bassFullAt: Float = 2,
+            bassNoneAt: Float = 14,
             silenceThreshold: Float = -65,
             silenceHold: Double = 0.5,
             attack: Double = 0.015,
@@ -55,6 +70,8 @@ public struct Normalizer: Sendable {
             self.referenceHalfLife = referenceHalfLife
             self.window = window
             self.weakBandLimit = weakBandLimit
+            self.bassFullAt = bassFullAt
+            self.bassNoneAt = bassNoneAt
             self.silenceThreshold = silenceThreshold
             self.silenceHold = silenceHold
             self.attack = attack
@@ -96,6 +113,7 @@ public struct Normalizer: Sendable {
     /// The envelope values, the last output.
     private var level: Float = 0
     private var bass: Float = 0
+    private var ownBass: Float = 0
     private var mid: Float = 0
     private var high: Float = 0
 
@@ -103,6 +121,7 @@ public struct Normalizer: Sendable {
         precondition(hopDuration.isFinite && hopDuration > 0, "hopDuration must be finite and positive")
         precondition(configuration.window > 0, "window must be positive")
         precondition(configuration.weakBandLimit >= 0, "weakBandLimit must not be negative")
+        precondition(configuration.bassNoneAt > configuration.bassFullAt, "bassNoneAt must exceed bassFullAt")
         precondition(configuration.referenceHalfLife > 0, "referenceHalfLife must be positive")
         precondition(
             configuration.silenceHold.isFinite && configuration.silenceHold >= 0,
@@ -162,17 +181,27 @@ public struct Normalizer: Sendable {
         }
 
         follow(&level, target(levelDB, references.level))
-        follow(&bass, target(bassDB, references.bass))
+        follow(&bass, target(
+            bassDB,
+            references.level - configuration.bassFullAt,
+            window: configuration.bassNoneAt - configuration.bassFullAt
+        ))
+        follow(&ownBass, target(bassDB, references.bass))
         follow(&mid, target(midDB, references.mid))
         follow(&high, target(highDB, references.high))
 
-        return NormalizedFeatures(level: level, bass: bass, mid: mid, high: high, isSilent: isSilent)
+        return NormalizedFeatures(
+            level: level, bass: bass, ownBass: ownBass, mid: mid, high: high, isSilent: isSilent
+        )
     }
 
     /// Where a feature is mapped against its reference: 1 at the reference, 0 a window below it.
     private func target(_ decibels: Float, _ reference: Float) -> Float {
+        target(decibels, reference, window: configuration.window)
+    }
+
+    private func target(_ decibels: Float, _ reference: Float, window: Float) -> Float {
         guard !isSilent, decibels != -.infinity else { return 0 }
-        let window = configuration.window
         return min(max((decibels - (reference - window)) / window, 0), 1)
     }
 

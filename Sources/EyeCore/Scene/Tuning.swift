@@ -340,6 +340,10 @@ public struct Tuning: Sendable, Equatable {
     public var normalizerWindow: Double = 30
     /// The furthest, in dB, a band's reference may sit under the loudness reference.
     public var weakBandLimit: Double = 15
+    /// How far, in dB, the bass may sit under the loudness reference and still read as full bass.
+    public var bassFullAt: Double = 2
+    /// How far, in dB, under the loudness reference the bass reads as none.
+    public var bassNoneAt: Double = 14
     /// The loudness, in dBFS, below which a hop is quiet.
     public var silenceThreshold: Double = -65
     /// The time, in seconds, of quiet hops in a row before the output is flagged silent.
@@ -357,16 +361,21 @@ public struct Tuning: Sendable, Equatable {
     public var beatMedianWindow: Double = 0.5
     /// The time, in seconds, after a beat in which no other beat can be confirmed.
     public var beatRefractory: Double = 0.11
-    /// The flux at or below which nothing can be a beat.
-    public var beatMinimumFlux: Double = 0.04
-    /// The flux that reads as a beat of strength 1.
-    public var beatFullFlux: Double = 0.6
+    /// The weakest rise of the bass that can be a beat, as a share of the track's loudness.
+    public var beatWeakest: Double = 0.03
+    /// The rise of the bass that reads as a beat of strength 1, as a share of the track's loudness.
+    public var beatFull: Double = 0.25
     /// The time constant, in seconds, with which the last beat's trace fades from the threshold. 0
     /// is no trace.
     public var beatThresholdDecay: Double = 0.15
 
     // MARK: Drama
 
+    /// The rise of the bass at or below which nothing is a beat for the drama, as a share of the
+    /// bass's own peak.
+    public var beatMinimumFlux: Double = 0.04
+    /// The rise of the bass that is a full beat for the drama, as a share of the bass's own peak.
+    public var beatFullFlux: Double = 0.6
     /// The normalised loudness, from 0 to 1, at or below which there is no drama.
     public var dramaLevelStart: Double = 0.6
     /// The normalised loudness, from 0 to 1, at or above which the beats count in full.
@@ -545,6 +554,17 @@ public struct Tuning: Sendable, Equatable {
         let tuning = clamped()
         let levelStart = Float(tuning.dramaLevelStart)
         let levelFull = max(Float(tuning.dramaLevelFull), levelStart + 0.01)
+        // The two beat detectors differ only in the flux they count.
+        func onset(minimumFlux: Double, fullFlux: Double) -> OnsetDetector.Configuration {
+            OnsetDetector.Configuration(
+                thresholdRatio: Float(tuning.beatThresholdRatio),
+                medianWindow: tuning.beatMedianWindow,
+                refractory: tuning.beatRefractory,
+                minimumFlux: Float(minimumFlux),
+                fullFlux: Float(fullFlux),
+                thresholdDecay: tuning.beatThresholdDecay
+            )
+        }
         return FeatureExtractor.Configuration(
             spectrum: SpectrumAnalyzer.Configuration(
                 bass: tuning.bassFrom ..< tuning.bassToMid,
@@ -555,19 +575,15 @@ public struct Tuning: Sendable, Equatable {
                 referenceHalfLife: tuning.referenceHalfLife,
                 window: Float(tuning.normalizerWindow),
                 weakBandLimit: Float(tuning.weakBandLimit),
+                bassFullAt: Float(tuning.bassFullAt),
+                bassNoneAt: Float(tuning.bassNoneAt),
                 silenceThreshold: Float(tuning.silenceThreshold),
                 silenceHold: tuning.silenceHold,
                 attack: tuning.featureAttack,
                 release: tuning.featureRelease
             ),
-            onset: OnsetDetector.Configuration(
-                thresholdRatio: Float(tuning.beatThresholdRatio),
-                medianWindow: tuning.beatMedianWindow,
-                refractory: tuning.beatRefractory,
-                minimumFlux: Float(tuning.beatMinimumFlux),
-                fullFlux: Float(tuning.beatFullFlux),
-                thresholdDecay: tuning.beatThresholdDecay
-            ),
+            onset: onset(minimumFlux: tuning.beatWeakest, fullFlux: tuning.beatFull),
+            dramaOnset: onset(minimumFlux: tuning.beatMinimumFlux, fullFlux: tuning.beatFullFlux),
             drama: DramaMeter.Configuration(
                 levelStart: levelStart,
                 levelFull: levelFull,

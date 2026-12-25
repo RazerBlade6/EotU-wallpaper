@@ -125,6 +125,10 @@ Description: A music-reactive animated wallpaper for macOS that draws the Eye of
           (built on `experiments`; the details the user's description left open were chosen by the
           assistant and reported afterwards; not yet checked on screen by the user)
 - [ ] 6. Extra features
+- [x] 7. Bass and beats by their strength in the music: both are read against the loudness of the
+      whole track and not against the bass's own peak, so music without strong bass has no strong
+      pulse; the hue and the drama keep the old readings
+      (built on `dev`; checked on Apple's stock loops; not yet checked with music by the user)
 
 ## M8 — Hardening
 

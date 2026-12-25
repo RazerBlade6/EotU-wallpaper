@@ -25,9 +25,15 @@ private func features(_ dB: Double) -> SpectrumFeatures {
     return SpectrumFeatures(power: value, bass: value, mid: value, high: value)
 }
 
-/// The four values of one output, in the order level, bass, mid, high.
+/// The four values of one output that are read against their own references, in the order level,
+/// bass, mid, high.
 private func values(_ output: NormalizedFeatures) -> [Float] {
-    [output.level, output.bass, output.mid, output.high]
+    [output.level, output.ownBass, output.mid, output.high]
+}
+
+/// `values(_:)` and then the bass read against the loudness.
+private func allValues(_ output: NormalizedFeatures) -> [Float] {
+    values(output) + [output.bass]
 }
 
 private func references(_ normalizer: Normalizer) -> [Float] {
@@ -47,7 +53,7 @@ private func allClose(_ output: NormalizedFeatures, to expected: Float) -> Bool 
 /// Feeds `hops` copies of `input` and returns the last output.
 @discardableResult
 private func feed(_ input: SpectrumFeatures, hops: Int, to normalizer: inout Normalizer) -> NormalizedFeatures {
-    var output = NormalizedFeatures(level: 0, bass: 0, mid: 0, high: 0, isSilent: normalizer.isSilent)
+    var output = NormalizedFeatures(level: 0, bass: 0, ownBass: 0, mid: 0, high: 0, isSilent: normalizer.isSilent)
     for _ in 0 ..< hops {
         output = normalizer.process(input)
     }
@@ -61,6 +67,7 @@ private func checkAttack(hopDuration: Double, hops: Int) {
         let output = normalizer.process(features(-12))
         let expected = Float(1 - exp(-Double(n) * hopDuration / 0.015))
         #expect(allClose(output, to: expected), "attack hop \(n): \(values(output)), expected \(expected)")
+        #expect(isClose(output.bass, expected), "attack hop \(n): bass \(output.bass), expected \(expected)")
     }
 }
 
@@ -70,11 +77,12 @@ private func checkAttack(hopDuration: Double, hops: Int) {
 private func checkRelease(hopDuration: Double, steady: Int, hops: Int) -> NormalizedFeatures {
     var normalizer = Normalizer(hopDuration: hopDuration)
     feed(features(-12), hops: steady, to: &normalizer)
-    var output = NormalizedFeatures(level: 0, bass: 0, mid: 0, high: 0, isSilent: false)
+    var output = NormalizedFeatures(level: 0, bass: 0, ownBass: 0, mid: 0, high: 0, isSilent: false)
     for n in 1 ... hops {
         output = normalizer.process(.zero)
         let expected = Float(exp(-Double(n) * hopDuration / 0.25))
         #expect(allClose(output, to: expected), "release hop \(n): \(values(output)), expected \(expected)")
+        #expect(isClose(output.bass, expected), "release hop \(n): bass \(output.bass), expected \(expected)")
     }
     return output
 }
@@ -88,7 +96,7 @@ private func checkRelease(hopDuration: Double, steady: Int, hops: Int) -> Normal
     #expect(normalizer.loudnessFloor == -35)
 
     let output = normalizer.process(.zero)
-    #expect(values(output) == [0, 0, 0, 0])
+    #expect(allValues(output) == [0, 0, 0, 0, 0])
     #expect(output.isSilent)
 }
 
@@ -147,6 +155,7 @@ private func weakHigh(_ high: Float) -> (NormalizedFeatures, Normalizer) {
     let output = feed(SpectrumFeatures(power: loud, bass: loud, mid: loud, high: high), hops: 30, to: &normalizer)
     #expect(isClose(output.level, 1))
     #expect(isClose(output.bass, 1))
+    #expect(isClose(output.ownBass, 1))
     #expect(isClose(output.mid, 1))
     return (output, normalizer)
 }
@@ -158,6 +167,25 @@ private func weakHigh(_ high: Float) -> (NormalizedFeatures, Normalizer) {
 
     #expect(weakHigh(power(-60)).0.high == 0)
     #expect(weakHigh(0).0.high == 0)
+}
+
+/// One hop with the loudness at -10 dBFS and the bass at `bass` dBFS, with no envelopes.
+private func bassUnderTheLoudness(_ bass: Double) -> NormalizedFeatures {
+    let configuration = Normalizer.Configuration(attack: 0, release: 0)
+    var normalizer = Normalizer(hopDuration: dt, configuration: configuration)
+    return normalizer.process(SpectrumFeatures(power: power(-10), bass: power(bass), mid: power(-10), high: 0))
+}
+
+@Test func theBassIsReadAgainstTheLoudnessAndNotItsOwnPeak() {
+    #expect(isClose(bassUnderTheLoudness(-10).bass, 1))
+    #expect(isClose(bassUnderTheLoudness(-12).bass, 1))
+    #expect(isClose(bassUnderTheLoudness(-15).bass, 0.75))
+    #expect(isClose(bassUnderTheLoudness(-18).bass, 0.5))
+    #expect(isClose(bassUnderTheLoudness(-24).bass, 0))
+    #expect(bassUnderTheLoudness(-40).bass == 0)
+
+    // Bass at its own peak reads full there, however weak it is in the music.
+    #expect(isClose(bassUnderTheLoudness(-24).ownBass, 1))
 }
 
 // MARK: Silence gate
@@ -242,14 +270,14 @@ private func silencedNormalizer() -> Normalizer {
     var normalizer = Normalizer(hopDuration: dt)
     feed(features(-12), hops: 100, to: &normalizer)
     let output = normalizer.process(SpectrumFeatures(power: 1e30, bass: 1e30, mid: 1e30, high: 1e30))
-    #expect(values(output).allSatisfy { (0 ... 1).contains($0) })
+    #expect(allValues(output).allSatisfy { (0 ... 1).contains($0) })
     #expect(normalizer.references.level <= 6)
 }
 
 @Test func garbageNeverLeavesTheRange() {
     var normalizer = Normalizer(hopDuration: dt)
     func check(_ output: NormalizedFeatures) {
-        #expect(values(output).allSatisfy { $0.isFinite && (0 ... 1).contains($0) }, "\(values(output))")
+        #expect(allValues(output).allSatisfy { $0.isFinite && (0 ... 1).contains($0) }, "\(allValues(output))")
         #expect(references(normalizer).allSatisfy { $0.isFinite }, "\(references(normalizer))")
     }
 
@@ -349,7 +377,7 @@ private func music(_ i: Int) -> Double {
         for hop in 0 ..< 765 {
             let (output, _) = run[hop]
             let (expected, _) = reference[hop]
-            #expect(zip(values(output), values(expected)).allSatisfy { isClose($0, $1) }, "hop \(hop)")
+            #expect(zip(allValues(output), allValues(expected)).allSatisfy { isClose($0, $1) }, "hop \(hop)")
             #expect(output.isSilent == expected.isSilent, "hop \(hop)")
         }
     }
@@ -358,8 +386,8 @@ private func music(_ i: Int) -> Double {
         #expect(output.isSilent == (286 ... 380).contains(hop), "hop \(hop)")
     }
 
-    let sounding = reference.map(\.0).filter { !$0.isSilent }.map(values)
-    for feature in 0 ..< 4 {
+    let sounding = reference.map(\.0).filter { !$0.isSilent }.map(allValues)
+    for feature in 0 ..< 5 {
         let column = sounding.map { $0[feature] }
         let range = (column.max() ?? 0) - (column.min() ?? 0)
         #expect(range > 0.5, "feature \(feature) moves only \(range)")
