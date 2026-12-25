@@ -134,7 +134,8 @@ Description: A music-reactive animated wallpaper for macOS that draws the Eye of
         held bass notes still counted as beats, and the bulge followed a bass level that never fell)
   - [x] 7.2. Beats that stand out: a pulse band below the strings, beats found by their jump above
         the moments before them, and a bulge that each beat pushes out and that then settles
-        (checked on recordings of the same two songs; not yet checked on screen by the user)
+        (checked on recordings of the same two songs; tried by the user on 8 songs and provisionally
+        accepted on 2026-12-26, with fine tuning to go on)
 
 ## M8 — Hardening
 

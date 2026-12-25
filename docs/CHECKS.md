@@ -791,7 +791,7 @@ Not checked
 
 ## M7.7.2 check: beats that stand out
 
-**Outcome: on recordings of the two songs M7.7 failed on, the acoustic one no longer pulses and the bass-heavy one pulses about as often as the user tapped; not yet checked on screen by the user.** On 2026-12-26, at M7.7.2, on the development Mac (macOS 27.3), on the `dev` branch.
+**Outcome: on recordings of the two songs M7.7 failed on, the acoustic one no longer pulses and the bass-heavy one pulses about as often as the user tapped. The user then tried it on 8 songs and provisionally accepted it.** On 2026-12-26, at M7.7.2, on the development Mac (macOS 27.3), on the `dev` branch.
 
 - How the songs were recorded: a throwaway app (`build/bass-recorder/`, which git ignores) saved 90 s of what the tap gives the wallpaper, in mono, with the moments the user tapped the space bar on a beat that should move the eye: none in the acoustic song, 58 in the bass-heavy one.
 - What the recordings showed. Acoustic: 54% of the energy from 150 to 300 Hz, 11% from 100 to 150 Hz, 3% from 60 to 100 Hz and none to speak of below. Bass-heavy: 94% below 100 Hz, in long held notes.
@@ -813,7 +813,7 @@ Not checked
 
 Not checked
 
-- Anything on screen, and any song but these two.
+- By the assistant, anything on screen, and any song but these two.
 
 ## Carried forward from M2
 
